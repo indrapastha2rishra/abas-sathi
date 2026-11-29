@@ -62,6 +62,14 @@
   body:has(.invoice-print-overlay) .invoice-print-overlay { width: 100% !important; }
 
   /* When the Ownership-wise Outstanding PDF modal is open via portal, hide #root completely so Page 1 starts cleanly at the top. */
+  html:has(.ownership-pdf-modal-overlay),
+  body:has(.ownership-pdf-modal-overlay) {
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
   body:has(.ownership-pdf-modal-overlay) #root {
     display: none !important;
   }
@@ -81,6 +89,8 @@
     box-shadow: none !important;
     break-inside: avoid !important;
     page-break-inside: avoid !important;
+    break-after: avoid !important;
+    page-break-after: avoid !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
@@ -96,6 +106,8 @@
   .ownership-print-zoom-55 { zoom: 0.55; }
   .ownership-print-zoom-50 { zoom: 0.50; }
   .ownership-print-zoom-45 { zoom: 0.45; }
+  .ownership-print-zoom-40 { zoom: 0.40; }
+  .ownership-print-zoom-35 { zoom: 0.35; }
 }
 
 

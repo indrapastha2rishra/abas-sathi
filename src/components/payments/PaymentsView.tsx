@@ -509,11 +509,11 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
               <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC]/60 p-3.5 space-y-2">
                 <span className="block font-semibold text-[#29352D]">Pending Invoices (Optional selection to auto-fill amount):</span>
                 <div className="space-y-1.5 max-h-44 overflow-y-auto">
-                  {recordPropertyInvoices.map((inv) => {
+                  {recordPropertyInvoices.map((inv, idx) => {
                     const checked = recordInvoiceIds.includes(inv.InvoiceID);
                     return (
                       <label
-                        key={inv.InvoiceID}
+                        key={`${inv.InvoiceID || inv.Invoice_Number || 'inv'}-${idx}`}
                         className={`flex items-center justify-between p-2 rounded-lg border cursor-pointer ${
                           checked ? 'border-[#536B4D] bg-white' : 'border-[#E8E1D4] bg-white/70'
                         }`}
@@ -674,11 +674,11 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
 
               {myInvoices.length > 0 ? (
                 <div className="space-y-2">
-                  {myInvoices.map((inv) => {
+                  {myInvoices.map((inv, idx) => {
                     const isSelected = selectedInvoiceIds.includes(inv.InvoiceID);
                     return (
                       <div
-                        key={inv.InvoiceID}
+                        key={`${inv.InvoiceID || inv.Invoice_Number || 'inv'}-${idx}`}
                         onClick={() => handleToggleInvoice(inv.InvoiceID)}
                         className={`flex items-center justify-between p-3.5 rounded-xl border-2 transition-all cursor-pointer ${
                           isSelected

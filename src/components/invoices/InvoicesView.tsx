@@ -395,8 +395,8 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E8E1D4]">
-                  {filteredInvoices.map((inv) => (
-                    <tr key={inv.InvoiceID} className="hover:bg-neutral-50 transition-colors">
+                  {filteredInvoices.map((inv, idx) => (
+                    <tr key={`${inv.InvoiceID || inv.Invoice_Number || 'inv'}-${idx}`} className="hover:bg-neutral-50 transition-colors">
                       <td className="px-4 py-3 font-bold text-[#29352D]">{inv.Invoice_Number}</td>
                       <td className="px-4 py-3 font-bold text-[#536B4D]">{inv.Flat_Number}</td>
                       <td className="px-4 py-3 font-medium">{inv.Owner_Name || '—'}</td>

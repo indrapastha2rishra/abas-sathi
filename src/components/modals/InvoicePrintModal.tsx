@@ -269,8 +269,8 @@ export const InvoicePrintModal: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E8E1D4]">
-                    {outstandingBillsAsOn.rows.map((row) => (
-                      <tr key={row.invoiceId || row.invoiceNumber}>
+                    {outstandingBillsAsOn.rows.map((row, idx) => (
+                      <tr key={`${row.invoiceId || row.invoiceNumber || 'inv'}-${idx}`}>
                         <td className="px-2.5 py-2 font-semibold text-[#29352D] whitespace-nowrap">{row.invoiceNumber}</td>
                         <td className="px-2.5 py-2 whitespace-nowrap">{formatDateDisplay(row.billingDate, '—')}</td>
                         <td className="px-2.5 py-2">

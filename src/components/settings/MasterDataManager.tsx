@@ -96,7 +96,7 @@ export const MasterDataManager: React.FC = () => {
       {loading?<p className="text-xs text-gray-500">Loading records…</p>:<div className="overflow-x-auto">
         <table className="w-full text-xs text-left">
           <thead className="bg-[#536B4D] text-white"><tr><th className="p-2">Record ID</th><th className="p-2">Summary</th><th className="p-2">Status</th><th className="p-2">Actions</th></tr></thead>
-          <tbody>{visible.map((row,i)=><tr key={String(row[selected.id]||i)} className="border-b border-[#eee]">
+          <tbody>{visible.map((row,i)=><tr key={`${String(row[selected.id]||'row')}-${i}`} className="border-b border-[#eee]">
             <td className="p-2 font-mono">{String(row[selected.id]||'')}</td>
             <td className="p-2">{String(row.Owner_Name||row.Flat_No||row.Purpose||row.Subject||row.Account_Name||row.Asset_Name||row.Notice_Title||row.Category_Name||row.Tenant_Name||'Record')}</td>
             <td className="p-2">{String(row.Property_Status||row.Owner_Status||row.Ownership_Status||row.Status||row.Request_Status||row.Notice_Status||row.FY_Status||'—')}</td>

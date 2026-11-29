@@ -322,9 +322,13 @@ function postOpeningBalances_(session,body){
  * Pure report builder: one row per Ownership_ID, not one row per OwnerID.
  * This preserves historical liability when a flat changes ownership.
  */
-function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows, ownerRows, receiptRows, billRows) {
+function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows, ownerRows, receiptRows, billRows, rateRows) {
   function normName_(v) {
     return String(v || "").trim().replace(/\s+/g, " ").toLowerCase();
+  }
+  function normPurpose_(v) {
+    const s = String(v || "").trim().replace(/\s+/g, " ");
+    return s || "General / Unspecified";
   }
   const asOfDateKey = fundDateKey_(new Date());
   function monthsBetween_(startKey, endKey) {
@@ -349,6 +353,11 @@ function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows
   (ownerRows || []).forEach(x => {
     const id = String(x.OwnerID || x.Owner_ID || "").trim();
     if (id) ownerByIdUpper[id.toUpperCase()] = x;
+  });
+  const rateByIdUpper = {};
+  (rateRows || []).forEach(x => {
+    const id = String(x.RateID || x.Rate_ID || "").trim();
+    if (id) rateByIdUpper[id.toUpperCase()] = x;
   });
 
   const receiptByTxnUpper = {};
@@ -449,10 +458,13 @@ function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows
       fundDateKey_(inv.Bill_Period_From) ||
       fundDateKey_(inv.Due_Date) ||
       fundDateKey_(inv.Created_At);
+    const rateId = String(inv.RateID || inv.Rate_ID || "").trim();
+    const rateObj = rateId ? (rateByIdUpper[rateId.toUpperCase()] || null) : null;
+    const purpose = normPurpose_(inv.Purpose || (rateObj && rateObj.Purpose));
     grouped[key].Invoice_Count++;
     grouped[key].Total_Billed = fundMoney_(grouped[key].Total_Billed + net);
     grouped[key]._legacyPaid = fundMoney_(grouped[key]._legacyPaid + legacyPaid);
-    grouped[key]._invoices.push({ invId, invNum, net, refDate });
+    grouped[key]._invoices.push({ invId, invNum, net, refDate, purpose });
   });
 
   // Check Paid from Bill Wise Details against mentioned Invoice (InvoiceID / Invoice_Number) and Owner wise
@@ -536,6 +548,7 @@ function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows
 
   const useBillWiseAllocations = Array.isArray(billRows);
   let unlinkedInvoiceCount = 0;
+  const purposeRows = [];
 
   const data = Object.keys(grouped).map(key => {
     const g = grouped[key];
@@ -554,6 +567,7 @@ function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows
     const remainingByInvKey = {};
     let pendingInvoiceCount = 0;
     let oldestPendingDate = "";
+    const invoiceOutcomes = [];
 
     sortedInvs.forEach(invItem => {
       const invAllocKey = invItem.invId
@@ -577,8 +591,94 @@ function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows
           oldestPendingDate = invItem.refDate;
         }
       }
+      invoiceOutcomes.push({
+        purpose: invItem.purpose,
+        net: invItem.net,
+        paid: Math.max(0, fundMoney_(invItem.net - invDue)),
+        due: invDue,
+        refDate: invItem.refDate
+      });
     });
+
+    const outcomeDueSum = fundMoney_(invoiceOutcomes.reduce((s, it) => s + it.due, 0));
+    let residualCredit = Math.max(0, fundMoney_(outcomeDueSum - outstanding));
+    if (residualCredit > 0) {
+      invoiceOutcomes.forEach(it => {
+        if (it.due > 0 && residualCredit > 0) {
+          const absorb = Math.min(it.due, residualCredit);
+          it.due = fundMoney_(it.due - absorb);
+          it.paid = fundMoney_(it.net - it.due);
+          residualCredit = fundMoney_(residualCredit - absorb);
+        }
+      });
+    }
+
+    const purposeBuckets = {};
+    invoiceOutcomes.forEach(it => {
+      const pKey = it.purpose.toLowerCase();
+      if (!purposeBuckets[pKey]) {
+        purposeBuckets[pKey] = {
+          purpose: it.purpose,
+          invoiceCount: 0,
+          pendingInvoiceCount: 0,
+          totalBilled: 0,
+          totalPaid: 0,
+          outstanding: 0,
+          oldestPendingDate: ""
+        };
+      }
+      const pb = purposeBuckets[pKey];
+      pb.invoiceCount++;
+      pb.totalBilled = fundMoney_(pb.totalBilled + it.net);
+      pb.totalPaid = fundMoney_(pb.totalPaid + it.paid);
+      pb.outstanding = fundMoney_(pb.outstanding + it.due);
+      if (it.due > 0) {
+        pb.pendingInvoiceCount++;
+        if (it.refDate && (!pb.oldestPendingDate || it.refDate < pb.oldestPendingDate)) {
+          pb.oldestPendingDate = it.refDate;
+        }
+      }
+    });
+
+    const purposeBreakdown = Object.values(purposeBuckets)
+      .filter(pb => pb.outstanding > 0)
+      .map(pb => ({
+        purpose: pb.purpose,
+        invoiceCount: pb.invoiceCount,
+        pendingInvoiceCount: pb.pendingInvoiceCount,
+        totalBilled: pb.totalBilled,
+        totalPaid: pb.totalPaid,
+        outstanding: pb.outstanding,
+        oldestPendingDate: pb.oldestPendingDate,
+        dueMonths: pb.oldestPendingDate ? monthsBetween_(pb.oldestPendingDate, asOfDateKey) : 0
+      }));
+
     const dueMonths = oldestPendingDate ? monthsBetween_(oldestPendingDate, asOfDateKey) : 0;
+
+    if (outstanding > 0) {
+      purposeBreakdown.forEach(pb => {
+        purposeRows.push({
+          Ownership_ID: g.Ownership_ID,
+          PropertyID: g.PropertyID,
+          Flat_No: g.Flat_No,
+          Floor_No: g.Floor_No,
+          OwnerID: g.OwnerID,
+          Owner_Name: g.Owner_Name,
+          Ownership_Start_Date: g.Ownership_Start_Date,
+          Ownership_End_Date: g.Ownership_End_Date,
+          Ownership_Status: g.Ownership_Status,
+          Purpose: pb.purpose,
+          Invoice_Count: pb.invoiceCount,
+          Pending_Invoice_Count: pb.pendingInvoiceCount,
+          Due_Months: pb.dueMonths,
+          Oldest_Pending_Date: pb.oldestPendingDate,
+          Total_Billed: pb.totalBilled,
+          Total_Paid: pb.totalPaid,
+          Outstanding: pb.outstanding,
+          Data_Link_Status: g.Data_Link_Status
+        });
+      });
+    }
 
     return {
       Ownership_ID: g.Ownership_ID,
@@ -590,6 +690,8 @@ function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows
       Ownership_Start_Date: g.Ownership_Start_Date,
       Ownership_End_Date: g.Ownership_End_Date,
       Ownership_Status: g.Ownership_Status,
+      Purposes: purposeBreakdown.map(pb => pb.purpose),
+      Purpose_Breakdown: purposeBreakdown,
       Invoice_Count: g.Invoice_Count,
       Pending_Invoice_Count: pendingInvoiceCount,
       Due_Months: dueMonths,
@@ -628,12 +730,43 @@ function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows
     floorMap[fk].Outstanding = fundMoney_(floorMap[fk].Outstanding + r.Outstanding);
   });
 
+  const purposeGroupMap = {};
+  purposeRows.forEach(r => {
+    const label = normPurpose_(r.Purpose);
+    const pk = label.toLowerCase();
+    if (!purposeGroupMap[pk]) {
+      purposeGroupMap[pk] = {
+        purposeKey: pk,
+        purposeLabel: label,
+        ownershipCount: 0,
+        invoiceCount: 0,
+        pendingInvoiceCount: 0,
+        totalBilled: 0,
+        totalPaid: 0,
+        totalOutstanding: 0
+      };
+    }
+    purposeGroupMap[pk].ownershipCount++;
+    purposeGroupMap[pk].invoiceCount += Number(r.Invoice_Count || 0);
+    purposeGroupMap[pk].pendingInvoiceCount += Number(r.Pending_Invoice_Count || 0);
+    purposeGroupMap[pk].totalBilled = fundMoney_(purposeGroupMap[pk].totalBilled + r.Total_Billed);
+    purposeGroupMap[pk].totalPaid = fundMoney_(purposeGroupMap[pk].totalPaid + r.Total_Paid);
+    purposeGroupMap[pk].totalOutstanding = fundMoney_(purposeGroupMap[pk].totalOutstanding + r.Outstanding);
+  });
+  const byPurpose = Object.values(purposeGroupMap).sort((a, b) => {
+    if (b.totalOutstanding !== a.totalOutstanding) return b.totalOutstanding - a.totalOutstanding;
+    return a.purposeLabel.localeCompare(b.purposeLabel, undefined, { sensitivity: "base" });
+  });
+
   const totalOutstanding = fundMoney_(data.reduce((sum, x) => sum + x.Outstanding, 0));
   return {
     data,
+    purposeRows,
+    byPurpose,
     byFloor: Object.values(floorMap),
     summary: {
       ownershipCount: data.length,
+      purposeCount: byPurpose.length,
       totalOutstanding,
       unlinkedInvoiceCount
     }
@@ -1010,15 +1143,18 @@ function getReports_(session, body) {
     const ownerRows = sheetObjects_(societySheet_(session,"Owner Master").sh);
     const receiptRows = sheetObjects_(invCtx.ss.getSheetByName("Fund Inflow Register"));
     const billRows = sheetObjects_(invCtx.ss.getSheetByName("Bill Wise Details"));
-    const result = buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows, ownerRows, receiptRows, billRows);
+    const rateRows = sheetObjects_(invCtx.ss.getSheetByName("Rate Master"));
+    const result = buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows, ownerRows, receiptRows, billRows, rateRows);
     return json_({
       status:"success",
       reportType:type,
       data:result.data,
+      purposeRows:result.purposeRows,
+      byPurpose:result.byPurpose,
       summary:result.summary,
       generatedAt:new Date().toISOString(),
       auditStatus:"system-generated",
-      note:"Outstanding is grouped by Ownership_ID with Paid amounts checked from Bill Wise Details (Invoice & Owner wise) and Confirmed receipts in Fund Inflow Register. Unlinked legacy invoices are shown separately and require manual ownership verification."
+      note:"Outstanding is grouped by Ownership_ID and segregated by Purpose with Paid amounts checked from Bill Wise Details (Invoice & Owner wise) and Confirmed receipts in Fund Inflow Register. Unlinked legacy invoices are shown separately and require manual ownership verification."
     });
   }
   if(type==="expenseSummary") {

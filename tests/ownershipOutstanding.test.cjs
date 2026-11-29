@@ -109,3 +109,35 @@ test('ownership outstanding sums Allocated_Amount grouped by Ownership_ID and ou
   assert.equal(result.byFloor[1].Outstanding, 3000);
 });
 
+test('ownership outstanding segregates dues by Purpose and reconciles with overall totalOutstanding', () => {
+  const invoices = [
+    { InvoiceID:'I1', Ownership_ID:'OWN-1', PropertyID:'P1', OwnerID:'O1', Owner_Name:'Owner 1', Flat_Number:'101', Purpose:'Monthly Maintenance', Net_Charge_Amount:3000, Paid_Amount:0, Invoice_Status:'Unpaid' },
+    { InvoiceID:'I2', Ownership_ID:'OWN-1', PropertyID:'P1', OwnerID:'O1', Owner_Name:'Owner 1', Flat_Number:'101', Purpose:'Sinking Fund', Net_Charge_Amount:5000, Paid_Amount:0, Invoice_Status:'Unpaid' },
+    { InvoiceID:'I3', Ownership_ID:'OWN-2', PropertyID:'P2', OwnerID:'O2', Owner_Name:'Owner 2', Flat_Number:'201', Purpose:'', RateID:'RATE-1', Net_Charge_Amount:1200, Paid_Amount:0, Invoice_Status:'Unpaid' },
+  ];
+  const history = [
+    { Ownership_ID:'OWN-1', PropertyID:'P1', OwnerID:'O1', Ownership_Status:'Current' },
+    { Ownership_ID:'OWN-2', PropertyID:'P2', OwnerID:'O2', Ownership_Status:'Current' },
+  ];
+  const properties = [
+    { PropertyID:'P1', Flat_No:'101', Floor_No: 1 },
+    { PropertyID:'P2', Flat_No:'201', Floor_No: 2 },
+  ];
+  const receipts = [{ Transaction_ID:'TXN-1', Receipt_Status:'Confirmed' }];
+  const billAllocations = [{ Allocation_ID:'A1', Transaction_ID:'TXN-1', InvoiceID:'I1', Ownership_ID:'OWN-1', OwnerID:'O1', Allocated_Amount:1000 }];
+  const rates = [{ RateID:'RATE-1', Purpose:'Covered Car Parking' }];
+
+  const result = build(invoices, history, properties, [], receipts, billAllocations, rates);
+  assert.equal(result.summary.totalOutstanding, 8200);
+  assert.equal(result.summary.purposeCount, 3);
+  assert.equal(result.purposeRows.length, 3);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(result.byPurpose.map(p => [p.purposeLabel, p.totalOutstanding]))),
+    [
+      ['Sinking Fund', 5000],
+      ['Monthly Maintenance', 2000],
+      ['Covered Car Parking', 1200],
+    ]
+  );
+});
+

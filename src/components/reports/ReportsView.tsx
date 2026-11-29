@@ -6,7 +6,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { BalanceSheetWorkflow } from './BalanceSheetWorkflow';
 import { YearEndClosingWorkflow } from './YearEndClosingWorkflow';
-import { OwnershipOutstandingPrintModal } from '../modals/OwnershipOutstandingPrintModal';
+import {
+  OwnershipOutstandingPrintModal,
+  OwnershipPurposePrintGroup,
+} from '../modals/OwnershipOutstandingPrintModal';
 import { useApp } from '../../context/AppContext';
 import { formatDateDisplay, formatDateTimeDisplay, formatMonthYearDisplay } from '../../utils/dateFormat';
 import { readFundBalanceCache, writeFundBalanceCache } from '../../utils/localDataCache';
@@ -17,6 +20,8 @@ import {
   computePropertyOutstandingRows,
   getFloorMeta,
   groupOwnershipOutstandingByFloor,
+  groupOwnershipOutstandingByPurpose,
+  normalizePurposeLabel,
   PropertyOutstandingRow,
   ReportKey,
   resolveFloorValue,
@@ -79,6 +84,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
   const [propertySearch, setPropertySearch] = useState('');
   const [ownershipViewMode, setOwnershipViewMode] = useState<'by_floor' | 'flat_list'>('by_floor');
   const [selectedOwnershipFloor, setSelectedOwnershipFloor] = useState<string>('all');
+  const [selectedOwnershipPurpose, setSelectedOwnershipPurpose] = useState<string>('all');
   const [serverReport, setServerReport] = useState<any>(null);
   const [serverReportError, setServerReportError] = useState('');
   const [serverReportLoading, setServerReportLoading] = useState(false);
@@ -374,8 +380,9 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
         ownerships,
         properties,
         owners,
+        rates,
       }),
-    [invoices, receipts, billAllocations, ownerships, properties, owners]
+    [invoices, receipts, billAllocations, ownerships, properties, owners, rates]
   );
 
   const useClientOwnershipReport =
@@ -385,17 +392,9 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
       hasPermission('Maintenance & Invoices', 'Can_View') ||
       serverReport?.reportType !== 'ownershipOutstanding');
 
-  const ownershipDuesRows = useMemo(() => {
+  const enrichFloorOnRows = (rawRows: any[]) => {
     const propById = new Map(properties.map((p) => [String(p.PropertyID || '').trim(), p]));
     const propByFlat = new Map(properties.map((p) => [String(p.Flat_No || '').trim().toLowerCase(), p]));
-    const rawRows =
-      !useClientOwnershipReport &&
-      activeReport === 'ownership_due' &&
-      serverReport?.reportType === 'ownershipOutstanding' &&
-      Array.isArray(serverReport?.data)
-        ? serverReport.data
-        : clientOwnershipDues.data;
-
     return rawRows.map((r: any) => {
       if (r.Floor_No !== undefined && r.Floor_No !== null && String(r.Floor_No).trim() !== '') {
         return r;
@@ -408,7 +407,29 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
         Floor_No: resolveFloorValue(prop, r),
       };
     });
+  };
+
+  const ownershipDuesRows = useMemo(() => {
+    const rawRows =
+      !useClientOwnershipReport &&
+      activeReport === 'ownership_due' &&
+      serverReport?.reportType === 'ownershipOutstanding' &&
+      Array.isArray(serverReport?.data)
+        ? serverReport.data
+        : clientOwnershipDues.data;
+    return enrichFloorOnRows(rawRows);
   }, [useClientOwnershipReport, activeReport, serverReport, clientOwnershipDues.data, properties]);
+
+  const ownershipPurposeDuesRows = useMemo(() => {
+    const rawPurposeRows =
+      !useClientOwnershipReport &&
+      activeReport === 'ownership_due' &&
+      serverReport?.reportType === 'ownershipOutstanding' &&
+      Array.isArray(serverReport?.purposeRows)
+        ? serverReport.purposeRows
+        : clientOwnershipDues.purposeRows;
+    return enrichFloorOnRows(rawPurposeRows && rawPurposeRows.length > 0 ? rawPurposeRows : ownershipDuesRows);
+  }, [useClientOwnershipReport, activeReport, serverReport, clientOwnershipDues.purposeRows, ownershipDuesRows, properties]);
 
   const ownershipDuesSummary = useMemo(() => {
     if (
@@ -422,9 +443,35 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
     return clientOwnershipDues.summary;
   }, [useClientOwnershipReport, activeReport, serverReport, clientOwnershipDues.summary]);
 
+  const ownershipPurposeGroups = useMemo(
+    () => groupOwnershipOutstandingByPurpose(ownershipPurposeDuesRows),
+    [ownershipPurposeDuesRows]
+  );
+
+  useEffect(() => {
+    if (
+      selectedOwnershipPurpose !== 'all' &&
+      !ownershipPurposeGroups.some((g) => g.purposeKey === selectedOwnershipPurpose)
+    ) {
+      setSelectedOwnershipPurpose('all');
+    }
+  }, [ownershipPurposeGroups, selectedOwnershipPurpose]);
+
+  const activeOwnershipPurposeGroup = useMemo(
+    () =>
+      selectedOwnershipPurpose === 'all'
+        ? null
+        : ownershipPurposeGroups.find((g) => g.purposeKey === selectedOwnershipPurpose) || null,
+    [ownershipPurposeGroups, selectedOwnershipPurpose]
+  );
+
   const ownershipFloorGroups = useMemo(
-    () => groupOwnershipOutstandingByFloor(ownershipDuesRows, properties),
-    [ownershipDuesRows, properties]
+    () =>
+      groupOwnershipOutstandingByFloor(
+        activeOwnershipPurposeGroup ? activeOwnershipPurposeGroup.rows : ownershipDuesRows,
+        properties
+      ),
+    [activeOwnershipPurposeGroup, ownershipDuesRows, properties]
   );
 
   useEffect(() => {
@@ -444,18 +491,57 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
     [ownershipFloorGroups, selectedOwnershipFloor]
   );
 
+  const filteredOwnershipPurposeSections = useMemo(() => {
+    const baseGroups = activeOwnershipPurposeGroup ? [activeOwnershipPurposeGroup] : ownershipPurposeGroups;
+    return baseGroups
+      .map((pGrp) => {
+        const allFloors = groupOwnershipOutstandingByFloor(pGrp.rows, properties);
+        const visibleFloors =
+          selectedOwnershipFloor === 'all'
+            ? allFloors
+            : allFloors.filter((f) => f.floorKey === selectedOwnershipFloor);
+        const rows = visibleFloors.flatMap((f) => f.rows);
+        return {
+          purposeKey: pGrp.purposeKey,
+          purposeLabel: pGrp.purposeLabel,
+          ownershipCount: rows.length,
+          invoiceCount: rows.reduce((s, r: any) => s + Number(r.Invoice_Count || 0), 0),
+          pendingInvoiceCount: rows.reduce(
+            (s, r: any) => s + Number(r.Pending_Invoice_Count ?? r.Invoice_Count ?? 0),
+            0
+          ),
+          totalBilled: roundMoney(rows.reduce((s, r: any) => s + toReportAmount(r.Total_Billed), 0)),
+          totalPaid: roundMoney(rows.reduce((s, r: any) => s + toReportAmount(r.Total_Paid), 0)),
+          totalOutstanding: roundMoney(rows.reduce((s, r: any) => s + toReportAmount(r.Outstanding), 0)),
+          floorGroups: visibleFloors,
+          rows,
+        };
+      })
+      .filter((sec) => sec.floorGroups.length > 0);
+  }, [activeOwnershipPurposeGroup, ownershipPurposeGroups, selectedOwnershipFloor, properties]);
+
   const filteredOwnershipRows = useMemo(
-    () => filteredOwnershipFloorGroups.flatMap((g) => g.rows),
-    [filteredOwnershipFloorGroups]
+    () => filteredOwnershipPurposeSections.flatMap((sec) => sec.rows),
+    [filteredOwnershipPurposeSections]
   );
 
-  const ownershipTotalAllocatedPaid = useMemo(
+  const ownershipPrintPurposeGroups = useMemo<OwnershipPurposePrintGroup[]>(
     () =>
-      Math.round(
-        ownershipDuesRows.reduce((s: number, r: any) => s + toReportAmount(r.Total_Paid), 0) * 100
-      ) / 100,
-    [ownershipDuesRows]
+      filteredOwnershipPurposeSections.map((sec) => ({
+        purposeKey: sec.purposeKey,
+        purposeLabel: sec.purposeLabel,
+        ownershipCount: sec.ownershipCount,
+        pendingInvoiceCount: sec.pendingInvoiceCount,
+        totalOutstanding: sec.totalOutstanding,
+        floorGroups: sec.floorGroups,
+      })),
+    [filteredOwnershipPurposeSections]
   );
+
+  const ownershipTotalAllocatedPaid = useMemo(() => {
+    const base = activeOwnershipPurposeGroup ? activeOwnershipPurposeGroup.rows : ownershipDuesRows;
+    return Math.round(base.reduce((s: number, r: any) => s + toReportAmount(r.Total_Paid), 0) * 100) / 100;
+  }, [activeOwnershipPurposeGroup, ownershipDuesRows]);
 
   // Expense Summary (Server + Client fallback)
   const clientExpenseCategories = useMemo(() => {
@@ -1206,13 +1292,27 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-[#E8E1D4] pb-3">
             <div>
               <h3 className="font-bold text-[#29352D] text-sm">
-                Ownership-wise Outstanding Maintenance / মালিকানাভিত্তিক বকেয়া রক্ষণাবেক্ষণ
+                Ownership-wise Outstanding / মালিকানাভিত্তিক বকেয়া রিপোর্ট
               </h3>
               <p className="text-xs text-gray-500">
-                Grouped by Floor (Floor No.) &amp; Ownership_ID • Paid checked from Bill Wise Details (Invoice &amp; Owner wise)
+                Segregated by Purpose · Grouped by Floor (Floor No.) &amp; Ownership_ID • Paid checked from Bill Wise Details (Invoice &amp; Owner wise)
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 no-print">
+              <select
+                aria-label="Filter by Purpose"
+                value={selectedOwnershipPurpose}
+                onChange={(e) => setSelectedOwnershipPurpose(e.target.value)}
+                className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-1.5 text-xs font-semibold text-[#29352D]"
+              >
+                <option value="all">All Purposes ({ownershipPurposeGroups.length})</option>
+                {ownershipPurposeGroups.map((g) => (
+                  <option key={g.purposeKey} value={g.purposeKey}>
+                    {g.purposeLabel} ({g.ownershipCount})
+                  </option>
+                ))}
+              </select>
+
               <select
                 aria-label="Filter by Floor"
                 value={selectedOwnershipFloor}
@@ -1237,7 +1337,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                       : 'text-[#29352D]/70 hover:text-[#29352D]'
                   }`}
                 >
-                  By Floor
+                  By Purpose &amp; Floor
                 </button>
                 <button
                   type="button"
@@ -1262,12 +1362,12 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
               <button
                 onClick={() => {
                   const rows = [
-                    ['Floor_No', 'Ownership_ID', 'PropertyID', 'Flat_No', 'Owner_Name', 'Start_Date', 'End_Date', 'Status', 'Invoices', 'Billed', 'Allocated_Paid', 'Outstanding', 'Link_Status'],
+                    ['Purpose', 'Floor_No', 'Ownership_ID', 'Flat_No', 'Owner_Name', 'Start_Date', 'End_Date', 'Status', 'Invoices', 'Billed', 'Allocated_Paid', 'Outstanding', 'Link_Status'],
                     ...filteredOwnershipRows.map((r: any) => [
+                      normalizePurposeLabel(r.Purpose),
                       getFloorMeta(r.Floor_No).floorLabel,
                       String(r.Ownership_ID || ''),
-                      String(r.PropertyID || ''),
-                      String(r.Flat_No || r.PropertyID || ''),
+                      String(r.Flat_No || ''),
                       String(r.Owner_Name || r.OwnerID || ''),
                       formatDateDisplay(r.Ownership_Start_Date, '—'),
                       formatDateDisplay(r.Ownership_End_Date, 'Current'),
@@ -1279,7 +1379,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                       String(r.Data_Link_Status || ''),
                     ]),
                   ];
-                  handleExportCSV('Ownership_Outstanding_Maintenance_By_Floor', rows);
+                  handleExportCSV('Ownership_Outstanding_By_Purpose_And_Floor', rows);
                 }}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#536B4D] text-white text-xs font-bold hover:bg-[#3F523A] cursor-pointer"
               >
@@ -1290,12 +1390,18 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
 
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
             <div className="rounded-xl bg-[#F7F4EC] border border-[#E8E1D4] p-3.5">
-              <span className="text-gray-600">Floors with Dues</span>
-              <strong className="block text-lg text-[#29352D] mt-1">{ownershipFloorGroups.length}</strong>
+              <span className="text-gray-600">Purposes / Floors</span>
+              <strong className="block text-lg text-[#29352D] mt-1">
+                {ownershipPurposeGroups.length} / {ownershipFloorGroups.length}
+              </strong>
             </div>
             <div className="rounded-xl bg-[#F7F4EC] border border-[#E8E1D4] p-3.5">
               <span className="text-gray-600">Ownership Records with Dues</span>
-              <strong className="block text-lg text-[#29352D] mt-1">{Number(ownershipDuesSummary?.ownershipCount || 0)}</strong>
+              <strong className="block text-lg text-[#29352D] mt-1">
+                {activeOwnershipPurposeGroup
+                  ? activeOwnershipPurposeGroup.ownershipCount
+                  : Number(ownershipDuesSummary?.ownershipCount || 0)}
+              </strong>
             </div>
             <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3.5">
               <span className="text-emerald-800">Allocated Paid (Bill Wise Details)</span>
@@ -1303,7 +1409,13 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
             </div>
             <div className="rounded-xl bg-red-50 border border-red-200 p-3.5">
               <span className="text-red-800">Total Outstanding</span>
-              <strong className="block text-lg text-red-700 mt-1">{formatINR(ownershipDuesSummary?.totalOutstanding)}</strong>
+              <strong className="block text-lg text-red-700 mt-1">
+                {formatINR(
+                  activeOwnershipPurposeGroup
+                    ? activeOwnershipPurposeGroup.totalOutstanding
+                    : ownershipDuesSummary?.totalOutstanding
+                )}
+              </strong>
             </div>
           </div>
 
@@ -1313,12 +1425,63 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
             </div>
           )}
 
+          {/* Purpose-wise Summary Strip */}
+          {ownershipPurposeGroups.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#536B4D]">
+                  Purpose-wise Summary / উদ্দেশ্যভিত্তিক বকেয়া সারসংক্ষেপ
+                </span>
+                {selectedOwnershipPurpose !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedOwnershipPurpose('all')}
+                    className="text-xs font-semibold text-[#536B4D] hover:underline cursor-pointer no-print"
+                  >
+                    Show All Purposes
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+                {ownershipPurposeGroups.map((pGrp) => {
+                  const isSelected = selectedOwnershipPurpose === pGrp.purposeKey;
+                  return (
+                    <button
+                      key={pGrp.purposeKey}
+                      type="button"
+                      onClick={() =>
+                        setSelectedOwnershipPurpose((cur) => (cur === pGrp.purposeKey ? 'all' : pGrp.purposeKey))
+                      }
+                      className={`text-left rounded-xl border p-3 transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'border-[#536B4D] bg-[#536B4D]/10'
+                          : 'border-[#E8E1D4] bg-[#F7F4EC]/60 hover:bg-[#F7F4EC]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-bold text-[#29352D] truncate">{pGrp.purposeLabel}</span>
+                        <span className="text-[10px] font-semibold text-gray-500 shrink-0">
+                          {pGrp.ownershipCount} unit{pGrp.ownershipCount === 1 ? '' : 's'}
+                        </span>
+                      </div>
+                      <strong className="block text-sm text-red-700 mt-1">{formatINR(pGrp.totalOutstanding)}</strong>
+                      <span className="block text-[10px] text-emerald-700 mt-0.5">
+                        Paid: {formatINR(pGrp.totalPaid)} · Pending Inv: {pGrp.pendingInvoiceCount}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Floor-wise Summary Strip */}
           {ownershipFloorGroups.length > 0 && (
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold uppercase tracking-wider text-[#536B4D]">
                   Floor-wise Summary / ফ্লোরভিত্তিক বকেয়া সারসংক্ষেপ
+                  {activeOwnershipPurposeGroup ? ` (${activeOwnershipPurposeGroup.purposeLabel})` : ''}
                 </span>
                 {selectedOwnershipFloor !== 'all' && (
                   <button
@@ -1363,104 +1526,126 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
             </div>
           )}
 
-          {/* Grouped by Floor Display */}
+          {/* Segregated by Purpose & Grouped by Floor Display */}
           {ownershipViewMode === 'by_floor' && (
-            <div className="space-y-4">
-              {filteredOwnershipFloorGroups.map((grp) => (
-                <div key={grp.floorKey} className="overflow-hidden rounded-xl border border-[#E8E1D4]">
-                  <div className="bg-[#536B4D] text-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="space-y-6">
+              {filteredOwnershipPurposeSections.map((pSec) => (
+                <div key={pSec.purposeKey} className="rounded-2xl border-2 border-[#536B4D]/35 bg-[#F7F4EC]/25 p-3 sm:p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8E1D4] pb-2.5">
                     <div className="flex items-center gap-2">
-                      <span className="font-bold text-sm">{grp.floorLabel}</span>
-                      <span className="rounded-md bg-white/15 px-2 py-0.5 text-[11px] font-semibold">
-                        {grp.ownershipCount} ownership{grp.ownershipCount === 1 ? '' : 's'}
+                      <span className="rounded-lg bg-[#536B4D] px-2.5 py-1 text-xs font-bold text-white">
+                        Purpose: {pSec.purposeLabel}
+                      </span>
+                      <span className="text-xs font-semibold text-gray-600">
+                        {pSec.ownershipCount} ownership{pSec.ownershipCount === 1 ? '' : 's'} · {pSec.floorGroups.length} floor{pSec.floorGroups.length === 1 ? '' : 's'}
                       </span>
                     </div>
-                    <div className="flex flex-wrap items-center gap-4 text-[11px]">
-                      <span>Billed: <strong>{formatINR(grp.totalBilled)}</strong></span>
-                      <span>Paid (Allocated): <strong>{formatINR(grp.totalPaid)}</strong></span>
-                      <span className="rounded-md bg-white px-2 py-0.5 text-red-700 font-bold">
-                        Floor Due: {formatINR(grp.totalOutstanding)}
+                    <div className="flex flex-wrap items-center gap-3 text-xs">
+                      <span className="text-gray-600">Billed: <strong className="text-[#29352D]">{formatINR(pSec.totalBilled)}</strong></span>
+                      <span className="text-emerald-700">Paid: <strong>{formatINR(pSec.totalPaid)}</strong></span>
+                      <span className="rounded-lg bg-red-50 border border-red-200 px-2.5 py-0.5 text-red-700 font-bold">
+                        Purpose Due: {formatINR(pSec.totalOutstanding)}
                       </span>
                     </div>
                   </div>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs text-left">
-                      <thead className="bg-[#F7F4EC] text-[#29352D] border-b border-[#E8E1D4]">
-                        <tr>
-                          <th className="p-3 font-bold">Ownership ID</th>
-                          <th className="p-3 font-bold">PropertyID / Flat</th>
-                          <th className="p-3 font-bold">Owner</th>
-                          <th className="p-3 font-bold">Ownership Period</th>
-                          <th className="p-3 font-bold">Status</th>
-                          <th className="p-3 font-bold text-right">Invoices</th>
-                          <th className="p-3 font-bold text-right">Billed</th>
-                          <th className="p-3 font-bold text-right">Paid (Allocated)</th>
-                          <th className="p-3 font-bold text-right text-red-700">Outstanding</th>
-                          <th className="p-3 font-bold">Link</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#E8E1D4]">
-                        {grp.rows.map((r: any, i: number) => (
-                          <tr key={`${r.Ownership_ID}-${r.PropertyID}-${i}`} className="hover:bg-neutral-50">
-                            <td className="p-3 font-mono">{r.Ownership_ID}</td>
-                            <td className="p-3">
-                              <span className="font-semibold text-[#536B4D]">{r.Flat_No || r.PropertyID}</span>
-                              {r.PropertyID && r.Flat_No && r.PropertyID !== r.Flat_No && (
-                                <span className="block text-[10px] font-mono text-gray-500">{r.PropertyID}</span>
-                              )}
-                            </td>
-                            <td className="p-3">{r.Owner_Name || r.OwnerID || '—'}</td>
-                            <td className="p-3 whitespace-nowrap">
-                              {formatDateDisplay(r.Ownership_Start_Date, '—')} to {formatDateDisplay(r.Ownership_End_Date, 'Current')}
-                            </td>
-                            <td className="p-3">{r.Ownership_Status}</td>
-                            <td className="p-3 text-right">{r.Invoice_Count}</td>
-                            <td className="p-3 text-right">{formatINR(r.Total_Billed)}</td>
-                            <td className="p-3 text-right text-emerald-700">{formatINR(r.Total_Paid)}</td>
-                            <td className="p-3 text-right font-semibold text-red-700">{formatINR(r.Outstanding)}</td>
-                            <td className="p-3">
-                              <span
-                                className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                  r.Data_Link_Status === 'Linked' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-                                }`}
-                              >
-                                {r.Data_Link_Status}
-                              </span>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                      <tfoot className="bg-[#F7F4EC]/80 border-t border-[#E8E1D4] font-bold text-[#29352D]">
-                        <tr>
-                          <td colSpan={5} className="p-3">{grp.floorLabel} Subtotal</td>
-                          <td className="p-3 text-right">{grp.invoiceCount}</td>
-                          <td className="p-3 text-right">{formatINR(grp.totalBilled)}</td>
-                          <td className="p-3 text-right text-emerald-700">{formatINR(grp.totalPaid)}</td>
-                          <td className="p-3 text-right text-red-700">{formatINR(grp.totalOutstanding)}</td>
-                          <td className="p-3"></td>
-                        </tr>
-                      </tfoot>
-                    </table>
+
+                  <div className="space-y-3">
+                    {pSec.floorGroups.map((grp) => (
+                      <div key={`${pSec.purposeKey}-${grp.floorKey}`} className="overflow-hidden rounded-xl border border-[#E8E1D4] bg-white">
+                        <div className="bg-[#536B4D] text-white px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-sm">{grp.floorLabel}</span>
+                            <span className="rounded-md bg-white/15 px-2 py-0.5 text-[11px] font-semibold">
+                              {grp.ownershipCount} ownership{grp.ownershipCount === 1 ? '' : 's'}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-4 text-[11px]">
+                            <span>Billed: <strong>{formatINR(grp.totalBilled)}</strong></span>
+                            <span>Paid (Allocated): <strong>{formatINR(grp.totalPaid)}</strong></span>
+                            <span className="rounded-md bg-white px-2 py-0.5 text-red-700 font-bold">
+                              Floor Due: {formatINR(grp.totalOutstanding)}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs text-left">
+                            <thead className="bg-[#F7F4EC] text-[#29352D] border-b border-[#E8E1D4]">
+                              <tr>
+                                <th className="p-3 font-bold">Ownership ID</th>
+                                <th className="p-3 font-bold">Flat No.</th>
+                                <th className="p-3 font-bold">Owner</th>
+                                <th className="p-3 font-bold">Ownership Period</th>
+                                <th className="p-3 font-bold">Status</th>
+                                <th className="p-3 font-bold text-right">Invoices</th>
+                                <th className="p-3 font-bold text-right">Billed</th>
+                                <th className="p-3 font-bold text-right">Paid (Allocated)</th>
+                                <th className="p-3 font-bold text-right text-red-700">Outstanding</th>
+                                <th className="p-3 font-bold">Link</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#E8E1D4]">
+                              {grp.rows.map((r: any, i: number) => (
+                                <tr key={`${pSec.purposeKey}-${r.Ownership_ID}-${r.PropertyID}-${i}`} className="hover:bg-neutral-50">
+                                  <td className="p-3 font-mono">{r.Ownership_ID}</td>
+                                  <td className="p-3">
+                                    <span className="font-semibold text-[#536B4D]">{r.Flat_No || '—'}</span>
+                                  </td>
+                                  <td className="p-3">{r.Owner_Name || r.OwnerID || '—'}</td>
+                                  <td className="p-3 whitespace-nowrap">
+                                    {formatDateDisplay(r.Ownership_Start_Date, '—')} to {formatDateDisplay(r.Ownership_End_Date, 'Current')}
+                                  </td>
+                                  <td className="p-3">{r.Ownership_Status}</td>
+                                  <td className="p-3 text-right">{r.Invoice_Count}</td>
+                                  <td className="p-3 text-right">{formatINR(r.Total_Billed)}</td>
+                                  <td className="p-3 text-right text-emerald-700">{formatINR(r.Total_Paid)}</td>
+                                  <td className="p-3 text-right font-semibold text-red-700">{formatINR(r.Outstanding)}</td>
+                                  <td className="p-3">
+                                    <span
+                                      className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                        r.Data_Link_Status === 'Linked' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                                      }`}
+                                    >
+                                      {r.Data_Link_Status}
+                                    </span>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                            <tfoot className="bg-[#F7F4EC]/80 border-t border-[#E8E1D4] font-bold text-[#29352D]">
+                              <tr>
+                                <td colSpan={5} className="p-3">{grp.floorLabel} Subtotal</td>
+                                <td className="p-3 text-right">{grp.invoiceCount}</td>
+                                <td className="p-3 text-right">{formatINR(grp.totalBilled)}</td>
+                                <td className="p-3 text-right text-emerald-700">{formatINR(grp.totalPaid)}</td>
+                                <td className="p-3 text-right text-red-700">{formatINR(grp.totalOutstanding)}</td>
+                                <td className="p-3"></td>
+                              </tr>
+                            </tfoot>
+                          </table>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
               ))}
-              {filteredOwnershipFloorGroups.length === 0 && (
+              {filteredOwnershipPurposeSections.length === 0 && (
                 <div className="rounded-xl border border-[#E8E1D4] p-6 text-center text-xs text-gray-500">
-                  {serverReportLoading ? 'Loading ownership-wise outstanding maintenance report…' : 'No outstanding ownership maintenance dues found.'}
+                  {serverReportLoading ? 'Loading ownership-wise outstanding report…' : 'No outstanding ownership dues found.'}
                 </div>
               )}
             </div>
           )}
 
-          {/* Flat List Display (All Ownerships with Floor Column) */}
+          {/* Flat List Display (All Ownerships with Purpose & Floor Columns) */}
           {ownershipViewMode === 'flat_list' && (
             <div className="overflow-x-auto rounded-xl border border-[#E8E1D4]">
               <table className="w-full text-xs text-left">
                 <thead className="bg-[#536B4D] text-white">
                   <tr>
+                    <th className="p-3">Purpose</th>
                     <th className="p-3">Floor</th>
                     <th className="p-3">Ownership ID</th>
-                    <th className="p-3">PropertyID / Flat</th>
+                    <th className="p-3">Flat No.</th>
                     <th className="p-3">Owner</th>
                     <th className="p-3">Ownership Period</th>
                     <th className="p-3">Status</th>
@@ -1473,14 +1658,12 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                 </thead>
                 <tbody className="divide-y divide-[#E8E1D4]">
                   {filteredOwnershipRows.map((r: any, i: number) => (
-                    <tr key={`${r.Ownership_ID}-${r.PropertyID}-${i}`} className="hover:bg-neutral-50">
+                    <tr key={`${r.Purpose || ''}-${r.Ownership_ID}-${r.PropertyID}-${i}`} className="hover:bg-neutral-50">
+                      <td className="p-3 font-semibold text-[#536B4D]">{normalizePurposeLabel(r.Purpose)}</td>
                       <td className="p-3 font-semibold text-[#29352D]">{getFloorMeta(r.Floor_No).floorLabel}</td>
                       <td className="p-3 font-mono">{r.Ownership_ID}</td>
                       <td className="p-3">
-                        <span className="font-semibold">{r.Flat_No || r.PropertyID}</span>
-                        {r.PropertyID && r.Flat_No && r.PropertyID !== r.Flat_No && (
-                          <span className="block text-[10px] font-mono text-gray-500">{r.PropertyID}</span>
-                        )}
+                        <span className="font-semibold">{r.Flat_No || '—'}</span>
                       </td>
                       <td className="p-3">{r.Owner_Name || r.OwnerID || '—'}</td>
                       <td className="p-3 whitespace-nowrap">
@@ -1504,8 +1687,8 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                   ))}
                   {filteredOwnershipRows.length === 0 && (
                     <tr>
-                      <td colSpan={11} className="p-6 text-center text-gray-500">
-                        {serverReportLoading ? 'Loading ownership-wise outstanding maintenance report…' : 'No outstanding ownership maintenance dues found.'}
+                      <td colSpan={12} className="p-6 text-center text-gray-500">
+                        {serverReportLoading ? 'Loading ownership-wise outstanding report…' : 'No outstanding ownership dues found.'}
                       </td>
                     </tr>
                   )}
@@ -1515,7 +1698,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
           )}
 
           <p className="text-[11px] text-amber-700">
-            Outstanding maintenance is grouped by Floor (Floor No.) and Ownership_ID, calculated by summing Allocated_Amount from Bill Wise Details grouped by Ownership_ID and deducting from Invoice Register Net_Charge_Amount.
+            Outstanding is segregated by Purpose, grouped by Floor (Floor No.) and Ownership_ID, calculated by summing Allocated_Amount from Bill Wise Details (Invoice &amp; Owner wise) and deducting from Invoice Register Net_Charge_Amount.
           </p>
         </div>
       )}
@@ -1602,15 +1785,17 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
         isOpen={showOwnershipPrintModal}
         onClose={() => setShowOwnershipPrintModal(false)}
         floorGroups={filteredOwnershipFloorGroups}
+        purposeGroups={ownershipPrintPurposeGroups}
+        selectedPurposeLabel={activeOwnershipPurposeGroup?.purposeLabel || 'All Purposes'}
         totalOutstanding={
-          selectedOwnershipFloor === 'all'
+          selectedOwnershipFloor === 'all' && !activeOwnershipPurposeGroup
             ? toReportAmount(ownershipDuesSummary?.totalOutstanding)
-            : filteredOwnershipFloorGroups.reduce((sum, g) => sum + toReportAmount(g.totalOutstanding), 0)
+            : filteredOwnershipPurposeSections.reduce((sum, s) => sum + toReportAmount(s.totalOutstanding), 0)
         }
         ownershipCount={
-          selectedOwnershipFloor === 'all'
+          selectedOwnershipFloor === 'all' && !activeOwnershipPurposeGroup
             ? Number(ownershipDuesSummary?.ownershipCount || filteredOwnershipRows.length)
-            : filteredOwnershipRows.length
+            : new Set(filteredOwnershipRows.map((r: any) => String(r.Ownership_ID || ''))).size
         }
         unlinkedInvoiceCount={Number(ownershipDuesSummary?.unlinkedInvoiceCount || 0)}
         printedDate={(() => {

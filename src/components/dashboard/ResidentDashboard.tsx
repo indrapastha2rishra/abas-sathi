@@ -459,9 +459,9 @@ export const ResidentDashboard: React.FC = () => {
             </div>
 
             <div className="space-y-3">
-              {recentBills.map((inv) => (
+              {recentBills.map((inv, idx) => (
                 <div
-                  key={inv.InvoiceID}
+                  key={`${inv.InvoiceID || inv.Invoice_Number || 'inv'}-${idx}`}
                   className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4] text-xs"
                 >
                   <div className="min-w-0">

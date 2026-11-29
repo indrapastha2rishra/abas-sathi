@@ -5,6 +5,7 @@ import {
   computeOwnershipOutstandingClient,
   computePropertyOutstandingRows,
   groupOwnershipOutstandingByFloor,
+  groupOwnershipOutstandingByPurpose,
   resolveFYRangeForMonth,
   resolveReportKey,
   tabForReportKey,
@@ -498,6 +499,113 @@ test('computeOwnershipOutstandingClient calculates Pending_Invoice_Count and Due
   assert.equal(osh2.Pending_Invoice_Count, 1);
   assert.equal(osh2.Oldest_Pending_Date, '2026-11-10');
   assert.equal(osh2.Due_Months, 0);
+});
+
+test('computeOwnershipOutstandingClient segregates Ownership-wise Outstanding by Purpose with Rate Master fallback and reconciles totals', () => {
+  const res = computeOwnershipOutstandingClient({
+    asOfDate: '2026-11-28',
+    invoices: [
+      {
+        InvoiceID: 'INV-M1',
+        Invoice_Number: 'INV-001',
+        PropertyID: 'P1',
+        Ownership_ID: 'OSH-1',
+        OwnerID: 'O1',
+        Owner_Name: 'Rina Sen',
+        Flat_Number: '101',
+        Purpose: 'Monthly Maintenance',
+        Billing_Date: '2026-08-01',
+        Net_Charge_Amount: 3000,
+        Invoice_Status: 'Partially Paid',
+      } as any,
+      {
+        InvoiceID: 'INV-SF1',
+        Invoice_Number: 'INV-002',
+        PropertyID: 'P1',
+        Ownership_ID: 'OSH-1',
+        OwnerID: 'O1',
+        Owner_Name: 'Rina Sen',
+        Flat_Number: '101',
+        Purpose: 'Sinking Fund',
+        Billing_Date: '2026-10-01',
+        Net_Charge_Amount: 5000,
+        Invoice_Status: 'Unpaid',
+      } as any,
+      {
+        InvoiceID: 'INV-CP1',
+        Invoice_Number: 'INV-003',
+        PropertyID: 'P2',
+        Ownership_ID: 'OSH-2',
+        OwnerID: 'O2',
+        Owner_Name: 'Amit Das',
+        Flat_Number: '201',
+        Purpose: '',
+        RateID: 'RATE-CP',
+        Billing_Date: '2026-09-01',
+        Net_Charge_Amount: 1500,
+        Invoice_Status: 'Unpaid',
+      } as any,
+      // Fully paid Sinking Fund invoice for OSH-2 -> should NOT appear in Sinking Fund pending rows
+      {
+        InvoiceID: 'INV-SF2',
+        Invoice_Number: 'INV-004',
+        PropertyID: 'P2',
+        Ownership_ID: 'OSH-2',
+        OwnerID: 'O2',
+        Owner_Name: 'Amit Das',
+        Flat_Number: '201',
+        Purpose: 'Sinking Fund',
+        Billing_Date: '2026-09-01',
+        Net_Charge_Amount: 4000,
+        Invoice_Status: 'Paid',
+      } as any,
+    ],
+    receipts: [
+      { Transaction_ID: 'TXN-1', Receipt_Status: 'Confirmed' } as any,
+      { Transaction_ID: 'TXN-2', Receipt_Status: 'Confirmed' } as any,
+    ],
+    billAllocations: [
+      { Allocation_ID: 'A1', Transaction_ID: 'TXN-1', InvoiceID: 'INV-M1', Ownership_ID: 'OSH-1', OwnerID: 'O1', Allocated_Amount: 1000 } as any,
+      { Allocation_ID: 'A2', Transaction_ID: 'TXN-2', InvoiceID: 'INV-SF2', Ownership_ID: 'OSH-2', OwnerID: 'O2', Allocated_Amount: 4000 } as any,
+    ],
+    ownerships: [
+      { Ownership_ID: 'OSH-1', PropertyID: 'P1', OwnerID: 'O1', Ownership_Status: 'Current' } as any,
+      { Ownership_ID: 'OSH-2', PropertyID: 'P2', OwnerID: 'O2', Ownership_Status: 'Current' } as any,
+    ],
+    properties: [
+      { PropertyID: 'P1', Flat_No: '101', Floor_No: 1 } as any,
+      { PropertyID: 'P2', Flat_No: '201', Floor_No: 2 } as any,
+    ],
+    owners: [],
+    rates: [{ RateID: 'RATE-CP', Purpose: 'Covered Car Parking' } as any],
+  });
+
+  // Combined ownership total: OSH-1 = 2000 + 5000 = 7000; OSH-2 = 1500; Total = 8500
+  assert.equal(res.summary.ownershipCount, 2);
+  assert.equal(res.summary.purposeCount, 3);
+  assert.equal(res.summary.totalOutstanding, 8500);
+
+  // Purpose-segregated rows: 3 rows total (OSH-1 Maint, OSH-1 Sinking Fund, OSH-2 Car Parking)
+  assert.equal(res.purposeRows.length, 3);
+  const byPurpose = groupOwnershipOutstandingByPurpose(res.purposeRows);
+  assert.deepEqual(
+    byPurpose.map((g) => [g.purposeLabel, g.totalOutstanding, g.ownershipCount]),
+    [
+      ['Sinking Fund', 5000, 1],
+      ['Monthly Maintenance', 2000, 1],
+      ['Covered Car Parking', 1500, 1],
+    ]
+  );
+
+  // Sum across all Purpose groups equals overall summary.totalOutstanding
+  const purposeSum = byPurpose.reduce((s, g) => s + g.totalOutstanding, 0);
+  assert.equal(purposeSum, res.summary.totalOutstanding);
+
+  // Per-purpose Due_Months computed independently per Purpose
+  const osh1Maint = res.purposeRows.find((r: any) => r.Ownership_ID === 'OSH-1' && r.Purpose === 'Monthly Maintenance')!;
+  const osh1Sinking = res.purposeRows.find((r: any) => r.Ownership_ID === 'OSH-1' && r.Purpose === 'Sinking Fund')!;
+  assert.equal(osh1Maint.Due_Months, 3); // Aug -> Nov
+  assert.equal(osh1Sinking.Due_Months, 1); // Oct -> Nov
 });
 
 

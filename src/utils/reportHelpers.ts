@@ -6,6 +6,7 @@ import type {
   OwnerMaster,
   OwnershipHistory,
   PropertyMaster,
+  RateMaster,
 } from '../types/database';
 import {
   computeInvoiceOutstandingBills,
@@ -391,6 +392,78 @@ export function groupOwnershipOutstandingByFloor<T extends Record<string, any>>(
     }));
 }
 
+export interface OwnershipPurposeGroup<T = any> {
+  purposeKey: string;
+  purposeLabel: string;
+  ownershipCount: number;
+  invoiceCount: number;
+  pendingInvoiceCount: number;
+  totalBilled: number;
+  totalPaid: number;
+  totalOutstanding: number;
+  rows: T[];
+}
+
+export function normalizePurposeLabel(raw: unknown): string {
+  const cleaned = String(raw || '').trim().replace(/\s+/g, ' ');
+  return cleaned || 'General / Unspecified';
+}
+
+export function groupOwnershipOutstandingByPurpose<T extends Record<string, any>>(
+  rows: T[]
+): OwnershipPurposeGroup<T>[] {
+  const groups = new Map<string, OwnershipPurposeGroup<T>>();
+
+  (rows || []).forEach((row) => {
+    const purposeLabel = normalizePurposeLabel(row.Purpose);
+    const purposeKey = purposeLabel.toLowerCase();
+    let grp = groups.get(purposeKey);
+    if (!grp) {
+      grp = {
+        purposeKey,
+        purposeLabel,
+        ownershipCount: 0,
+        invoiceCount: 0,
+        pendingInvoiceCount: 0,
+        totalBilled: 0,
+        totalPaid: 0,
+        totalOutstanding: 0,
+        rows: [],
+      };
+      groups.set(purposeKey, grp);
+    }
+    const enriched = row.Purpose === purposeLabel ? row : ({ ...row, Purpose: purposeLabel } as T);
+    grp.rows.push(enriched);
+    grp.ownershipCount += 1;
+    grp.invoiceCount += Number(row.Invoice_Count || 0);
+    grp.pendingInvoiceCount += Number(row.Pending_Invoice_Count ?? row.Invoice_Count ?? 0);
+    grp.totalBilled = Math.round((grp.totalBilled + toReportAmount(row.Total_Billed)) * 100) / 100;
+    grp.totalPaid = Math.round((grp.totalPaid + toReportAmount(row.Total_Paid)) * 100) / 100;
+    grp.totalOutstanding = Math.round((grp.totalOutstanding + toReportAmount(row.Outstanding)) * 100) / 100;
+  });
+
+  return Array.from(groups.values())
+    .sort((a, b) => {
+      if (b.totalOutstanding !== a.totalOutstanding) return b.totalOutstanding - a.totalOutstanding;
+      return a.purposeLabel.localeCompare(b.purposeLabel, undefined, { sensitivity: 'base' });
+    })
+    .map((grp) => ({
+      ...grp,
+      rows: [...grp.rows].sort((a, b) => {
+        const floorA = getFloorMeta(a.Floor_No);
+        const floorB = getFloorMeta(b.Floor_No);
+        if (floorA.floorRank !== floorB.floorRank) return floorA.floorRank - floorB.floorRank;
+        const flatCmp = String(a.Flat_No || a.PropertyID || '').localeCompare(
+          String(b.Flat_No || b.PropertyID || ''),
+          undefined,
+          { numeric: true, sensitivity: 'base' }
+        );
+        if (flatCmp !== 0) return flatCmp;
+        return String(a.Ownership_ID || '').localeCompare(String(b.Ownership_ID || ''));
+      }),
+    }));
+}
+
 export function computeOwnershipOutstandingClient(params: {
   invoices: InvoiceRegister[];
   receipts: FundInflowRegister[];
@@ -398,9 +471,10 @@ export function computeOwnershipOutstandingClient(params: {
   ownerships: OwnershipHistory[];
   properties: PropertyMaster[];
   owners: OwnerMaster[];
+  rates?: RateMaster[];
   asOfDate?: string | Date;
 }) {
-  const { invoices, receipts, billAllocations, ownerships, properties, owners, asOfDate } = params;
+  const { invoices, receipts, billAllocations, ownerships, properties, owners, rates = [], asOfDate } = params;
   const asOfDateKey = toReportDateKey(asOfDate || new Date()) || localDateKey(new Date());
   const normName = (v: unknown) => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
   const monthsBetweenDates = (startKey: string, endKey: string) => {
@@ -428,6 +502,12 @@ export function computeOwnershipOutstandingClient(params: {
   (owners || []).forEach((o) => {
     const id = String(o.OwnerID || (o as any).Owner_ID || '').trim();
     if (id) ownerByIdUpper.set(id.toUpperCase(), o);
+  });
+
+  const rateByIdUpper = new Map<string, RateMaster>();
+  (rates || []).forEach((rt) => {
+    const id = String(rt.RateID || (rt as any).Rate_ID || '').trim();
+    if (id) rateByIdUpper.set(id.toUpperCase(), rt);
   });
 
   const receiptByTxnIdUpper = new Map<
@@ -519,7 +599,7 @@ export function computeOwnershipOutstandingClient(params: {
         Data_Link_Status: ownershipId && history?.Ownership_ID ? 'Linked' : 'Needs review',
         _legacyPaid: 0,
         _hasOwnershipId: Boolean(ownershipId),
-        _invoices: [] as Array<{ invId: string; invNum: string; net: number; refDate: string }>,
+        _invoices: [] as Array<{ invId: string; invNum: string; net: number; refDate: string; purpose: string }>,
       };
       grouped.set(key, entry);
     } else {
@@ -536,10 +616,13 @@ export function computeOwnershipOutstandingClient(params: {
       toReportDateKey(inv.Bill_Period_From) ||
       toReportDateKey(inv.Due_Date) ||
       toReportDateKey(inv.Created_At);
+    const rateId = String(inv.RateID || (inv as any).Rate_ID || '').trim();
+    const rateObj = rateId ? rateByIdUpper.get(rateId.toUpperCase()) : undefined;
+    const purpose = normalizePurposeLabel(inv.Purpose || rateObj?.Purpose);
     entry.Invoice_Count += 1;
     entry.Total_Billed = Math.round((entry.Total_Billed + net) * 100) / 100;
     entry._legacyPaid = Math.round((entry._legacyPaid + legacyPaid) * 100) / 100;
-    entry._invoices.push({ invId, invNum, net, refDate });
+    entry._invoices.push({ invId, invNum, net, refDate, purpose });
   });
 
   // Check Paid from Bill Wise Details against mentioned Invoice (InvoiceID / Invoice_Number) and Owner wise
@@ -644,6 +727,7 @@ export function computeOwnershipOutstandingClient(params: {
   });
 
   let unlinkedInvoiceCount = 0;
+  const purposeRows: any[] = [];
 
   const data = Array.from(grouped.entries())
     .map(([key, entry]) => {
@@ -664,6 +748,14 @@ export function computeOwnershipOutstandingClient(params: {
       const remainingByInvKey = new Map<string, number>();
       let pendingInvoiceCount = 0;
       let oldestPendingDate = '';
+
+      const invoiceOutcomes: Array<{
+        purpose: string;
+        net: number;
+        paid: number;
+        due: number;
+        refDate: string;
+      }> = [];
 
       sortedInvoices.forEach((invItem) => {
         const invAllocKey = invItem.invId
@@ -691,12 +783,98 @@ export function computeOwnershipOutstandingClient(params: {
             oldestPendingDate = invItem.refDate;
           }
         }
+        invoiceOutcomes.push({
+          purpose: invItem.purpose,
+          net: invItem.net,
+          paid: Math.max(0, Math.round((invItem.net - invDue) * 100) / 100),
+          due: invDue,
+          refDate: invItem.refDate,
+        });
       });
+
+      // Reconcile any over-allocation on an individual invoice so sum of purpose outstandings === ownership Outstanding
+      const outcomeDueSum = roundMoney(invoiceOutcomes.reduce((s, it) => s + it.due, 0));
+      let residualCredit = Math.max(0, roundMoney(outcomeDueSum - outstanding));
+      if (residualCredit > 0) {
+        invoiceOutcomes.forEach((it) => {
+          if (it.due > 0 && residualCredit > 0) {
+            const absorb = Math.min(it.due, residualCredit);
+            it.due = roundMoney(it.due - absorb);
+            it.paid = roundMoney(it.net - it.due);
+            residualCredit = roundMoney(residualCredit - absorb);
+          }
+        });
+      }
+
+      const purposeBuckets = new Map<
+        string,
+        {
+          purpose: string;
+          invoiceCount: number;
+          pendingInvoiceCount: number;
+          totalBilled: number;
+          totalPaid: number;
+          outstanding: number;
+          oldestPendingDate: string;
+        }
+      >();
+      invoiceOutcomes.forEach((it) => {
+        const pKey = it.purpose.toLowerCase();
+        let pb = purposeBuckets.get(pKey);
+        if (!pb) {
+          pb = {
+            purpose: it.purpose,
+            invoiceCount: 0,
+            pendingInvoiceCount: 0,
+            totalBilled: 0,
+            totalPaid: 0,
+            outstanding: 0,
+            oldestPendingDate: '',
+          };
+          purposeBuckets.set(pKey, pb);
+        }
+        pb.invoiceCount += 1;
+        pb.totalBilled = roundMoney(pb.totalBilled + it.net);
+        pb.totalPaid = roundMoney(pb.totalPaid + it.paid);
+        pb.outstanding = roundMoney(pb.outstanding + it.due);
+        if (it.due > 0) {
+          pb.pendingInvoiceCount += 1;
+          if (it.refDate && (!pb.oldestPendingDate || it.refDate < pb.oldestPendingDate)) {
+            pb.oldestPendingDate = it.refDate;
+          }
+        }
+      });
+
+      const purposeBreakdown = Array.from(purposeBuckets.values())
+        .filter((pb) => pb.outstanding > 0)
+        .map((pb) => ({
+          ...pb,
+          dueMonths: pb.oldestPendingDate ? monthsBetweenDates(pb.oldestPendingDate, asOfDateKey) : 0,
+        }));
 
       const dueMonths = oldestPendingDate ? monthsBetweenDates(oldestPendingDate, asOfDateKey) : 0;
       const { _legacyPaid, _hasOwnershipId, _invoices, ...publicRow } = entry;
+
+      if (outstanding > 0) {
+        purposeBreakdown.forEach((pb) => {
+          purposeRows.push({
+            ...publicRow,
+            Purpose: pb.purpose,
+            Invoice_Count: pb.invoiceCount,
+            Pending_Invoice_Count: pb.pendingInvoiceCount,
+            Due_Months: pb.dueMonths,
+            Oldest_Pending_Date: pb.oldestPendingDate,
+            Total_Billed: pb.totalBilled,
+            Total_Paid: pb.totalPaid,
+            Outstanding: pb.outstanding,
+          });
+        });
+      }
+
       return {
         ...publicRow,
+        Purposes: purposeBreakdown.map((pb) => pb.purpose),
+        Purpose_Breakdown: purposeBreakdown,
         Pending_Invoice_Count: pendingInvoiceCount,
         Due_Months: dueMonths,
         Oldest_Pending_Date: oldestPendingDate,
@@ -718,11 +896,32 @@ export function computeOwnershipOutstandingClient(params: {
       return String(a.Ownership_ID || '').localeCompare(String(b.Ownership_ID || ''));
     });
 
+  const byPurpose = groupOwnershipOutstandingByPurpose(purposeRows);
+  const purposeRankMap = new Map(byPurpose.map((g, idx) => [g.purposeKey, idx]));
+  const sortedPurposeRows = [...purposeRows].sort((a, b) => {
+    const rankA = purposeRankMap.get(normalizePurposeLabel(a.Purpose).toLowerCase()) ?? Number.MAX_SAFE_INTEGER;
+    const rankB = purposeRankMap.get(normalizePurposeLabel(b.Purpose).toLowerCase()) ?? Number.MAX_SAFE_INTEGER;
+    if (rankA !== rankB) return rankA - rankB;
+    const floorA = getFloorMeta(a.Floor_No);
+    const floorB = getFloorMeta(b.Floor_No);
+    if (floorA.floorRank !== floorB.floorRank) return floorA.floorRank - floorB.floorRank;
+    const flatCmp = String(a.Flat_No || a.PropertyID || '').localeCompare(
+      String(b.Flat_No || b.PropertyID || ''),
+      undefined,
+      { numeric: true, sensitivity: 'base' }
+    );
+    if (flatCmp !== 0) return flatCmp;
+    return String(a.Ownership_ID || '').localeCompare(String(b.Ownership_ID || ''));
+  });
+
   const totalOutstanding = roundMoney(data.reduce((s, r) => s + r.Outstanding, 0));
   return {
     data,
+    purposeRows: sortedPurposeRows,
+    byPurpose,
     summary: {
       ownershipCount: data.length,
+      purposeCount: byPurpose.length,
       totalOutstanding,
       unlinkedInvoiceCount,
     },

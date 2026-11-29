@@ -28,13 +28,17 @@ import {
 } from 'lucide-react';
 import { NoticeMaster } from '../../types/database';
 import { NoticeDetailModal } from '../modals/NoticeDetailModal';
-import { OwnershipOutstandingPrintModal } from '../modals/OwnershipOutstandingPrintModal';
+import {
+  OwnershipOutstandingPrintModal,
+  OwnershipPurposePrintGroup,
+} from '../modals/OwnershipOutstandingPrintModal';
 import { formatDateDisplay, getMonthShortName } from '../../utils/dateFormat';
 import { readFundBalanceCache, writeFundBalanceCache } from '../../utils/localDataCache';
 import {
   computeOwnershipOutstandingClient,
   getFloorMeta,
   groupOwnershipOutstandingByFloor,
+  normalizePurposeLabel,
   toReportAmount,
   toReportDateKey,
 } from '../../utils/reportHelpers';
@@ -86,6 +90,7 @@ export const AdminDashboard: React.FC = () => {
   const [fundBalanceSummary,setFundBalanceSummary]=useState<any>(() => readFundBalanceCache(sessionInfo.societyCode, sessionInfo.user?.userId));
   const [residentModeNotice, setResidentModeNotice] = useState<string>('');
   const [showOwnershipPrintModal, setShowOwnershipPrintModal] = useState(false);
+  const [selectedOwnershipPurpose, setSelectedOwnershipPurpose] = useState<string>('all');
   const [selectedNotice, setSelectedNotice] = useState<NoticeMaster | null>(null);
   const [noticeAttachmentError, setNoticeAttachmentError] = useState('');
 
@@ -231,17 +236,59 @@ export const AdminDashboard: React.FC = () => {
         ownerships,
         properties,
         owners,
+        rates,
       }),
-    [invoices, receipts, billAllocations, ownerships, properties, owners]
+    [invoices, receipts, billAllocations, ownerships, properties, owners, rates]
   );
-  const sortedOwnershipOutstandingRows = useMemo(
-    () => sortOwnershipOutstandingByFlatAsc(ownershipOutstanding.data),
-    [ownershipOutstanding.data]
+  const ownershipPurposeGroups = useMemo(
+    () => ownershipOutstanding.byPurpose || [],
+    [ownershipOutstanding.byPurpose]
   );
+  useEffect(() => {
+    if (
+      selectedOwnershipPurpose !== 'all' &&
+      !ownershipPurposeGroups.some((g) => g.purposeKey === selectedOwnershipPurpose)
+    ) {
+      setSelectedOwnershipPurpose('all');
+    }
+  }, [ownershipPurposeGroups, selectedOwnershipPurpose]);
+
+  const activeOwnershipPurposeGroup = useMemo(
+    () =>
+      selectedOwnershipPurpose === 'all'
+        ? null
+        : ownershipPurposeGroups.find((g) => g.purposeKey === selectedOwnershipPurpose) || null,
+    [ownershipPurposeGroups, selectedOwnershipPurpose]
+  );
+
+  const sortedOwnershipOutstandingRows = useMemo(() => {
+    if (activeOwnershipPurposeGroup) {
+      return sortOwnershipOutstandingByFlatAsc(activeOwnershipPurposeGroup.rows);
+    }
+    const basePurposeRows = ownershipOutstanding.purposeRows || ownershipOutstanding.data;
+    return basePurposeRows;
+  }, [activeOwnershipPurposeGroup, ownershipOutstanding.purposeRows, ownershipOutstanding.data]);
+
   const ownershipFloorSummary = useMemo(
-    () => groupOwnershipOutstandingByFloor(ownershipOutstanding.data, properties),
-    [ownershipOutstanding.data, properties]
+    () =>
+      groupOwnershipOutstandingByFloor(
+        activeOwnershipPurposeGroup ? activeOwnershipPurposeGroup.rows : ownershipOutstanding.data,
+        properties
+      ),
+    [activeOwnershipPurposeGroup, ownershipOutstanding.data, properties]
   );
+
+  const ownershipPrintPurposeGroups = useMemo<OwnershipPurposePrintGroup[]>(() => {
+    const groups = activeOwnershipPurposeGroup ? [activeOwnershipPurposeGroup] : ownershipPurposeGroups;
+    return groups.map((pGrp) => ({
+      purposeKey: pGrp.purposeKey,
+      purposeLabel: pGrp.purposeLabel,
+      ownershipCount: pGrp.ownershipCount,
+      pendingInvoiceCount: pGrp.pendingInvoiceCount,
+      totalOutstanding: pGrp.totalOutstanding,
+      floorGroups: groupOwnershipOutstandingByFloor(pGrp.rows, properties),
+    }));
+  }, [activeOwnershipPurposeGroup, ownershipPurposeGroups, properties]);
   const recentRequests = [...activityRequests]
     .sort((a, b) => String(b.Updated_At || b.Request_Date || b.Created_At || '').localeCompare(String(a.Updated_At || a.Request_Date || a.Created_At || '')))
     .slice(0, 4);
@@ -735,12 +782,21 @@ export const AdminDashboard: React.FC = () => {
               <p className="text-xs text-gray-500">
                 Total Outstanding:{' '}
                 <strong className="text-red-700">
-                  ₹{Number(ownershipOutstanding.summary.totalOutstanding || 0).toLocaleString('en-IN', {
+                  ₹{Number(
+                    activeOwnershipPurposeGroup
+                      ? activeOwnershipPurposeGroup.totalOutstanding
+                      : ownershipOutstanding.summary.totalOutstanding || 0
+                  ).toLocaleString('en-IN', {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
                   })}
                 </strong>{' '}
-                across {ownershipOutstanding.summary.ownershipCount} ownership record(s) • Net_Charge_Amount − Bill Wise Details (Invoice &amp; Owner wise)
+                across{' '}
+                {activeOwnershipPurposeGroup
+                  ? activeOwnershipPurposeGroup.ownershipCount
+                  : ownershipOutstanding.summary.ownershipCount}{' '}
+                ownership record(s)
+                {activeOwnershipPurposeGroup ? ` (${activeOwnershipPurposeGroup.purposeLabel})` : ''} • Net_Charge_Amount − Bill Wise Details (Invoice &amp; Owner wise)
                 {ownershipOutstanding.summary.unlinkedInvoiceCount > 0
                   ? ` • ${ownershipOutstanding.summary.unlinkedInvoiceCount} unlinked invoice(s)`
                   : ''}
@@ -767,6 +823,47 @@ export const AdminDashboard: React.FC = () => {
             </div>
           </div>
 
+          {ownershipPurposeGroups.length > 0 && (
+            <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-semibold text-[#536B4D]">By Purpose:</span>
+              <button
+                type="button"
+                onClick={() => setSelectedOwnershipPurpose('all')}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] transition-colors cursor-pointer ${
+                  selectedOwnershipPurpose === 'all'
+                    ? 'border-[#536B4D] bg-[#536B4D] text-white font-bold'
+                    : 'border-[#E8E1D4] bg-[#F7F4EC] text-[#29352D] hover:bg-[#EFECE4]'
+                }`}
+              >
+                <span>All Purposes</span>
+                <span>({ownershipPurposeGroups.length})</span>
+              </button>
+              {ownershipPurposeGroups.map((pGrp) => {
+                const isSelected = selectedOwnershipPurpose === pGrp.purposeKey;
+                return (
+                  <button
+                    key={pGrp.purposeKey}
+                    type="button"
+                    onClick={() =>
+                      setSelectedOwnershipPurpose((cur) => (cur === pGrp.purposeKey ? 'all' : pGrp.purposeKey))
+                    }
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'border-[#536B4D] bg-[#536B4D]/15 ring-1 ring-[#536B4D]'
+                        : 'border-[#E8E1D4] bg-[#F7F4EC] hover:bg-[#EFECE4]'
+                    }`}
+                  >
+                    <span className="font-bold text-[#29352D]">{pGrp.purposeLabel}:</span>
+                    <span className="font-bold text-red-700">
+                      ₹{pGrp.totalOutstanding.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                    <span className="text-gray-500">({pGrp.ownershipCount})</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {ownershipFloorSummary.length > 0 && (
             <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
               <span className="font-semibold text-[#536B4D]">By Floor:</span>
@@ -790,9 +887,10 @@ export const AdminDashboard: React.FC = () => {
               <thead className="bg-[#F7F4EC] text-[#29352D]">
                 <tr>
                   <th className="px-3 py-2.5 font-bold">Ownership ID</th>
-                  <th className="px-3 py-2.5 font-bold">PropertyID / Flat</th>
+                  <th className="px-3 py-2.5 font-bold">Flat No.</th>
                   <th className="px-3 py-2.5 font-bold">Floor</th>
                   <th className="px-3 py-2.5 font-bold">Owner</th>
+                  <th className="px-3 py-2.5 font-bold">Purpose</th>
                   <th className="px-3 py-2.5 font-bold">Ownership Period</th>
                   <th className="px-3 py-2.5 font-bold text-right">Pending Invoices</th>
                   <th className="px-3 py-2.5 font-bold text-right text-red-700">Outstanding</th>
@@ -800,20 +898,18 @@ export const AdminDashboard: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E8E1D4]">
-                {sortedOwnershipOutstandingRows.slice(0, 8).map((r, i) => {
+                {sortedOwnershipOutstandingRows.slice(0, 8).map((r: any, i: number) => {
                   const pendingCount = Number(r.Pending_Invoice_Count ?? r.Invoice_Count ?? 0);
                   const dueMonths = Number(r.Due_Months || 0);
                   return (
-                    <tr key={`${r.Ownership_ID}-${r.PropertyID}-${i}`} className="hover:bg-neutral-50 transition-colors">
+                    <tr key={`${r.Ownership_ID}-${r.PropertyID}-${r.Purpose || ''}-${i}`} className="hover:bg-neutral-50 transition-colors">
                       <td className="px-3 py-2.5 font-mono text-gray-600">{r.Ownership_ID}</td>
                       <td className="px-3 py-2.5">
-                        <span className="font-bold text-[#536B4D]">{r.Flat_No || r.PropertyID}</span>
-                        {r.PropertyID && r.Flat_No && r.PropertyID !== r.Flat_No && (
-                          <span className="block text-[10px] font-mono text-gray-500">{r.PropertyID}</span>
-                        )}
+                        <span className="font-bold text-[#536B4D]">{r.Flat_No || '—'}</span>
                       </td>
                       <td className="px-3 py-2.5 font-medium text-gray-700">{getFloorMeta(r.Floor_No).floorLabel}</td>
                       <td className="px-3 py-2.5 font-medium text-[#29352D]">{r.Owner_Name || r.OwnerID || '—'}</td>
+                      <td className="px-3 py-2.5 font-medium text-[#536B4D]">{normalizePurposeLabel(r.Purpose)}</td>
                       <td className="px-3 py-2.5 whitespace-nowrap text-gray-600">
                         {formatDateDisplay(r.Ownership_Start_Date, '—')} to {formatDateDisplay(r.Ownership_End_Date, 'Current')}
                       </td>
@@ -836,7 +932,7 @@ export const AdminDashboard: React.FC = () => {
                 })}
                 {sortedOwnershipOutstandingRows.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="px-3 py-6 text-center text-gray-500">
+                    <td colSpan={9} className="px-3 py-6 text-center text-gray-500">
                       No outstanding ownership dues found.
                     </td>
                   </tr>
@@ -846,7 +942,7 @@ export const AdminDashboard: React.FC = () => {
           </div>
           {sortedOwnershipOutstandingRows.length > 8 && (
             <p className="mt-3 text-[11px] text-gray-500 no-print">
-              Showing top 8 of {sortedOwnershipOutstandingRows.length} ownership record(s) sorted by Flat No.
+              Showing top 8 of {sortedOwnershipOutstandingRows.length} purpose-segregated ownership record(s).
             </p>
           )}
         </div>
@@ -1104,8 +1200,18 @@ export const AdminDashboard: React.FC = () => {
         isOpen={showOwnershipPrintModal}
         onClose={() => setShowOwnershipPrintModal(false)}
         floorGroups={ownershipFloorSummary}
-        totalOutstanding={Number(ownershipOutstanding.summary.totalOutstanding || 0)}
-        ownershipCount={Number(ownershipOutstanding.summary.ownershipCount || sortedOwnershipOutstandingRows.length)}
+        purposeGroups={ownershipPrintPurposeGroups}
+        selectedPurposeLabel={activeOwnershipPurposeGroup?.purposeLabel || 'All Purposes'}
+        totalOutstanding={Number(
+          activeOwnershipPurposeGroup
+            ? activeOwnershipPurposeGroup.totalOutstanding
+            : ownershipOutstanding.summary.totalOutstanding || 0
+        )}
+        ownershipCount={Number(
+          activeOwnershipPurposeGroup
+            ? activeOwnershipPurposeGroup.ownershipCount
+            : ownershipOutstanding.summary.ownershipCount || ownershipOutstanding.data.length
+        )}
         unlinkedInvoiceCount={Number(ownershipOutstanding.summary.unlinkedInvoiceCount || 0)}
         printedDate={todayKey}
         societyName={societySettings.societyName || t.apartmentName}

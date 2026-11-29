@@ -259,8 +259,8 @@ export const ResidentReportsView: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E8E1D4]">
-                {ledger.rows.map((row) => (
-                  <tr key={row.id} className="hover:bg-neutral-50">
+                {ledger.rows.map((row, idx) => (
+                  <tr key={`${row.id || 'row'}-${idx}`} className="hover:bg-neutral-50">
                     <td className="px-3 py-2.5 text-gray-600">{formatDateDisplay(row.date, '—')}</td>
                     <td className="px-3 py-2.5 font-mono font-bold text-[#29352D]">{row.refNo}</td>
                     <td className="px-3 py-2.5">{row.entryType}</td>
@@ -305,8 +305,8 @@ export const ResidentReportsView: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E8E1D4]">
-                  {summary.billMetrics.map((i) => (
-                    <tr key={i.InvoiceID}>
+                  {summary.billMetrics.map((i, idx) => (
+                    <tr key={`${i.InvoiceID || i.Invoice_Number || 'inv'}-${idx}`}>
                       <td className="px-3 py-2.5 font-bold text-[#29352D]">{i.Invoice_Number || i.InvoiceID}</td>
                       <td className="px-3 py-2.5">{i.Purpose}</td>
                       <td className="px-3 py-2.5 text-gray-500">{formatDateDisplay(i.Bill_Period_From, '—')} – {formatDateDisplay(i.Bill_Period_To, '—')}</td>
