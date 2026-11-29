@@ -4,6 +4,7 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useApp } from '../../context/AppContext';
 import {
   Building2,
@@ -805,7 +806,12 @@ export const AdminDashboard: React.FC = () => {
             <div className="flex flex-wrap items-center gap-3 no-print">
               <button
                 type="button"
-                onClick={() => setShowOwnershipPrintModal(true)}
+                onClick={() => {
+                  flushSync(() => {
+                    setShowOwnershipPrintModal(true);
+                  });
+                  window.print();
+                }}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-[#536B4D] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#3F523A] transition-colors shadow-2xs cursor-pointer"
               >
                 <Printer className="h-3.5 w-3.5" />

@@ -4,6 +4,7 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { BalanceSheetWorkflow } from './BalanceSheetWorkflow';
 import { YearEndClosingWorkflow } from './YearEndClosingWorkflow';
 import {
@@ -1354,7 +1355,12 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
 
               <button
                 type="button"
-                onClick={() => setShowOwnershipPrintModal(true)}
+                onClick={() => {
+                  flushSync(() => {
+                    setShowOwnershipPrintModal(true);
+                  });
+                  window.print();
+                }}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E8E1D4] bg-white text-[#29352D] text-xs font-bold hover:bg-[#F7F4EC] cursor-pointer"
               >
                 <Printer className="h-3.5 w-3.5 text-[#536B4D]" /> Print/Download PDF

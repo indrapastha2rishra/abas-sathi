@@ -4,7 +4,7 @@
  */
 
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { Printer, X, Layers } from 'lucide-react';
 import { formatDateDisplay } from '../../utils/dateFormat';
 import { OwnershipFloorGroup, toReportAmount } from '../../utils/reportHelpers';
@@ -159,7 +159,7 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
   const hasMultiplePurposes = effectivePurposeGroups.length > 1;
   const totalVisualRows =
     totalUnits +
-    totalFloorBlocks * 2 +
+    totalFloorBlocks +
     effectivePurposeGroups.length * (hasMultiplePurposes ? 2 : 1);
   const isUltraCompact = totalVisualRows > 38;
   const isCompact = !isUltraCompact && totalVisualRows > 20;
@@ -176,7 +176,9 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
       : 'text-[11px] leading-snug';
 
   const handlePrintClick = () => {
-    recomputePrintZoom();
+    flushSync(() => {
+      recomputePrintZoom();
+    });
     window.print();
   };
 
@@ -193,7 +195,7 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
       }}
       className="invoice-print-overlay ownership-pdf-modal-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto backdrop-blur-xs print:static print:bg-transparent print:p-0 print:overflow-visible"
     >
-      <div className="relative w-full max-w-5xl max-h-[92vh] flex flex-col rounded-2xl bg-[#F7F4EC] shadow-2xl overflow-hidden border border-[#E8E1D4] animate-in fade-in zoom-in-95 duration-200 print:max-h-none print:bg-white print:shadow-none print:border-none print:overflow-visible">
+      <div className="relative w-full max-w-5xl max-h-[92vh] flex flex-col rounded-2xl bg-[#F7F4EC] shadow-2xl overflow-hidden border border-[#E8E1D4] animate-in fade-in zoom-in-95 duration-200 print:block print:h-auto print:max-h-none print:bg-white print:shadow-none print:border-none print:overflow-visible">
         {/* Modal Controls Header */}
         <div className="invoice-print-controls shrink-0 flex items-center justify-between gap-3 border-b border-[#E8E1D4] bg-[#F7F4EC] px-6 py-3.5">
           <div className="flex items-center gap-2 min-w-0">
@@ -223,7 +225,7 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
         </div>
 
         {/* Printable One-Page Sheet Body */}
-        <div className="p-4 md:p-6 overflow-y-auto flex-1 print:p-0 print:overflow-visible">
+        <div className="ownership-pdf-modal-scroll p-4 md:p-6 overflow-y-auto flex-1 print:block print:p-0 print:overflow-visible">
           <div
             ref={sheetRef}
             className={`ownership-onepage-sheet ${printZoomClass} mx-auto w-full max-w-[760px] bg-white text-[#29352D] rounded-xl border border-[#E8E1D4] p-5 shadow-xs space-y-2.5 print:rounded-none print:border-0 print:p-0 print:shadow-none print:space-y-2`}
@@ -335,8 +337,8 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
                 No outstanding ownership dues found.
               </div>
             ) : (
-              <div className="rounded-lg border border-[#E8E1D4] overflow-hidden">
-                <table className={`w-full text-left border-collapse ${tableText}`}>
+              <div className="ownership-table-wrap rounded-lg border border-[#E8E1D4] overflow-hidden print:overflow-visible print:rounded-none">
+                <table className={`ownership-outstanding-print-table w-full text-left border-collapse ${tableText}`}>
                   <thead className="bg-[#536B4D] text-white print:bg-[#EFECE4] print:text-[#29352D] print:border-b-2 print:border-[#536B4D]">
                     <tr>
                       <th className={`${cellPad} font-bold whitespace-nowrap`}>Ownership ID</th>
@@ -352,7 +354,7 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
                     {effectivePurposeGroups.map((pGrp) => (
                       <React.Fragment key={pGrp.purposeKey}>
                         {/* Purpose Section Banner Row */}
-                        <tr className="bg-[#536B4D]/15 border-t-2 border-b border-[#536B4D]/50">
+                        <tr className="ownership-group-header-row bg-[#536B4D]/15 border-t-2 border-b border-[#536B4D]/50">
                           <td colSpan={7} className={`${cellPad} font-bold text-[#29352D]`}>
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-[#29352D]">
@@ -377,7 +379,7 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
                           return (
                             <React.Fragment key={`${pGrp.purposeKey}-${grp.floorKey}`}>
                               {/* Floor Group Header Row */}
-                              <tr className="bg-[#F7F4EC] border-t border-b border-[#536B4D]/30">
+                              <tr className="ownership-group-header-row bg-[#F7F4EC] border-t border-b border-[#536B4D]/30">
                                 <td colSpan={7} className={`${cellPad} font-bold text-[#29352D]`}>
                                   <div className="flex items-center justify-between gap-2">
                                     <span>
@@ -432,18 +434,6 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
                                   </tr>
                                 );
                               })}
-
-                              {/* Floor Subtotal Row */}
-                              <tr className="bg-[#F7F4EC]/60 border-b border-[#536B4D]/25 font-semibold text-[#29352D]">
-                                <td colSpan={4} className={`${cellPad} text-right text-gray-700`}>
-                                  {grp.floorLabel} Subtotal ({grp.ownershipCount} unit{grp.ownershipCount === 1 ? '' : 's'})
-                                </td>
-                                <td className={`${cellPad} text-right`}>{floorPendingCount}</td>
-                                <td className={`${cellPad} text-right font-bold text-red-700 whitespace-nowrap`}>
-                                  {formatINR(grp.totalOutstanding)}
-                                </td>
-                                <td className={cellPad}></td>
-                              </tr>
                             </React.Fragment>
                           );
                         })}

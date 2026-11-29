@@ -11,10 +11,17 @@ import {
   isExcludedAllocationStatus,
   toInvoiceAmount,
 } from '../../utils/invoiceOutstanding';
-import { Printer, X, CheckCircle2 } from 'lucide-react';
+import { Printer, X, CheckCircle2, MessageCircle } from 'lucide-react';
+import { WhatsAppShareModal } from './WhatsAppShareModal';
+import {
+  buildReceiptWhatsAppMessage,
+  canUseWhatsAppMessaging,
+  resolveOwnerContactForRecord,
+} from '../../utils/whatsappHelpers';
 
 export const ReceiptPrintModal: React.FC = () => {
-  const { previewReceipt, setPreviewReceipt, billAllocations, t, activeRole, residentProperty, societySettings } = useApp();
+  const { previewReceipt, setPreviewReceipt, billAllocations, owners, ownerships, t, activeRole, residentProperty, societySettings } = useApp();
+  const [showWhatsAppModal, setShowWhatsAppModal] = React.useState(false);
 
   const societyName = societySettings.societyName || '[Society Name]';
   const societyAddress = societySettings.societyAddress || '[Society Address]';
@@ -44,6 +51,16 @@ export const ReceiptPrintModal: React.FC = () => {
             </span>
           </div>
           <div className="flex items-center gap-2">
+            {canUseWhatsAppMessaging(activeRole) && (
+              <button
+                type="button"
+                onClick={() => setShowWhatsAppModal(true)}
+                className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs md:text-sm font-medium text-white shadow-xs hover:bg-emerald-700 transition-colors cursor-pointer"
+              >
+                <MessageCircle className="h-4 w-4" />
+                <span>WhatsApp</span>
+              </button>
+            )}
             <button
               onClick={handlePrint}
               className="flex items-center gap-2 rounded-lg bg-[#536B4D] px-4 py-2 text-xs md:text-sm font-medium text-white shadow-xs hover:bg-[#3F523A] transition-colors cursor-pointer"
@@ -158,6 +175,26 @@ export const ReceiptPrintModal: React.FC = () => {
           </div>
         </div>
       </div>
+      {showWhatsAppModal && (() => {
+        const contact = resolveOwnerContactForRecord(previewReceipt, owners, ownerships);
+        return (
+          <WhatsAppShareModal
+            isOpen={showWhatsAppModal}
+            onClose={() => setShowWhatsAppModal(false)}
+            activeRole={activeRole}
+            title={`Send Money Receipt via WhatsApp — ${previewReceipt.Receipt_Number || previewReceipt.Transaction_ID}`}
+            recipientName={contact.ownerName}
+            flatNo={String(previewReceipt.Flat_No || previewReceipt.PropertyID || '')}
+            initialPhone={contact.mobileNo}
+            initialMessage={buildReceiptWhatsAppMessage({
+              receipt: previewReceipt,
+              allocations,
+              societyName,
+              ownerName: contact.ownerName,
+            })}
+          />
+        );
+      })()}
     </div>
   );
 };

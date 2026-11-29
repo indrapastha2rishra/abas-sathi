@@ -18,7 +18,14 @@ import {
   Calculator,
   CreditCard,
   RefreshCw,
+  MessageCircle,
 } from 'lucide-react';
+import { WhatsAppShareModal } from '../modals/WhatsAppShareModal';
+import {
+  buildInvoiceWhatsAppMessage,
+  canUseWhatsAppMessaging,
+  resolveOwnerContactForRecord,
+} from '../../utils/whatsappHelpers';
 import { calculateChargeAmount, calculateNetChargeAmount } from '../../utils/calculations';
 import type { InvoiceRegister } from '../../types/database';
 import { calculateResidentInvoiceMetrics } from '../../utils/residentBilling';
@@ -59,7 +66,10 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
     billAllocations,
     residentProperty,
     properties,
+    owners,
+    ownerships,
     rates,
+    societySettings,
     generateInvoice,
     cancelInvoice,
     setPreviewInvoice,
@@ -72,6 +82,7 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
     hasPermission,
     t,
   } = useApp();
+  const [whatsappInvoice, setWhatsappInvoice] = useState<any | null>(null);
 
   const residentSafeTab = activeRole === 'Resident' ? 'register' : initialTab;
   const [activeSubTab, setActiveSubTab] = useState<'register' | 'generate' | 'rates' | 'outstanding'>(residentSafeTab);
@@ -432,6 +443,17 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                           <button onClick={() => setPreviewInvoice(inv as any)} className="flex items-center gap-1 text-xs font-semibold text-[#536B4D] hover:underline cursor-pointer">
                             <Printer className="h-3.5 w-3.5" /><span>View</span>
                           </button>
+                          {canUseWhatsAppMessaging(activeRole) && inv.Invoice_Status !== 'Cancelled' && (
+                            <button
+                              type="button"
+                              onClick={() => setWhatsappInvoice(inv)}
+                              title="Send Invoice via WhatsApp"
+                              className="flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline cursor-pointer"
+                            >
+                              <MessageCircle className="h-3.5 w-3.5" />
+                              <span>WhatsApp</span>
+                            </button>
+                          )}
                           {activeRole==='Admin'&&hasPermission('Maintenance & Invoices','Can_Delete')&&inv.Invoice_Status!=='Cancelled'&&Number(inv.Paid_Amount||0)===0&&inv.InvoiceID&&<button onClick={async()=>{const reason=window.prompt('Invoice cancellation reason:');if(!reason?.trim()||!inv.InvoiceID)return;try{await cancelInvoice(inv.InvoiceID,reason);}catch(e:any){window.alert(e?.message||'Invoice cancellation failed.');}}} className="text-xs font-semibold text-red-700 hover:underline">Cancel</button>}
                         </div>
                       </td>
@@ -691,6 +713,29 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
           </div>
         </div>
       )}
+      {whatsappInvoice && (() => {
+        const contact = resolveOwnerContactForRecord(whatsappInvoice, owners, ownerships);
+        const outstandingAmt = getInvoiceOutstanding(whatsappInvoice);
+        const paidAmt = toInvoiceAmount(whatsappInvoice.Paid_Amount);
+        return (
+          <WhatsAppShareModal
+            isOpen={Boolean(whatsappInvoice)}
+            onClose={() => setWhatsappInvoice(null)}
+            activeRole={activeRole}
+            title={`Send Invoice via WhatsApp — ${whatsappInvoice.Invoice_Number || whatsappInvoice.InvoiceID}`}
+            recipientName={contact.ownerName}
+            flatNo={String(whatsappInvoice.Flat_Number || whatsappInvoice.PropertyID || '')}
+            initialPhone={contact.mobileNo}
+            initialMessage={buildInvoiceWhatsAppMessage({
+              invoice: whatsappInvoice,
+              societyName: societySettings.societyName || t.apartmentName,
+              ownerName: contact.ownerName,
+              paidAmount: paidAmt,
+              outstandingAmount: outstandingAmt,
+            })}
+          />
+        );
+      })()}
     </div>
   );
 };

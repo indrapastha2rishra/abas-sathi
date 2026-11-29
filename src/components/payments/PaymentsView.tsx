@@ -20,7 +20,14 @@ import {
   PlusCircle,
   RefreshCw,
   Download,
+  MessageCircle,
 } from 'lucide-react';
+import { WhatsAppShareModal } from '../modals/WhatsAppShareModal';
+import {
+  buildReceiptWhatsAppMessage,
+  canUseWhatsAppMessaging,
+  resolveOwnerContactForRecord,
+} from '../../utils/whatsappHelpers';
 import { PaymentMode, FundInflowRegister } from '../../types/database';
 import { formatDateDisplay } from '../../utils/dateFormat';
 import {
@@ -68,8 +75,10 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
     getPrivateFile,
     confirmAndAllocatePayment,
     setPreviewReceipt,
+    societySettings,
     t,
   } = useApp();
+  const [whatsappReceipt, setWhatsappReceipt] = useState<{ rec: FundInflowRegister; allocs: any[] } | null>(null);
 
   const [subTab, setSubTab] = useState<'pay_now' | 'receipts' | 'allocation' | 'advances' | 'record'>(
     initialSubTab
@@ -980,7 +989,20 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                                   Verify & Allocate
                                 </button>
                               ) : isConfirmed ? (
-                                <button onClick={() => setPreviewReceipt(rec)} className="text-xs font-semibold text-[#536B4D] hover:underline cursor-pointer">View Receipt</button>
+                                <>
+                                  <button onClick={() => setPreviewReceipt(rec)} className="text-xs font-semibold text-[#536B4D] hover:underline cursor-pointer">View Receipt</button>
+                                  {canUseWhatsAppMessaging(activeRole) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setWhatsappReceipt({ rec, allocs })}
+                                      title="Send Money Receipt via WhatsApp"
+                                      className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline cursor-pointer"
+                                    >
+                                      <MessageCircle className="h-3.5 w-3.5" />
+                                      <span>WhatsApp</span>
+                                    </button>
+                                  )}
+                                </>
                               ) : isRejected ? (
                                 <span className="text-[10px] text-red-700 font-semibold">{rec.Receipt_Status}</span>
                               ) : (
@@ -1153,6 +1175,26 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
           </div>
         </div>
       )}
+      {whatsappReceipt && (() => {
+        const contact = resolveOwnerContactForRecord(whatsappReceipt.rec, owners, ownerships);
+        return (
+          <WhatsAppShareModal
+            isOpen={Boolean(whatsappReceipt)}
+            onClose={() => setWhatsappReceipt(null)}
+            activeRole={activeRole}
+            title={`Send Money Receipt via WhatsApp — ${whatsappReceipt.rec.Receipt_Number || whatsappReceipt.rec.Transaction_ID}`}
+            recipientName={contact.ownerName}
+            flatNo={String(whatsappReceipt.rec.Flat_No || whatsappReceipt.rec.PropertyID || '')}
+            initialPhone={contact.mobileNo}
+            initialMessage={buildReceiptWhatsAppMessage({
+              receipt: whatsappReceipt.rec,
+              allocations: whatsappReceipt.allocs,
+              societyName: societySettings.societyName || t.apartmentName,
+              ownerName: contact.ownerName,
+            })}
+          />
+        );
+      })()}
     </div>
   );
 };

@@ -11,7 +11,13 @@ import {
   computeLastPaymentDetailsAsOnBillingDate,
   computeOutstandingBillsAsOnBillingDate,
 } from '../../utils/invoicePrintHelpers';
-import { Printer, X } from 'lucide-react';
+import { MessageCircle, Printer, X } from 'lucide-react';
+import { WhatsAppShareModal } from './WhatsAppShareModal';
+import {
+  buildInvoiceWhatsAppMessage,
+  canUseWhatsAppMessaging,
+  resolveOwnerContactForRecord,
+} from '../../utils/whatsappHelpers';
 
 export const InvoicePrintModal: React.FC = () => {
   const {
@@ -20,9 +26,13 @@ export const InvoicePrintModal: React.FC = () => {
     invoices,
     billAllocations,
     receipts,
+    owners,
+    ownerships,
+    activeRole,
     societySettings,
     t,
   } = useApp();
+  const [showWhatsAppModal, setShowWhatsAppModal] = React.useState(false);
 
   const historicalAmounts = useMemo(() => {
     if (!previewInvoice) return null;
@@ -62,6 +72,16 @@ export const InvoicePrintModal: React.FC = () => {
             </span>
           </div>
           <div className="flex items-center gap-2">
+            {canUseWhatsAppMessaging(activeRole) && previewInvoice.Invoice_Status !== 'Cancelled' && (
+              <button
+                type="button"
+                onClick={() => setShowWhatsAppModal(true)}
+                className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs md:text-sm font-medium text-white shadow-xs hover:bg-emerald-700 transition-colors cursor-pointer"
+              >
+                <MessageCircle className="h-4 w-4" />
+                <span>WhatsApp</span>
+              </button>
+            )}
             <button
               onClick={handlePrint}
               className="flex items-center gap-2 rounded-lg bg-[#536B4D] px-4 py-2 text-xs md:text-sm font-medium text-white shadow-xs hover:bg-[#3F523A] transition-colors cursor-pointer"
@@ -314,6 +334,28 @@ export const InvoicePrintModal: React.FC = () => {
           </div>
         </div>
       </div>
+      {showWhatsAppModal && (() => {
+        const contact = resolveOwnerContactForRecord(previewInvoice, owners, ownerships);
+        return (
+          <WhatsAppShareModal
+            isOpen={showWhatsAppModal}
+            onClose={() => setShowWhatsAppModal(false)}
+            activeRole={activeRole}
+            title={`Send Invoice via WhatsApp — ${previewInvoice.Invoice_Number || previewInvoice.InvoiceID}`}
+            recipientName={contact.ownerName}
+            flatNo={String(previewInvoice.Flat_Number || previewInvoice.PropertyID || '')}
+            initialPhone={contact.mobileNo}
+            initialMessage={buildInvoiceWhatsAppMessage({
+              invoice: previewInvoice,
+              societyName,
+              ownerName: contact.ownerName,
+              paidAmount: historicalAmounts.paidSoFar,
+              outstandingAmount: historicalAmounts.outstanding,
+              totalOutstandingAsOnBillingDate: outstandingBillsAsOn.totalOutstanding,
+            })}
+          />
+        );
+      })()}
     </div>
   );
 };

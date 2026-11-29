@@ -21,6 +21,11 @@
   font-family: 'Noto Sans Bengali', 'Inter', sans-serif;
 }
 
+@page ownership-onepage {
+  size: A4 portrait;
+  margin: 7mm;
+}
+
 @media print {
   body {
     background-color: white !important;
@@ -44,8 +49,11 @@
     backdrop-filter: none !important;
   }
   .invoice-print-overlay > div {
+    display: block !important;
     width: 100% !important;
     max-width: none !important;
+    height: auto !important;
+    max-height: none !important;
     margin: 0 !important;
     border: 0 !important;
     border-radius: 0 !important;
@@ -74,25 +82,72 @@
     display: none !important;
   }
 
-  @page ownership-onepage {
-    size: A4 portrait;
-    margin: 7mm;
+  .ownership-pdf-modal-overlay,
+  .ownership-pdf-modal-overlay > div,
+  .ownership-pdf-modal-scroll {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: white !important;
+    animation: none !important;
   }
 
   .ownership-onepage-sheet {
     page: ownership-onepage;
+    display: block !important;
     width: 100% !important;
     max-width: none !important;
     margin: 0 !important;
     padding: 0 !important;
     border: 0 !important;
     box-shadow: none !important;
-    break-inside: avoid !important;
-    page-break-inside: avoid !important;
-    break-after: avoid !important;
-    page-break-after: avoid !important;
+    overflow: visible !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
+  }
+
+  .ownership-table-wrap {
+    overflow: visible !important;
+    border-radius: 0 !important;
+  }
+
+  .ownership-outstanding-print-table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+  }
+
+  .ownership-outstanding-print-table thead {
+    display: table-header-group !important;
+  }
+
+  .ownership-outstanding-print-table tbody {
+    display: table-row-group !important;
+  }
+
+  .ownership-outstanding-print-table tfoot {
+    display: table-row-group !important;
+  }
+
+  .ownership-outstanding-print-table tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .ownership-outstanding-print-table tr.ownership-group-header-row {
+    break-after: avoid !important;
+    page-break-after: avoid !important;
   }
 
   .ownership-print-zoom-95 { zoom: 0.95; }
