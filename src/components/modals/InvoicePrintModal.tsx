@@ -278,7 +278,7 @@ export const InvoicePrintModal: React.FC = () => {
             className="invoice-doc-sheet mx-auto w-full max-w-[800px] rounded-xl border border-[#E8E1D4] bg-white p-5 md:p-6 text-[#29352D] shadow-xs print:rounded-none print:border-0 print:p-0 print:shadow-none"
           >
             {/* Header */}
-            <div className="flex flex-col md:flex-row md:items-start justify-between border-b-2 border-[#536B4D] pb-3 gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-start print:flex-row print:items-start justify-between border-b-2 border-[#536B4D] pb-3 gap-3">
               <div>
                 <h1 className="text-xl font-bold tracking-tight text-[#29352D] leading-tight">
                   {societyName}
@@ -292,7 +292,7 @@ export const InvoicePrintModal: React.FC = () => {
                   </span>
                 </p>
               </div>
-              <div className="text-left md:text-right shrink-0">
+              <div className="text-left sm:text-right print:text-right shrink-0">
                 <span className="inline-block rounded-md bg-[#536B4D]/10 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-[#536B4D] uppercase">
                   MAINTENANCE INVOICE / বিল
                 </span>
@@ -305,9 +305,9 @@ export const InvoicePrintModal: React.FC = () => {
             {/* Billed To / Property Details */}
             <div
               data-testid="invoice-property-details-section"
-              className="grid grid-cols-1 md:grid-cols-12 gap-3 my-3 p-3 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4]"
+              className="grid grid-cols-1 sm:grid-cols-12 print:grid-cols-12 gap-3 my-3 p-3 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4]"
             >
-            <div className="md:col-span-5">
+            <div className="sm:col-span-5 print:col-span-5">
               <p className="text-xs font-bold uppercase tracking-wider text-[#536B4D]">Billed To / সদস্যের নাম</p>
               <h3 className="text-base font-bold text-[#29352D] mt-1">{previewInvoice.Owner_Name || '—'}</h3>
               <div className="mt-2 space-y-1 text-xs text-[#29352D]/85">
@@ -326,11 +326,11 @@ export const InvoicePrintModal: React.FC = () => {
                 </p>
               </div>
             </div>
-            <div className="md:col-span-7 md:border-l md:border-[#E8E1D4] md:pl-5">
+            <div className="sm:col-span-7 print:col-span-7 sm:border-l print:border-l sm:border-[#E8E1D4] print:border-[#E8E1D4] sm:pl-5 print:pl-5">
               <p className="text-xs font-bold uppercase tracking-wider text-[#536B4D]">
                 Property Details / সম্পত্তির বিবরণ
               </p>
-              <div className="mt-2 grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1.5 text-xs text-[#29352D]/85">
+              <div className="mt-2 grid grid-cols-2 sm:grid-cols-3 print:grid-cols-3 gap-x-4 gap-y-1.5 text-xs text-[#29352D]/85">
                 <div>
                   <span className="text-[#29352D]/65 block">Block / Tower</span>
                   <strong className="text-[#29352D]">{blockTowerDisplay}</strong>
@@ -360,7 +360,7 @@ export const InvoicePrintModal: React.FC = () => {
           {/* Line Items Table */}
           <div className="overflow-x-auto my-3 border border-[#E8E1D4] rounded-xl print:overflow-visible">
             <table className="w-full text-left text-xs">
-              <thead className="bg-[#536B4D] text-white print:bg-[#EFECE4] print:text-[#29352D] print:border-b-2 print:border-[#536B4D]">
+              <thead className="bg-[#536B4D] text-white">
                 <tr>
                   <th className="px-3 py-2 font-semibold">Sl.</th>
                   <th className="px-3 py-2 font-semibold">Particulars / Description</th>
@@ -427,13 +427,13 @@ export const InvoicePrintModal: React.FC = () => {
           </div>
 
           {/* Totals & Status */}
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 pt-3 border-t border-[#E8E1D4]">
+          <div className="flex flex-col sm:flex-row print:flex-row justify-between items-start sm:items-center print:items-center gap-4 pt-3 border-t border-[#E8E1D4]">
             <div className="text-[11px] text-[#29352D]/80 max-w-md leading-snug">
               <p className="font-semibold text-[#536B4D]">Payment Instructions / পেমেন্ট নির্দেশিকা:</p>
               <p>• Please obtain current verified bank/UPI details from your Society Admin.</p>
               <p>• Please quote Flat No &amp; Invoice No in payment remarks.</p>
             </div>
-            <div className="w-full md:w-64 bg-[#F7F4EC] p-3 rounded-xl border border-[#E8E1D4] text-right">
+            <div className="w-full sm:w-64 print:w-64 bg-[#F7F4EC] p-3 rounded-xl border border-[#E8E1D4] text-right">
               <div className="flex justify-between items-baseline text-xs py-0.5">
                 <span>Net Payable:</span>
                 <span className="font-bold text-base text-[#29352D]">₹{historicalAmounts.netCharge.toFixed(2)}</span>
@@ -466,7 +466,7 @@ export const InvoicePrintModal: React.FC = () => {
               Last Payment Details / সর্বশেষ পেমেন্ট বিবরণ
             </h4>
             {lastPayment ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-4 print:grid-cols-4 gap-2.5 text-xs">
                 <div>
                   <span className="text-[#29352D]/70 block text-[11px]">Last Payment Date</span>
                   <strong className="text-[#29352D]">{formatDateDisplay(lastPayment.lastPaymentDate, '—')}</strong>
@@ -497,7 +497,7 @@ export const InvoicePrintModal: React.FC = () => {
               Outstanding Bills as on {billingDateFormatted}
             </h4>
             {outstandingBillsAsOn.rows.length > 0 ? (
-              <div className="overflow-x-auto border border-[#E8E1D4] rounded-xl print:overflow-visible print:rounded-none">
+              <div className="overflow-x-auto border border-[#E8E1D4] rounded-xl print:overflow-visible">
                 <table className="w-full text-left text-[11px] leading-snug">
                   <thead className="bg-[#F7F4EC] text-[#29352D] border-b border-[#E8E1D4]">
                     <tr>

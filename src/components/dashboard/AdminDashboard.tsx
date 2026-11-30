@@ -882,7 +882,6 @@ export const AdminDashboard: React.FC = () => {
                   <span className="font-bold text-red-700">
                     ₹{grp.totalOutstanding.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
-                  <span className="text-gray-500">({grp.ownershipCount})</span>
                 </span>
               ))}
             </div>

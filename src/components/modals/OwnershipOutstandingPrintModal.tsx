@@ -297,44 +297,25 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
               </div>
             )}
 
-            {/* Dedicated Floor-wise Summary Section (Aggregated Across Visible Purposes) */}
+            {/* Compact Floor-wise Summary Ribbon (Same style as Purpose Summary, Outstanding Amount only) */}
             {floorSummaryRows.length > 0 && (
               <div
                 data-testid="ownership-print-floor-summary"
-                className="rounded-lg border border-[#E8E1D4] bg-[#F7F4EC]/40 p-2 space-y-1.5"
+                className="rounded-lg border border-[#E8E1D4] bg-[#F7F4EC]/50 px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 text-[10px]"
               >
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#536B4D]">
-                    Floor-wise Summary / ফ্লোরভিত্তিক বকেয়া সারসংক্ষেপ
+                <span className="font-bold uppercase tracking-wider text-[#536B4D] inline-flex items-center gap-1 mr-1">
+                  <Layers className="h-3 w-3" />
+                  Floor-wise Summary:
+                </span>
+                {floorSummaryRows.map((fs) => (
+                  <span
+                    key={fs.floorKey}
+                    className="inline-flex items-center gap-1 rounded border border-[#E8E1D4] bg-white px-1.5 py-0.5"
+                  >
+                    <span className="font-bold text-[#29352D]">{fs.floorLabel}:</span>
+                    <span className="font-bold text-red-700">{formatINR(fs.totalOutstanding)}</span>
                   </span>
-                  <span className="text-[9.5px] text-gray-500">
-                    {floorSummaryRows.length} Floor{floorSummaryRows.length === 1 ? '' : 's'}
-                  </span>
-                </div>
-                <div className="overflow-x-auto rounded border border-[#E8E1D4] bg-white">
-                  <table className={`w-full text-left border-collapse ${tableText}`}>
-                    <thead className="bg-[#EFECE4] text-[#29352D] border-b border-[#E8E1D4]">
-                      <tr>
-                        <th className={`${cellPad} font-bold`}>Floor</th>
-                        <th className={`${cellPad} font-bold text-right whitespace-nowrap`}>Ownerships</th>
-                        <th className={`${cellPad} font-bold text-right whitespace-nowrap`}>Billed</th>
-                        <th className={`${cellPad} font-bold text-right whitespace-nowrap`}>Paid (Allocated)</th>
-                        <th className={`${cellPad} font-bold text-right whitespace-nowrap text-red-700`}>Outstanding</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#E8E1D4]/70">
-                      {floorSummaryRows.map((fs) => (
-                        <tr key={fs.floorKey}>
-                          <td className={`${cellPad} font-bold text-[#29352D]`}>{fs.floorLabel}</td>
-                          <td className={`${cellPad} text-right`}>{fs.ownershipCount}</td>
-                          <td className={`${cellPad} text-right`}>{formatINR(fs.totalBilled)}</td>
-                          <td className={`${cellPad} text-right text-emerald-700`}>{formatINR(fs.totalPaid)}</td>
-                          <td className={`${cellPad} text-right font-bold text-red-700`}>{formatINR(fs.totalOutstanding)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                ))}
               </div>
             )}
 
@@ -359,24 +340,6 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
                   <tbody>
                     {effectivePurposeGroups.map((pGrp) => (
                       <React.Fragment key={pGrp.purposeKey}>
-                        {/* Purpose Section Banner Row */}
-                        <tr className="ownership-group-header-row bg-[#536B4D]/15 border-t-2 border-b border-[#536B4D]/50">
-                          <td colSpan={6} className={`${cellPad} font-bold text-[#29352D]`}>
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[#29352D]">
-                                Purpose: <span className="text-[#536B4D]">{pGrp.purposeLabel}</span>{' '}
-                                <span className="font-normal text-gray-600">
-                                  ({pGrp.ownershipCount} ownership{pGrp.ownershipCount === 1 ? '' : 's'})
-                                </span>
-                              </span>
-                              <span className="text-[10px] font-semibold text-[#536B4D]">
-                                Purpose Due:{' '}
-                                <span className="font-bold text-red-700">{formatINR(pGrp.totalOutstanding)}</span>
-                              </span>
-                            </div>
-                          </td>
-                        </tr>
-
                         {pGrp.floorGroups.map((grp) => (
                           <React.Fragment key={`${pGrp.purposeKey}-${grp.floorKey}`}>
                             {/* Floor Group Header Row */}

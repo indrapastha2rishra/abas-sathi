@@ -1553,9 +1553,9 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
             </div>
           )}
 
-          {/* Floor-wise Summary Strip */}
+          {/* Floor-wise Summary Strip (Single-row style matching Purpose Summary, Outstanding Amount only) */}
           {ownershipFloorGroups.length > 0 && (
-            <div className="space-y-2">
+            <div data-testid="ownership-report-floor-summary" className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold uppercase tracking-wider text-[#536B4D]">
                   Floor-wise Summary / ফ্লোরভিত্তিক বকেয়া সারসংক্ষেপ
@@ -1571,7 +1571,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                   </button>
                 )}
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 text-xs">
+              <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC]/50 p-2.5 flex flex-wrap items-center gap-2 text-xs">
                 {ownershipFloorGroups.map((grp) => {
                   const isSelected = selectedOwnershipFloor === grp.floorKey;
                   return (
@@ -1581,22 +1581,14 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                       onClick={() =>
                         setSelectedOwnershipFloor((cur) => (cur === grp.floorKey ? 'all' : grp.floorKey))
                       }
-                      className={`text-left rounded-xl border p-3 transition-colors cursor-pointer ${
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 transition-colors cursor-pointer ${
                         isSelected
-                          ? 'border-[#536B4D] bg-[#536B4D]/10'
-                          : 'border-[#E8E1D4] bg-[#F7F4EC]/60 hover:bg-[#F7F4EC]'
+                          ? 'border-[#536B4D] bg-[#536B4D]/10 ring-1 ring-[#536B4D]'
+                          : 'border-[#E8E1D4] bg-white hover:bg-[#F7F4EC]'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="font-bold text-[#29352D]">{grp.floorLabel}</span>
-                        <span className="text-[10px] font-semibold text-gray-500">
-                          {grp.ownershipCount} unit{grp.ownershipCount === 1 ? '' : 's'}
-                        </span>
-                      </div>
-                      <strong className="block text-sm text-red-700 mt-1">{formatINR(grp.totalOutstanding)}</strong>
-                      <span className="block text-[10px] text-emerald-700 mt-0.5">
-                        Paid: {formatINR(grp.totalPaid)}
-                      </span>
+                      <span className="font-bold text-[#29352D]">{grp.floorLabel}:</span>
+                      <strong className="text-sm text-red-700">{formatINR(grp.totalOutstanding)}</strong>
                     </button>
                   );
                 })}

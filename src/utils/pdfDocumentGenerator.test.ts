@@ -49,6 +49,18 @@ test('generateInvoicePdfFile produces a valid single-page A4 binary PDF File for
     societyName: 'Greenwood Residency',
     societyAddress: 'Kolkata 700001',
     societyRegistrationNo: 'S/12345',
+    lastPayment: {
+      lastPaymentDate: '2026-10-15',
+      lastPaymentAmount: 1000,
+      paymentMode: 'UPI',
+      receivedReference: 'UPI/112233',
+      receiptNumber: 'RCT-2026-0001',
+      transactionId: 'TXN-0001',
+    },
+    outstandingBillsAsOn: {
+      rows: [],
+      totalOutstanding: 0,
+    },
   });
 
   assert.equal(result.fileName, 'Invoice_INV-2026-0001.pdf');
@@ -56,6 +68,14 @@ test('generateInvoicePdfFile produces a valid single-page A4 binary PDF File for
   assert.ok(result.bytes.length > 500);
   assert.ok(hasPdfHeader(result.bytes));
   assert.equal(getPdfPageCount(result.bytes), 1);
+  const text = decodePdfText(result.bytes);
+  assert.ok(text.includes('Society Address: Kolkata 700001'));
+  assert.ok(text.includes('Calculation Basis'));
+  assert.ok(text.includes('Last Payment Date'));
+  assert.ok(text.includes('Mode of Payment'));
+  assert.ok(text.includes('Received Reference'));
+  assert.ok(text.includes('No Outstanding Bills'));
+  assert.ok(text.includes('Verified on:'));
 });
 
 test('generateInvoicePdfFile automatically spills lengthy outstanding bills onto additional pages without truncation', () => {
