@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { formatDateDisplay } from '../../utils/dateFormat';
 import {
@@ -11,6 +11,7 @@ import {
   computeLastPaymentDetailsAsOnBillingDate,
   computeOutstandingBillsAsOnBillingDate,
 } from '../../utils/invoicePrintHelpers';
+import type { FundInflowRegister, InvoiceRegister } from '../../types/database';
 import { MessageCircle, Printer, X } from 'lucide-react';
 import { WhatsAppShareModal } from './WhatsAppShareModal';
 import {
@@ -19,6 +20,19 @@ import {
   resolveOwnerContactForRecord,
 } from '../../utils/whatsappHelpers';
 
+function mergeByKey<T>(primary: T[], secondary: T[], keyFn: (item: T) => string): T[] {
+  const map = new Map<string, T>();
+  primary.forEach((item) => {
+    const key = keyFn(item);
+    if (key) map.set(key, item);
+  });
+  secondary.forEach((item) => {
+    const key = keyFn(item);
+    if (key && !map.has(key)) map.set(key, item);
+  });
+  return Array.from(map.values());
+}
+
 export const InvoicePrintModal: React.FC = () => {
   const {
     previewInvoice,
@@ -26,28 +40,97 @@ export const InvoicePrintModal: React.FC = () => {
     invoices,
     billAllocations,
     receipts,
+    properties,
+    rates,
     owners,
     ownerships,
     activeRole,
     societySettings,
+    fetchPropertyBillingHistory,
     t,
   } = useApp();
-  const [showWhatsAppModal, setShowWhatsAppModal] = React.useState(false);
+  const [showWhatsAppModal, setShowWhatsAppModal] = useState(false);
+  const [propertyHistory, setPropertyHistory] = useState<{
+    propertyId: string;
+    invoices: InvoiceRegister[];
+    receipts: FundInflowRegister[];
+  } | null>(null);
+
+  useEffect(() => {
+    const propertyId = String(previewInvoice?.PropertyID || '').trim();
+    if (!propertyId) {
+      setPropertyHistory(null);
+      return;
+    }
+    const needsPropertyFetch = activeRole !== 'Resident' && (invoices.length === 0 || receipts.length === 0);
+    if (!needsPropertyFetch) return;
+    let cancelled = false;
+    fetchPropertyBillingHistory(propertyId)
+      .then((res) => {
+        if (!cancelled) {
+          setPropertyHistory({
+            propertyId,
+            invoices: res.invoices,
+            receipts: res.receipts,
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setPropertyHistory(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [previewInvoice?.PropertyID, activeRole, invoices.length, receipts.length]);
+
+  const effectiveInvoices = useMemo(() => {
+    const scoped =
+      propertyHistory && previewInvoice && propertyHistory.propertyId === previewInvoice.PropertyID
+        ? propertyHistory.invoices
+        : [];
+    const base = previewInvoice ? [previewInvoice, ...invoices] : invoices;
+    return mergeByKey(base, scoped, (inv) => String(inv.InvoiceID || inv.Invoice_Number || '').trim());
+  }, [previewInvoice, invoices, propertyHistory]);
+
+  const effectiveReceipts = useMemo(() => {
+    const scoped =
+      propertyHistory && previewInvoice && propertyHistory.propertyId === previewInvoice.PropertyID
+        ? propertyHistory.receipts
+        : [];
+    return mergeByKey(receipts, scoped, (rec) => String(rec.Transaction_ID || rec.Receipt_Number || '').trim());
+  }, [previewInvoice, receipts, propertyHistory]);
 
   const historicalAmounts = useMemo(() => {
     if (!previewInvoice) return null;
-    return computeInvoicePaidAsOnDate(previewInvoice, invoices, billAllocations, receipts);
-  }, [previewInvoice, invoices, billAllocations, receipts]);
+    return computeInvoicePaidAsOnDate(previewInvoice, effectiveInvoices, billAllocations, effectiveReceipts);
+  }, [previewInvoice, effectiveInvoices, billAllocations, effectiveReceipts]);
 
   const lastPayment = useMemo(() => {
     if (!previewInvoice) return null;
-    return computeLastPaymentDetailsAsOnBillingDate(previewInvoice, invoices, billAllocations, receipts);
-  }, [previewInvoice, invoices, billAllocations, receipts]);
+    return computeLastPaymentDetailsAsOnBillingDate(previewInvoice, effectiveInvoices, billAllocations, effectiveReceipts);
+  }, [previewInvoice, effectiveInvoices, billAllocations, effectiveReceipts]);
 
   const outstandingBillsAsOn = useMemo(() => {
     if (!previewInvoice) return { rows: [], totalOutstanding: 0 };
-    return computeOutstandingBillsAsOnBillingDate(previewInvoice, invoices, billAllocations, receipts);
-  }, [previewInvoice, invoices, billAllocations, receipts]);
+    return computeOutstandingBillsAsOnBillingDate(previewInvoice, effectiveInvoices, billAllocations, effectiveReceipts);
+  }, [previewInvoice, effectiveInvoices, billAllocations, effectiveReceipts]);
+
+  const matchedProperty = useMemo(() => {
+    if (!previewInvoice) return null;
+    const targetPropId = String(previewInvoice.PropertyID || '').trim().toUpperCase();
+    const targetFlat = String(previewInvoice.Flat_Number || '').trim().toUpperCase();
+    return (
+      properties.find((p) => targetPropId && String(p.PropertyID || '').trim().toUpperCase() === targetPropId) ||
+      properties.find((p) => targetFlat && String(p.Flat_No || '').trim().toUpperCase() === targetFlat) ||
+      null
+    );
+  }, [previewInvoice, properties]);
+
+  const matchedRate = useMemo(() => {
+    if (!previewInvoice?.RateID) return null;
+    const targetRateId = String(previewInvoice.RateID || '').trim().toUpperCase();
+    return rates.find((r) => String(r.RateID || '').trim().toUpperCase() === targetRateId) || null;
+  }, [previewInvoice?.RateID, rates]);
 
   if (!previewInvoice || !historicalAmounts) return null;
 
@@ -55,6 +138,42 @@ export const InvoicePrintModal: React.FC = () => {
   const societyAddress = societySettings.societyAddress || '[Society Address]';
   const societyRegistrationNo = societySettings.societyRegistrationNo || '[Society Registration Number]';
   const billingDateFormatted = formatDateDisplay(previewInvoice.Billing_Date, '—');
+
+  const flatNoDisplay = matchedProperty?.Flat_No || previewInvoice.Flat_Number || '—';
+  const blockTowerDisplay = String(matchedProperty?.Block_Tower || '').trim() || '—';
+  const floorNoRaw = matchedProperty?.Floor_No;
+  const floorDisplay =
+    floorNoRaw !== undefined && floorNoRaw !== null && String(floorNoRaw).trim() !== ''
+      ? Number(floorNoRaw) === 0
+        ? 'Ground Floor'
+        : `Floor ${floorNoRaw}`
+      : '—';
+  const propertyTypeDisplay = matchedProperty?.Property_Type || '—';
+  const occupancyDisplay = matchedProperty?.Occupancy_Status || '—';
+  const areaItems: Array<{ label: string; value: string }> = [];
+  if (matchedProperty?.Carpet_Area != null) {
+    areaItems.push({ label: 'Carpet Area', value: `${matchedProperty.Carpet_Area} Sq.Ft.` });
+  }
+  if (matchedProperty?.Allocated_Common_Area != null) {
+    areaItems.push({ label: 'Common Area', value: `${matchedProperty.Allocated_Common_Area} Sq.Ft.` });
+  }
+  if (matchedProperty?.Structural_Area != null) {
+    areaItems.push({ label: 'Structural Area', value: `${matchedProperty.Structural_Area} Sq.Ft.` });
+  }
+  if (matchedProperty?.Super_Built_up_Area != null) {
+    areaItems.push({ label: 'Super Built-up Area', value: `${matchedProperty.Super_Built_up_Area} Sq.Ft.` });
+  }
+  if (areaItems.length === 0 && Number(previewInvoice.Area_SqFt || 0) > 0) {
+    const basisLabel = previewInvoice.Area_Basis && previewInvoice.Area_Basis !== 'None'
+      ? previewInvoice.Area_Basis.replace(/_/g, ' ')
+      : 'Billing Area';
+    areaItems.push({ label: basisLabel, value: `${previewInvoice.Area_SqFt} ${previewInvoice.Unit_Of_Measure || 'Sq.Ft.'}` });
+  }
+
+  const calculationMethodDisplay = String(
+    previewInvoice.Calculation_Method || matchedRate?.Calculation_Method || ''
+  ).trim() || '—';
+  const invoiceDescriptionDisplay = String(previewInvoice.Invoice_Description || '').trim() || '—';
 
   const handlePrint = () => {
     window.print();
@@ -127,22 +246,57 @@ export const InvoicePrintModal: React.FC = () => {
           </div>
 
           {/* Billed To / Property Details */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 my-6 p-4 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4]">
-            <div>
+          <div
+            data-testid="invoice-property-details-section"
+            className="grid grid-cols-1 md:grid-cols-12 gap-5 my-6 p-4 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4]"
+          >
+            <div className="md:col-span-5">
               <p className="text-xs font-bold uppercase tracking-wider text-[#536B4D]">Billed To / সদস্যের নাম</p>
-              <h3 className="text-base font-bold text-[#29352D] mt-1">{previewInvoice.Owner_Name}</h3>
-              <p className="text-xs text-[#29352D]/80">Owner ID: {previewInvoice.OwnerID}</p>
-              <p className="text-xs text-[#29352D]/80">Flat No: <strong className="text-black">{previewInvoice.Flat_Number}</strong></p>
+              <h3 className="text-base font-bold text-[#29352D] mt-1">{previewInvoice.Owner_Name || '—'}</h3>
+              <div className="mt-2 space-y-1 text-xs text-[#29352D]/85">
+                <p>
+                  Flat No: <strong className="text-[#29352D]">{flatNoDisplay}</strong>
+                </p>
+                <p>
+                  Billing Period:{' '}
+                  <strong className="text-[#29352D]">
+                    {formatDateDisplay(previewInvoice.Bill_Period_From, '—')}
+                  </strong>{' '}
+                  to{' '}
+                  <strong className="text-[#29352D]">
+                    {formatDateDisplay(previewInvoice.Bill_Period_To, '—')}
+                  </strong>
+                </p>
+              </div>
             </div>
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-[#536B4D]">Property & Billing Period</p>
-              <p className="text-xs text-[#29352D]/80 mt-1">Property ID: {previewInvoice.PropertyID}</p>
-              <p className="text-xs text-[#29352D]/80">
-                Structural Area: <strong>{previewInvoice.Area_SqFt} Sq.Ft.</strong>
+            <div className="md:col-span-7 md:border-l md:border-[#E8E1D4] md:pl-5">
+              <p className="text-xs font-bold uppercase tracking-wider text-[#536B4D]">
+                Property Details / সম্পত্তির বিবরণ
               </p>
-              <p className="text-xs text-[#29352D]/80">
-                Period: <strong>{formatDateDisplay(previewInvoice.Bill_Period_From, '—')}</strong> to <strong>{formatDateDisplay(previewInvoice.Bill_Period_To, '—')}</strong>
-              </p>
+              <div className="mt-2 grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1.5 text-xs text-[#29352D]/85">
+                <div>
+                  <span className="text-[#29352D]/65 block">Block / Tower</span>
+                  <strong className="text-[#29352D]">{blockTowerDisplay}</strong>
+                </div>
+                <div>
+                  <span className="text-[#29352D]/65 block">Floor</span>
+                  <strong className="text-[#29352D]">{floorDisplay}</strong>
+                </div>
+                <div>
+                  <span className="text-[#29352D]/65 block">Property Type</span>
+                  <strong className="text-[#29352D]">{propertyTypeDisplay}</strong>
+                </div>
+                <div>
+                  <span className="text-[#29352D]/65 block">Occupancy</span>
+                  <strong className="text-[#29352D]">{occupancyDisplay}</strong>
+                </div>
+                {areaItems.map((area) => (
+                  <div key={area.label}>
+                    <span className="text-[#29352D]/65 block">{area.label}</span>
+                    <strong className="text-[#29352D]">{area.value}</strong>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -160,18 +314,25 @@ export const InvoicePrintModal: React.FC = () => {
               </thead>
               <tbody className="divide-y divide-[#E8E1D4]">
                 <tr>
-                  <td className="px-4 py-3 font-medium">1</td>
-                  <td className="px-4 py-3">
+                  <td className="px-4 py-3 font-medium align-top">1</td>
+                  <td className="px-4 py-3 align-top">
                     <p className="font-semibold text-[#29352D]">{previewInvoice.Purpose}</p>
-                    <p className="text-xs text-gray-500">{previewInvoice.Invoice_Description}</p>
+                    <p className="mt-1 text-xs text-[#29352D]/80">
+                      <span className="font-medium text-[#536B4D]">Calculation Method:</span>{' '}
+                      <span className="font-semibold text-[#29352D]">{calculationMethodDisplay}</span>
+                    </p>
+                    <p className="mt-0.5 text-xs text-gray-600">
+                      <span className="font-medium text-[#536B4D]">Invoice Description:</span>{' '}
+                      <span>{invoiceDescriptionDisplay}</span>
+                    </p>
                   </td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="px-4 py-3 text-right align-top">
                     {previewInvoice.Area_SqFt} {previewInvoice.Unit_Of_Measure}
                   </td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="px-4 py-3 text-right align-top">
                     ₹{Number(previewInvoice.Rate_Per_SqFt_Unit || 0).toFixed(2)} / {previewInvoice.Unit_Of_Measure}
                   </td>
-                  <td className="px-4 py-3 text-right font-medium">₹{Number(previewInvoice.Charge_Amount || 0).toFixed(2)}</td>
+                  <td className="px-4 py-3 text-right font-medium align-top">₹{Number(previewInvoice.Charge_Amount || 0).toFixed(2)}</td>
                 </tr>
                 {Number(previewInvoice.Late_Fee || 0) > 0 && (
                   <tr>
@@ -248,7 +409,7 @@ export const InvoicePrintModal: React.FC = () => {
               Last Payment Details / সর্বশেষ পেমেন্ট বিবরণ
             </h4>
             {lastPayment ? (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
                 <div>
                   <span className="text-[#29352D]/70 block">Last Payment Date</span>
                   <strong className="text-[#29352D]">{formatDateDisplay(lastPayment.lastPaymentDate, '—')}</strong>
@@ -262,6 +423,10 @@ export const InvoicePrintModal: React.FC = () => {
                 <div>
                   <span className="text-[#29352D]/70 block">Mode of Payment</span>
                   <strong className="text-[#29352D]">{lastPayment.paymentMode}</strong>
+                </div>
+                <div>
+                  <span className="text-[#29352D]/70 block">Received Reference</span>
+                  <strong className="text-[#29352D] break-words">{lastPayment.receivedReference || '—'}</strong>
                 </div>
               </div>
             ) : (

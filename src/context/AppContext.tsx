@@ -187,6 +187,7 @@ interface AppContextType {
   refreshActiveData: () => Promise<void>;
   periodDataRevision: number;
   fetchModulePeriodPage: <T = any>(params: ModulePeriodPageParams) => Promise<ModulePeriodPageResult<T>>;
+  fetchPropertyBillingHistory: (propertyId: string) => Promise<{ invoices: InvoiceRegister[]; receipts: FundInflowRegister[] }>;
 
   // Modals & previews
   previewInvoice: InvoiceRegister | null;
@@ -438,15 +439,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const inFlightReads = useRef(new Map<string,Promise<any>>());
   const periodPageCache = useRef(new Map<string, { at: number; result: ModulePeriodPageResult<any> }>());
   const inFlightPeriodReads = useRef(new Map<string, Promise<ModulePeriodPageResult<any>>>());
+  const propertyHistoryCache = useRef(new Map<string, { at: number; data: { invoices: InvoiceRegister[]; receipts: FundInflowRegister[] } }>());
+  const inFlightPropertyHistoryReads = useRef(new Map<string, Promise<{ invoices: InvoiceRegister[]; receipts: FundInflowRegister[] }>>());
   const clearPeriodPageCache = (moduleName?: 'invoices' | 'receipts') => {
     if (!moduleName) {
       periodPageCache.current.clear();
+      propertyHistoryCache.current.clear();
       return;
     }
     const token = `:period:${moduleName}:`;
     for (const key of Array.from(periodPageCache.current.keys())) {
       if (key.includes(token)) periodPageCache.current.delete(key);
     }
+    propertyHistoryCache.current.clear();
   };
   const readCacheTtlMs = 30000;
   const apiCall = async <T = any,>(action: string, payload: Record<string, unknown> = {}): Promise<T> => {
@@ -1050,6 +1055,74 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const fetchPropertyBillingHistory = async (
+    propertyId: string
+  ): Promise<{ invoices: InvoiceRegister[]; receipts: FundInflowRegister[] }> => {
+    const cleanPropertyId = String(propertyId || '').trim();
+    if (!cleanPropertyId) return { invoices: [], receipts: [] };
+    const normPropId = cleanPropertyId.toUpperCase();
+    const baseUrl = googleConfig.appsScriptWebAppUrl.trim();
+    let saved: any = {};
+    try { saved = JSON.parse(localStorage.getItem('abasSathiSession') || '{}'); } catch {}
+
+    if (!saved.token || !baseUrl) {
+      return {
+        invoices: invoices.filter((inv) => String(inv.PropertyID || '').trim().toUpperCase() === normPropId),
+        receipts: receipts.filter((rec) => String(rec.PropertyID || '').trim().toUpperCase() === normPropId),
+      };
+    }
+
+    const sessionRole = normalizeAuthRole(saved.user?.role) || saved.user?.role || activeRole;
+    const scopeKey = buildScopeKey(saved.societyCode, saved.user?.userId, sessionRole, isResidentMode);
+    const cacheKey = `${scopeKey}:propHistory:${normPropId}`;
+
+    const cached = propertyHistoryCache.current.get(cacheKey);
+    if (cached && Date.now() - cached.at < readCacheTtlMs) {
+      return cached.data;
+    }
+
+    const pending = inFlightPropertyHistoryReads.current.get(cacheKey);
+    if (pending) return pending;
+
+    const fetchAllPagesForProperty = async <T,>(mod: 'invoices' | 'receipts'): Promise<T[]> => {
+      const first: any = await apiCall('getModuleData', {
+        module: mod,
+        propertyId: cleanPropertyId,
+        page: 1,
+        limit: 200,
+      });
+      const rows: any[] = Array.isArray(first?.data) ? [...first.data] : [];
+      const totalPages = Math.max(1, Number(first?.pagination?.totalPages || 1));
+      for (let p = 2; p <= totalPages; p += 1) {
+        const next: any = await apiCall('getModuleData', {
+          module: mod,
+          propertyId: cleanPropertyId,
+          page: p,
+          limit: 200,
+        });
+        if (Array.isArray(next?.data)) rows.push(...next.data);
+      }
+      return normalizeModuleRows(rows) as T[];
+    };
+
+    const task = (async () => {
+      const [propInvoices, propReceipts] = await Promise.all([
+        fetchAllPagesForProperty<InvoiceRegister>('invoices'),
+        fetchAllPagesForProperty<FundInflowRegister>('receipts'),
+      ]);
+      const payload = { invoices: propInvoices, receipts: propReceipts };
+      propertyHistoryCache.current.set(cacheKey, { at: Date.now(), data: payload });
+      return payload;
+    })();
+
+    inFlightPropertyHistoryReads.current.set(cacheKey, task);
+    try {
+      return await task;
+    } finally {
+      inFlightPropertyHistoryReads.current.delete(cacheKey);
+    }
+  };
+
   // Helper to add audit log
   const logAction = (action: AuditLog['Action_Type'], module: string, recordId: string, oldVal: string, newVal: string, remarks: string) => {
     const newLog: AuditLog = {
@@ -1463,6 +1536,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         refreshActiveData,
         periodDataRevision,
         fetchModulePeriodPage,
+        fetchPropertyBillingHistory,
         previewInvoice,
         setPreviewInvoice,
         previewReceipt,

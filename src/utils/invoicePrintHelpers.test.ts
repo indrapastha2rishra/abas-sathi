@@ -135,8 +135,8 @@ test('Scenario 4 & 5: supports multi-payment on 1 invoice and 1 payment split ac
     Net_Charge_Amount: 3500,
   });
   const receipts = [
-    makeReceipt({ Transaction_ID: 'TXN-1', Date_Of_Received: '2026-04-05', Received_Mode: 'Cash', Received_Amount: 1500 }),
-    makeReceipt({ Transaction_ID: 'TXN-2', Date_Of_Received: '2026-04-20', Received_Mode: 'NEFT', Received_Amount: 3000 }),
+    makeReceipt({ Transaction_ID: 'TXN-1', Date_Of_Received: '2026-04-05', Received_Mode: 'Cash', Received_Reference: 'CASH-101', Received_Amount: 1500 }),
+    makeReceipt({ Transaction_ID: 'TXN-2', Date_Of_Received: '2026-04-20', Received_Mode: 'NEFT', Received_Reference: 'NEFT-UTR-9988', Received_Amount: 3000 }),
   ];
   const allocations = [
     makeAlloc({ Allocation_ID: 'A1', Transaction_ID: 'TXN-1', InvoiceID: 'INV-APR', Allocation_Date: '2026-04-05', Allocated_Amount: 1500 }),
@@ -151,12 +151,13 @@ test('Scenario 4 & 5: supports multi-payment on 1 invoice and 1 payment split ac
   assert.equal(mayPaid.outstanding, 2000);
   assert.equal(mayPaid.status, 'Partially Paid');
 
-  // Last Payment Details on INV-MAY picks TXN-2 (2026-04-20), sums both splits = 3000, mode NEFT
+  // Last Payment Details on INV-MAY picks TXN-2 (2026-04-20), sums both splits = 3000, mode NEFT, ref NEFT-UTR-9988
   const lastPay = computeLastPaymentDetailsAsOnBillingDate(invMay, [invApr, invMay], allocations, receipts);
   assert.ok(lastPay);
   assert.equal(lastPay.lastPaymentDate, '2026-04-20');
   assert.equal(lastPay.lastPaymentAmount, 3000);
   assert.equal(lastPay.paymentMode, 'NEFT');
+  assert.equal(lastPay.receivedReference, 'NEFT-UTR-9988');
 });
 
 test('Scenario 9: Outstanding Bills as on Billing Date excludes future, cancelled, draft, fully paid bills and post-Billing-Date payments', () => {

@@ -34,6 +34,7 @@ export interface LastPaymentDetails {
   lastPaymentDate: string;
   lastPaymentAmount: number;
   paymentMode: string;
+  receivedReference: string;
   receiptNumber: string;
   transactionId: string;
 }
@@ -204,6 +205,7 @@ export function computeLastPaymentDetailsAsOnBillingDate(
     dateKey: string;
     amount: number;
     mode: string;
+    receivedReference: string;
     receiptNumber: string;
     transactionId: string;
     orderTieBreaker: string;
@@ -253,6 +255,7 @@ export function computeLastPaymentDetailsAsOnBillingDate(
         dateKey: paymentDateKey,
         amount: roundMoney(allocated),
         mode: String(receipt?.Received_Mode || 'Recorded').trim(),
+        receivedReference: String(receipt?.Received_Reference || '').trim(),
         receiptNumber: String(receipt?.Receipt_Number || '').trim(),
         transactionId: txnId,
         orderTieBreaker: String(row.Allocation_ID || txnId || idx),
@@ -272,6 +275,7 @@ export function computeLastPaymentDetailsAsOnBillingDate(
     lastPaymentDate: latest.dateKey,
     lastPaymentAmount: latest.amount,
     paymentMode: latest.mode || '—',
+    receivedReference: latest.receivedReference || '—',
     receiptNumber: latest.receiptNumber,
     transactionId: latest.transactionId,
   };
