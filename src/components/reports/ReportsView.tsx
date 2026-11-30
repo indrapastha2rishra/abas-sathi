@@ -15,6 +15,8 @@ import { MonthlyReceiptPaymentPrintModal } from '../modals/MonthlyReceiptPayment
 import {
   buildMonthlyPaymentStatementRows,
   buildMonthlyReceiptStatementRows,
+  formatMonthlyPaymentDescription,
+  formatMonthlyReceiptDescription,
 } from '../../utils/monthlyReceiptPaymentHelpers';
 import { useApp } from '../../context/AppContext';
 import { formatDateDisplay, formatDateTimeDisplay, formatMonthYearDisplay } from '../../utils/dateFormat';
@@ -890,45 +892,50 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
             </div>
           </div>
 
-          {/* Two-Column T-Account Layout */}
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-            {/* Receipts Column */}
+          {/* Two-Column Side-by-Side T-Account Layout (Left: Receipts, Right: Payments) */}
+          <div
+            data-testid="monthly-report-taccount"
+            className="grid grid-cols-1 md:grid-cols-2 gap-6"
+          >
+            {/* Left Side: Receipts Column */}
             <div className="rounded-xl border border-[#E8E1D4] overflow-hidden flex flex-col justify-between">
               <div>
                 <div className="bg-[#536B4D] text-white px-4 py-2.5 flex justify-between items-center text-xs font-bold">
-                  <span>RECEIPTS (INFLOWS)</span>
+                  <span>RECEIPTS (INFLOWS) / প্রাপ্তি</span>
                   <span>AMOUNT (₹)</span>
                 </div>
                 <div className="px-4 py-2.5 bg-[#F7F4EC]/70 border-b border-[#E8E1D4] flex justify-between text-xs font-bold text-[#536B4D]">
-                  <span>To Opening Bank & Cash Balance:</span>
+                  <span>To Opening Bank &amp; Cash Balance (b/d):</span>
                   <span>{formatINR(computedOpeningAtMonthStart)}</span>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-[#F7F4EC] text-[#29352D] border-b border-[#E8E1D4]">
                       <tr>
-                        <th className="px-3 py-2 font-bold">Owner Name</th>
-                        <th className="px-3 py-2 font-bold whitespace-nowrap">Flat No</th>
-                        <th className="px-3 py-2 font-bold whitespace-nowrap">Date</th>
-                        <th className="px-3 py-2 font-bold">Invoice Period</th>
-                        <th className="px-3 py-2 font-bold whitespace-nowrap">Mode</th>
-                        <th className="px-3 py-2 font-bold text-right whitespace-nowrap">Amount</th>
+                        <th className="px-3.5 py-2 font-bold">Owner &amp; Flat / Receipt Details</th>
+                        <th className="px-3.5 py-2 font-bold text-right whitespace-nowrap">Amount</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E8E1D4]">
                       {monthlyReceiptRows.map((row, idx) => (
                         <tr key={row.transactionId || idx} className="hover:bg-neutral-50">
-                          <td className="px-3 py-2 font-medium text-[#29352D]">{row.ownerName}</td>
-                          <td className="px-3 py-2 font-bold text-[#536B4D] whitespace-nowrap">{row.flatNo}</td>
-                          <td className="px-3 py-2 whitespace-nowrap text-gray-600">{formatDateDisplay(row.dateOfReceived, '—')}</td>
-                          <td className="px-3 py-2 text-gray-600">{row.invoicePeriod}</td>
-                          <td className="px-3 py-2 whitespace-nowrap font-mono text-[11px]">{row.receivedMode}</td>
-                          <td className="px-3 py-2 text-right font-semibold whitespace-nowrap">{formatINR(row.receivedAmount)}</td>
+                          <td className="px-3.5 py-2 align-top">
+                            <div className="font-semibold text-[#29352D] leading-snug">
+                              {row.ownerName}{' '}
+                              <span className="font-bold text-[#536B4D]">({row.flatNo})</span>
+                            </div>
+                            <div className="text-[11px] text-gray-500 leading-snug mt-0.5">
+                              {formatMonthlyReceiptDescription(row)}
+                            </div>
+                          </td>
+                          <td className="px-3.5 py-2 text-right font-semibold whitespace-nowrap align-top">
+                            {formatINR(row.receivedAmount)}
+                          </td>
                         </tr>
                       ))}
                       {monthlyReceiptRows.length === 0 && (
                         <tr>
-                          <td colSpan={6} className="px-3 py-4 text-center text-gray-400 italic">
+                          <td colSpan={2} className="px-3.5 py-4 text-center text-gray-400 italic">
                             No confirmed cash receipts in {formatMonthYearDisplay(selectedMonth)}.
                           </td>
                         </tr>
@@ -943,39 +950,40 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
               </div>
             </div>
 
-            {/* Payments Column */}
+            {/* Right Side: Payments Column */}
             <div className="rounded-xl border border-[#E8E1D4] overflow-hidden flex flex-col justify-between">
               <div>
                 <div className="bg-[#C97958] text-white px-4 py-2.5 flex justify-between items-center text-xs font-bold">
-                  <span>PAYMENTS (OUTFLOWS)</span>
+                  <span>PAYMENTS (OUTFLOWS) / পরিশোধ</span>
                   <span>AMOUNT (₹)</span>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-[#F7F4EC] text-[#29352D] border-b border-[#E8E1D4]">
                       <tr>
-                        <th className="px-3 py-2 font-bold">Expense Category</th>
-                        <th className="px-3 py-2 font-bold whitespace-nowrap">Payment Date</th>
-                        <th className="px-3 py-2 font-bold">Payee Name</th>
-                        <th className="px-3 py-2 font-bold">Particulars</th>
-                        <th className="px-3 py-2 font-bold whitespace-nowrap">Mode</th>
-                        <th className="px-3 py-2 font-bold text-right whitespace-nowrap">Amount</th>
+                        <th className="px-3.5 py-2 font-bold">Expense Category / Payment Details</th>
+                        <th className="px-3.5 py-2 font-bold text-right whitespace-nowrap">Amount</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E8E1D4]">
                       {monthlyPaymentRows.map((row, idx) => (
                         <tr key={row.expenseId || idx} className="hover:bg-neutral-50">
-                          <td className="px-3 py-2 font-semibold text-[#536B4D]">{row.expenseCategory}</td>
-                          <td className="px-3 py-2 whitespace-nowrap text-gray-600">{formatDateDisplay(row.paymentDate, '—')}</td>
-                          <td className="px-3 py-2 font-medium text-[#29352D]">{row.payeeName}</td>
-                          <td className="px-3 py-2 text-gray-600">{row.particulars}</td>
-                          <td className="px-3 py-2 whitespace-nowrap font-mono text-[11px]">{row.paymentMode}</td>
-                          <td className="px-3 py-2 text-right font-semibold whitespace-nowrap">{formatINR(row.paymentAmount)}</td>
+                          <td className="px-3.5 py-2 align-top">
+                            <div className="font-semibold text-[#536B4D] leading-snug">
+                              {row.expenseCategory}
+                            </div>
+                            <div className="text-[11px] text-gray-500 leading-snug mt-0.5">
+                              {formatMonthlyPaymentDescription(row)}
+                            </div>
+                          </td>
+                          <td className="px-3.5 py-2 text-right font-semibold whitespace-nowrap align-top">
+                            {formatINR(row.paymentAmount)}
+                          </td>
                         </tr>
                       ))}
                       {monthlyPaymentRows.length === 0 && (
                         <tr>
-                          <td colSpan={6} className="px-3 py-4 text-center text-gray-400 italic">
+                          <td colSpan={2} className="px-3.5 py-4 text-center text-gray-400 italic">
                             No paid expenses disbursed in {formatMonthYearDisplay(selectedMonth)}.
                           </td>
                         </tr>

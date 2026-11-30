@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   buildMonthlyPaymentStatementRows,
   buildMonthlyReceiptStatementRows,
+  formatMonthlyPaymentDescription,
+  formatMonthlyReceiptDescription,
 } from './monthlyReceiptPaymentHelpers';
 
 test('buildMonthlyReceiptStatementRows maps Owner Name, Flat No, Date_Of_Received, Invoice Period, Received_Amount, and Received_Mode', () => {
@@ -60,6 +62,10 @@ test('buildMonthlyReceiptStatementRows maps Owner Name, Flat No, Date_Of_Receive
     receivedMode: 'UPI',
   });
   assert.equal(rows[1].invoicePeriod, 'Advance / Unallocated');
+  assert.equal(
+    formatMonthlyReceiptDescription(rows[0]),
+    '12-Nov-2026 • 01-Nov-2026 to 30-Nov-2026 • UPI'
+  );
 });
 
 test('buildMonthlyPaymentStatementRows maps Expense_Category, Payment_Date, Payee_Name, Particulars, Payment_Amount, and Payment_Mode', () => {
@@ -87,4 +93,8 @@ test('buildMonthlyPaymentStatementRows maps Expense_Category, Payment_Date, Paye
     paymentAmount: 18500,
     paymentMode: 'NEFT',
   });
+  assert.equal(
+    formatMonthlyPaymentDescription(rows[0]),
+    '10-Nov-2026 • Apex Guard Services • November 2026 Guard Wages • NEFT'
+  );
 });

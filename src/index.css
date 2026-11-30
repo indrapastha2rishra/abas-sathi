@@ -26,6 +26,16 @@
   margin: 7mm;
 }
 
+@page receipt-half-a4 {
+  size: A4 portrait;
+  margin: 6mm;
+}
+
+@page invoice-a4 {
+  size: A4 portrait;
+  margin: 8mm;
+}
+
 @media print {
   body {
     background-color: white !important;
@@ -38,42 +48,18 @@
     display: block !important;
   }
 
-  /* Resident bill printing: retain the invoice document, hide only modal controls. */
-  .invoice-print-overlay {
-    position: static !important;
-    inset: auto !important;
-    display: block !important;
-    overflow: visible !important;
-    padding: 0 !important;
-    background: white !important;
-    backdrop-filter: none !important;
-  }
-  .invoice-print-overlay > div {
-    display: block !important;
-    width: 100% !important;
-    max-width: none !important;
-    height: auto !important;
-    max-height: none !important;
-    margin: 0 !important;
-    border: 0 !important;
-    border-radius: 0 !important;
-    box-shadow: none !important;
-    overflow: visible !important;
-    animation: none !important;
-  }
+  /* Legacy inline print fallback */
   .invoice-print-controls { display: none !important; }
 
-  /* When an invoice preview is open, print only that invoice (not the underlying app). */
-  body:has(.invoice-print-overlay) * { visibility: hidden !important; }
-  body:has(.invoice-print-overlay) .invoice-print-overlay,
-  body:has(.invoice-print-overlay) .invoice-print-overlay * { visibility: visible !important; }
-  body:has(.invoice-print-overlay) .invoice-print-overlay { width: 100% !important; }
-
-  /* When the Ownership-wise Outstanding or Monthly Statement PDF modal is open via portal, hide #root completely so Page 1 starts cleanly at the top. */
+  /* Hide #root whenever any dedicated print modal is open via portal so Page 1 starts cleanly at the top */
   html:has(.ownership-pdf-modal-overlay),
   body:has(.ownership-pdf-modal-overlay),
   html:has(.monthly-statement-print-overlay),
-  body:has(.monthly-statement-print-overlay) {
+  body:has(.monthly-statement-print-overlay),
+  html:has(.receipt-print-overlay),
+  body:has(.receipt-print-overlay),
+  html:has(.invoice-doc-print-overlay),
+  body:has(.invoice-doc-print-overlay) {
     height: auto !important;
     min-height: 0 !important;
     margin: 0 !important;
@@ -81,7 +67,9 @@
   }
 
   body:has(.ownership-pdf-modal-overlay) #root,
-  body:has(.monthly-statement-print-overlay) #root {
+  body:has(.monthly-statement-print-overlay) #root,
+  body:has(.receipt-print-overlay) #root,
+  body:has(.invoice-doc-print-overlay) #root {
     display: none !important;
   }
 
@@ -90,7 +78,13 @@
   .ownership-pdf-modal-scroll,
   .monthly-statement-print-overlay,
   .monthly-statement-print-overlay > div,
-  .monthly-statement-print-scroll {
+  .monthly-statement-print-scroll,
+  .receipt-print-overlay,
+  .receipt-print-overlay > div,
+  .receipt-print-scroll,
+  .invoice-doc-print-overlay,
+  .invoice-doc-print-overlay > div,
+  .invoice-doc-print-scroll {
     position: static !important;
     inset: auto !important;
     display: block !important;
@@ -121,6 +115,75 @@
     overflow: visible !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
+  }
+
+  /* Money Receipt: half of an A4 portrait page (A5 landscape footprint: ~198mm x <=138mm) */
+  .receipt-half-a4-sheet {
+    page: receipt-half-a4;
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    max-height: 138mm !important;
+    margin: 0 !important;
+    padding: 4mm 5mm !important;
+    border: 1px solid #CBD5E1 !important;
+    border-radius: 4px !important;
+    box-shadow: none !important;
+    overflow: hidden !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Invoice: compact 1-page A4 by default, naturally expanding across pages if outstanding table is long */
+  .invoice-doc-sheet {
+    page: invoice-a4;
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .invoice-doc-sheet table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+  }
+
+  .invoice-doc-sheet thead {
+    display: table-header-group !important;
+  }
+
+  .invoice-doc-sheet tfoot {
+    display: table-row-group !important;
+  }
+
+  .invoice-doc-sheet tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  /* Monthly Receipt & Payment: keep Receipts (Left) and Payments (Right) side-by-side in print */
+  .monthly-statement-taccount {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr !important;
+    gap: 10px !important;
+    align-items: stretch !important;
+  }
+
+  .monthly-statement-col {
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: space-between !important;
+    min-width: 0 !important;
   }
 
   .ownership-table-wrap {

@@ -8,6 +8,8 @@ import { createPortal } from 'react-dom';
 import { Download, Printer, X } from 'lucide-react';
 import { formatDateDisplay } from '../../utils/dateFormat';
 import {
+  formatMonthlyPaymentDescription,
+  formatMonthlyReceiptDescription,
   MonthlyPaymentStatementRow,
   MonthlyReceiptStatementRow,
 } from '../../utils/monthlyReceiptPaymentHelpers';
@@ -144,7 +146,7 @@ export const MonthlyReceiptPaymentPrintModal: React.FC<MonthlyReceiptPaymentPrin
 
         {/* Printable Sheet Body */}
         <div className="monthly-statement-print-scroll p-4 md:p-6 overflow-y-auto flex-1 print:block print:p-0 print:overflow-visible">
-          <div className="monthly-statement-sheet mx-auto w-full max-w-[820px] bg-white text-[#29352D] rounded-xl border border-[#E8E1D4] p-6 shadow-xs space-y-5 print:rounded-none print:border-0 print:p-0 print:shadow-none">
+          <div className="monthly-statement-sheet mx-auto w-full max-w-[920px] bg-white text-[#29352D] rounded-xl border border-[#E8E1D4] p-5 md:p-6 shadow-xs space-y-4 print:rounded-none print:border-0 print:p-0 print:shadow-none">
             {/* Society Letterhead */}
             <div className="flex flex-col sm:flex-row sm:items-start justify-between border-b-2 border-[#536B4D] pb-3 gap-2">
               <div className="min-w-0">
@@ -175,162 +177,167 @@ export const MonthlyReceiptPaymentPrintModal: React.FC<MonthlyReceiptPaymentPrin
             </div>
 
             {/* Summary Strip */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-              <div className="rounded-lg bg-[#F7F4EC] border border-[#E8E1D4] p-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              <div className="rounded-lg bg-[#F7F4EC] border border-[#E8E1D4] p-2">
                 <span className="text-[10px] text-gray-600 block">Opening Fund Balance</span>
                 <strong className="text-sm font-bold text-[#29352D]">{formatINR(openingBalance)}</strong>
               </div>
-              <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-2.5">
+              <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-2">
                 <span className="text-[10px] text-emerald-800 block">Confirmed Receipts ({receiptRows.length})</span>
                 <strong className="text-sm font-bold text-emerald-900">{formatINR(totalReceipts)}</strong>
               </div>
-              <div className="rounded-lg bg-red-50 border border-red-200 p-2.5">
+              <div className="rounded-lg bg-red-50 border border-red-200 p-2">
                 <span className="text-[10px] text-red-800 block">Paid Expenses ({paymentRows.length})</span>
                 <strong className="text-sm font-bold text-red-900">{formatINR(totalPayments)}</strong>
               </div>
-              <div className="rounded-lg bg-[#536B4D]/10 border border-[#536B4D]/30 p-2.5">
+              <div className="rounded-lg bg-[#536B4D]/10 border border-[#536B4D]/30 p-2">
                 <span className="text-[10px] text-[#536B4D] font-semibold block">Closing Fund Balance</span>
                 <strong className="text-sm font-bold text-[#29352D]">{formatINR(closingBalance)}</strong>
               </div>
             </div>
 
-            {/* A. Receipts Side */}
-            <div className="space-y-1.5">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-[#536B4D]">
-                A. Receipts (Cash / Bank Inflows) / প্রাপ্তি হিসাব
-              </h2>
-              <div className="overflow-x-auto rounded-lg border border-[#E8E1D4] print:overflow-visible print:rounded-none">
-                <table className="monthly-statement-table w-full text-left border-collapse text-[11px]">
-                  <thead className="bg-[#536B4D] text-white print:bg-[#EFECE4] print:text-[#29352D] print:border-b-2 print:border-[#536B4D]">
-                    <tr>
-                      <th className="px-2.5 py-2 font-bold">Owner Name</th>
-                      <th className="px-2.5 py-2 font-bold whitespace-nowrap">Flat No</th>
-                      <th className="px-2.5 py-2 font-bold whitespace-nowrap">Date of Received</th>
-                      <th className="px-2.5 py-2 font-bold">Invoice Period</th>
-                      <th className="px-2.5 py-2 font-bold whitespace-nowrap">Received Mode</th>
-                      <th className="px-2.5 py-2 font-bold text-right whitespace-nowrap">Received Amount</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E8E1D4]">
-                    <tr className="bg-[#F7F4EC]/70 font-bold text-[#536B4D]">
-                      <td colSpan={5} className="px-2.5 py-1.5">
-                        To Opening Bank &amp; Cash Balance (b/d)
-                      </td>
-                      <td className="px-2.5 py-1.5 text-right whitespace-nowrap">{formatINR(openingBalance)}</td>
-                    </tr>
-                    {receiptRows.map((row, idx) => (
-                      <tr key={row.transactionId || idx} className="break-inside-avoid">
-                        <td className="px-2.5 py-1.5 font-medium text-[#29352D]">{row.ownerName}</td>
-                        <td className="px-2.5 py-1.5 font-bold text-[#536B4D] whitespace-nowrap">{row.flatNo}</td>
-                        <td className="px-2.5 py-1.5 whitespace-nowrap">{formatDateDisplay(row.dateOfReceived, '—')}</td>
-                        <td className="px-2.5 py-1.5 text-gray-700">{row.invoicePeriod}</td>
-                        <td className="px-2.5 py-1.5 whitespace-nowrap">{row.receivedMode}</td>
-                        <td className="px-2.5 py-1.5 text-right font-semibold whitespace-nowrap">{formatINR(row.receivedAmount)}</td>
-                      </tr>
-                    ))}
-                    {receiptRows.length === 0 && (
+            {/* Two-Column Side-by-Side T-Account (Left: Receipts, Right: Payments) */}
+            <div
+              data-testid="monthly-statement-taccount"
+              className="monthly-statement-taccount grid grid-cols-1 md:grid-cols-2 gap-4 print:grid-cols-2"
+            >
+              {/* Left Side: Receipts */}
+              <div
+                data-testid="monthly-statement-receipts-col"
+                className="monthly-statement-col rounded-lg border border-[#E8E1D4] overflow-hidden flex flex-col justify-between"
+              >
+                <div>
+                  <div className="bg-[#536B4D] text-white px-3 py-2 flex justify-between items-center text-[11px] font-bold uppercase tracking-wider print:bg-[#EFECE4] print:text-[#29352D] print:border-b-2 print:border-[#536B4D]">
+                    <span>Receipts (Inflows) / প্রাপ্তি</span>
+                    <span>Amount (₹)</span>
+                  </div>
+                  <table className="monthly-statement-table w-full text-left border-collapse text-[11px]">
+                    <thead className="bg-[#F7F4EC] text-[#29352D] border-b border-[#E8E1D4]">
                       <tr>
-                        <td colSpan={6} className="px-2.5 py-3 text-center text-gray-500 italic">
-                          No confirmed cash receipts recorded for this period.
-                        </td>
+                        <th className="px-2.5 py-1.5 font-bold">Owner &amp; Flat / Details</th>
+                        <th className="px-2.5 py-1.5 font-bold text-right whitespace-nowrap">Amount</th>
                       </tr>
-                    )}
-                  </tbody>
-                  <tfoot className="bg-[#EFECE4] border-t-2 border-[#536B4D] font-bold text-[#29352D]">
-                    <tr>
-                      <td colSpan={5} className="px-2.5 py-2">
-                        Total Receipts (including Opening Balance)
-                      </td>
-                      <td className="px-2.5 py-2 text-right whitespace-nowrap text-[#536B4D]">
-                        {formatINR(roundMoney(openingBalance + totalReceipts))}
-                      </td>
-                    </tr>
-                  </tfoot>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-[#E8E1D4]">
+                      <tr className="bg-[#F7F4EC]/70 font-bold text-[#536B4D]">
+                        <td className="px-2.5 py-1.5">To Opening Bank &amp; Cash Balance (b/d)</td>
+                        <td className="px-2.5 py-1.5 text-right whitespace-nowrap">{formatINR(openingBalance)}</td>
+                      </tr>
+                      {receiptRows.map((row, idx) => (
+                        <tr key={row.transactionId || idx} className="break-inside-avoid">
+                          <td className="px-2.5 py-1.5 align-top">
+                            <div className="font-semibold text-[#29352D] leading-snug">
+                              {row.ownerName}{' '}
+                              <span className="font-bold text-[#536B4D]">({row.flatNo})</span>
+                            </div>
+                            <div className="text-[9.5px] text-gray-600 leading-tight mt-0.5">
+                              {formatMonthlyReceiptDescription(row)}
+                            </div>
+                          </td>
+                          <td className="px-2.5 py-1.5 text-right font-semibold whitespace-nowrap align-top">
+                            {formatINR(row.receivedAmount)}
+                          </td>
+                        </tr>
+                      ))}
+                      {receiptRows.length === 0 && (
+                        <tr>
+                          <td colSpan={2} className="px-2.5 py-3 text-center text-gray-500 italic">
+                            No confirmed cash receipts recorded for this period.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="bg-[#EFECE4] border-t-2 border-[#536B4D] px-2.5 py-2 flex justify-between items-center text-[11px] font-bold text-[#29352D]">
+                  <span>Total Receipts (incl. Opening)</span>
+                  <span className="text-[#536B4D] whitespace-nowrap">
+                    {formatINR(roundMoney(openingBalance + totalReceipts))}
+                  </span>
+                </div>
               </div>
-            </div>
 
-            {/* B. Payments Side */}
-            <div className="space-y-1.5">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-[#C97958]">
-                B. Payments (Disbursed Expenses) / পরিশোধ হিসাব
-              </h2>
-              <div className="overflow-x-auto rounded-lg border border-[#E8E1D4] print:overflow-visible print:rounded-none">
-                <table className="monthly-statement-table w-full text-left border-collapse text-[11px]">
-                  <thead className="bg-[#C97958] text-white print:bg-[#EFECE4] print:text-[#29352D] print:border-b-2 print:border-[#C97958]">
-                    <tr>
-                      <th className="px-2.5 py-2 font-bold">Expense Category</th>
-                      <th className="px-2.5 py-2 font-bold whitespace-nowrap">Payment Date</th>
-                      <th className="px-2.5 py-2 font-bold">Payee Name</th>
-                      <th className="px-2.5 py-2 font-bold">Particulars</th>
-                      <th className="px-2.5 py-2 font-bold whitespace-nowrap">Payment Mode</th>
-                      <th className="px-2.5 py-2 font-bold text-right whitespace-nowrap">Payment Amount</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E8E1D4]">
-                    {paymentRows.map((row, idx) => (
-                      <tr key={row.expenseId || idx} className="break-inside-avoid">
-                        <td className="px-2.5 py-1.5 font-semibold text-[#536B4D]">{row.expenseCategory}</td>
-                        <td className="px-2.5 py-1.5 whitespace-nowrap">{formatDateDisplay(row.paymentDate, '—')}</td>
-                        <td className="px-2.5 py-1.5 font-medium text-[#29352D]">{row.payeeName}</td>
-                        <td className="px-2.5 py-1.5 text-gray-700">{row.particulars}</td>
-                        <td className="px-2.5 py-1.5 whitespace-nowrap">{row.paymentMode}</td>
-                        <td className="px-2.5 py-1.5 text-right font-semibold whitespace-nowrap">{formatINR(row.paymentAmount)}</td>
-                      </tr>
-                    ))}
-                    {paymentRows.length === 0 && (
+              {/* Right Side: Payments */}
+              <div
+                data-testid="monthly-statement-payments-col"
+                className="monthly-statement-col rounded-lg border border-[#E8E1D4] overflow-hidden flex flex-col justify-between"
+              >
+                <div>
+                  <div className="bg-[#C97958] text-white px-3 py-2 flex justify-between items-center text-[11px] font-bold uppercase tracking-wider print:bg-[#EFECE4] print:text-[#29352D] print:border-b-2 print:border-[#C97958]">
+                    <span>Payments (Outflows) / পরিশোধ</span>
+                    <span>Amount (₹)</span>
+                  </div>
+                  <table className="monthly-statement-table w-full text-left border-collapse text-[11px]">
+                    <thead className="bg-[#F7F4EC] text-[#29352D] border-b border-[#E8E1D4]">
                       <tr>
-                        <td colSpan={6} className="px-2.5 py-3 text-center text-gray-500 italic">
-                          No paid expenses disbursed for this period.
-                        </td>
+                        <th className="px-2.5 py-1.5 font-bold">Expense Category / Details</th>
+                        <th className="px-2.5 py-1.5 font-bold text-right whitespace-nowrap">Amount</th>
                       </tr>
-                    )}
-                    <tr className="bg-[#F7F4EC]/70 font-bold text-emerald-800">
-                      <td colSpan={5} className="px-2.5 py-1.5">
-                        By Closing Fund Balance (c/d)
-                      </td>
-                      <td className="px-2.5 py-1.5 text-right whitespace-nowrap">{formatINR(closingBalance)}</td>
-                    </tr>
-                  </tbody>
-                  <tfoot className="bg-[#EFECE4] border-t-2 border-[#C97958] font-bold text-[#29352D]">
-                    <tr>
-                      <td colSpan={5} className="px-2.5 py-2">
-                        Total Outflows + Closing Balance
-                      </td>
-                      <td className="px-2.5 py-2 text-right whitespace-nowrap text-[#C97958]">
-                        {formatINR(roundMoney(totalPayments + closingBalance))}
-                      </td>
-                    </tr>
-                  </tfoot>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-[#E8E1D4]">
+                      {paymentRows.map((row, idx) => (
+                        <tr key={row.expenseId || idx} className="break-inside-avoid">
+                          <td className="px-2.5 py-1.5 align-top">
+                            <div className="font-semibold text-[#536B4D] leading-snug">
+                              {row.expenseCategory}
+                            </div>
+                            <div className="text-[9.5px] text-gray-600 leading-tight mt-0.5">
+                              {formatMonthlyPaymentDescription(row)}
+                            </div>
+                          </td>
+                          <td className="px-2.5 py-1.5 text-right font-semibold whitespace-nowrap align-top">
+                            {formatINR(row.paymentAmount)}
+                          </td>
+                        </tr>
+                      ))}
+                      {paymentRows.length === 0 && (
+                        <tr>
+                          <td colSpan={2} className="px-2.5 py-3 text-center text-gray-500 italic">
+                            No paid expenses disbursed for this period.
+                          </td>
+                        </tr>
+                      )}
+                      <tr className="bg-[#F7F4EC]/70 font-bold text-emerald-800">
+                        <td className="px-2.5 py-1.5">By Closing Fund Balance (c/d)</td>
+                        <td className="px-2.5 py-1.5 text-right whitespace-nowrap">{formatINR(closingBalance)}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div className="bg-[#EFECE4] border-t-2 border-[#C97958] px-2.5 py-2 flex justify-between items-center text-[11px] font-bold text-[#29352D]">
+                  <span>Total Outflows + Closing Balance</span>
+                  <span className="text-[#C97958] whitespace-nowrap">
+                    {formatINR(roundMoney(totalPayments + closingBalance))}
+                  </span>
+                </div>
               </div>
             </div>
 
             {/* End-of-Month Manual Verification & Authorisation Signature Blocks */}
-            <div data-testid="monthly-statement-signatures" className="pt-4 border-t border-dashed border-[#E8E1D4] break-inside-avoid">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-[#536B4D] mb-3">
+            <div data-testid="monthly-statement-signatures" className="pt-3 border-t border-dashed border-[#E8E1D4] break-inside-avoid">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-[#536B4D] mb-2">
                 End-of-Month Verification &amp; Authorisation
               </p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-center text-xs">
-                <div className="rounded-lg border border-[#E8E1D4] p-3 pt-10">
-                  <div className="border-t border-gray-400 pt-1.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-center text-xs">
+                <div className="rounded-lg border border-[#E8E1D4] p-2.5 pt-8">
+                  <div className="border-t border-gray-400 pt-1">
                     <p className="font-bold text-[#29352D]">Prepared By</p>
                     <p className="text-[10px] text-gray-500">Accountant / Office Clerk</p>
-                    <p className="text-[10px] text-gray-400 mt-1">Date: ______________</p>
+                    <p className="text-[10px] text-gray-400 mt-0.5">Date: ______________</p>
                   </div>
                 </div>
-                <div className="rounded-lg border border-[#E8E1D4] p-3 pt-10">
-                  <div className="border-t border-gray-400 pt-1.5">
+                <div className="rounded-lg border border-[#E8E1D4] p-2.5 pt-8">
+                  <div className="border-t border-gray-400 pt-1">
                     <p className="font-bold text-[#29352D]">Verified By</p>
                     <p className="text-[10px] text-gray-500">Honorary Secretary / Auditor</p>
-                    <p className="text-[10px] text-gray-400 mt-1">Date: ______________</p>
+                    <p className="text-[10px] text-gray-400 mt-0.5">Date: ______________</p>
                   </div>
                 </div>
-                <div className="rounded-lg border border-[#E8E1D4] p-3 pt-10">
-                  <div className="border-t border-gray-400 pt-1.5">
+                <div className="rounded-lg border border-[#E8E1D4] p-2.5 pt-8">
+                  <div className="border-t border-gray-400 pt-1">
                     <p className="font-bold text-[#29352D]">Authorised Signatory</p>
                     <p className="text-[10px] text-gray-500">President / Treasurer &amp; Society Seal</p>
-                    <p className="text-[10px] text-gray-400 mt-1">Date: ______________</p>
+                    <p className="text-[10px] text-gray-400 mt-0.5">Date: ______________</p>
                   </div>
                 </div>
               </div>

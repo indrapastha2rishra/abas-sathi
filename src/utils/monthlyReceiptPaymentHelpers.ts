@@ -144,3 +144,19 @@ export function buildMonthlyPaymentStatementRows(
     paymentMode: String(exp.Payment_Mode || '—').trim() || '—',
   }));
 }
+
+export function formatMonthlyReceiptDescription(row: MonthlyReceiptStatementRow): string {
+  const dateText = formatDateDisplay(row.dateOfReceived, '—');
+  const periodText = String(row.invoicePeriod || '—').trim() || '—';
+  const modeText = String(row.receivedMode || '—').trim() || '—';
+  return `${dateText} • ${periodText} • ${modeText}`;
+}
+
+export function formatMonthlyPaymentDescription(row: MonthlyPaymentStatementRow): string {
+  const dateText = formatDateDisplay(row.paymentDate, '—');
+  const payeeText = String(row.payeeName || '—').trim() || '—';
+  const particularsText = String(row.particulars || '—').trim() || '—';
+  const modeText = String(row.paymentMode || '—').trim() || '—';
+  return `${dateText} • ${payeeText} • ${particularsText} • ${modeText}`;
+}
+
