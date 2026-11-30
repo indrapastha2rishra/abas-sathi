@@ -168,7 +168,9 @@ function getModuleData_(session, body) {
     const all = sheetObjects_(sheet),start=(page-1)*limit,total=all.length;
     return json_({status:"success",module:key,data:all.slice(start,start+limit),pagination:{page,limit,total,totalPages:Math.ceil(total/limit)}});
   }
-  const hasFilters=Boolean(body.search||body.status||body.propertyId||body.ownerId||body.fromDate||body.toDate);
+  const targetMonth = body.month != null && body.month !== "" ? Math.floor(Number(body.month)) : 0;
+  const fyId = body.fyId != null ? String(body.fyId).trim() : "";
+  const hasFilters=Boolean(body.search||body.status||body.propertyId||body.ownerId||body.fromDate||body.toDate||fyId||(targetMonth>=1&&targetMonth<=12));
   if(viewSession.role!=="Resident"&&!hasFilters){
     const last=sheet.getLastRow(),total=Math.max(0,last-1),start=(page-1)*limit+2;
     const data=(total&&start<=last)?sheetObjectsRange_(sheet,start,Math.min(limit,last-start+1)):[];
@@ -182,8 +184,23 @@ function getModuleData_(session, body) {
   if (body.status != null && body.status !== "") records = records.filter(r => String(r[statusField] || "") === String(body.status));
   if (body.propertyId != null && body.propertyId !== "") records = records.filter(r => String(r.PropertyID || "") === String(body.propertyId));
   if (body.ownerId != null && body.ownerId !== "") records = records.filter(r => String(r.OwnerID || "") === String(body.ownerId));
-  if (body.fromDate) records = records.filter(r => String(r[dateField] || "").slice(0,10) >= String(body.fromDate).slice(0,10));
-  if (body.toDate) records = records.filter(r => String(r[dateField] || "").slice(0,10) <= String(body.toDate).slice(0,10));
+  let effectiveFrom = body.fromDate ? fundDateKey_(body.fromDate) : "";
+  let effectiveTo = body.toDate ? fundDateKey_(body.toDate) : "";
+  if (fyId && key !== "financialYears") {
+    const fySheet = ss.getSheetByName("Financial Year Master");
+    if (fySheet) {
+      const fyRow = sheetObjects_(fySheet).find(x => String(x.FY_ID || "").trim() === fyId);
+      if (fyRow) {
+        const fyStart = fundDateKey_(fyRow.Start_Date);
+        const fyEnd = fundDateKey_(fyRow.End_Date);
+        if (fyStart && (!effectiveFrom || fyStart > effectiveFrom)) effectiveFrom = fyStart;
+        if (fyEnd && (!effectiveTo || fyEnd < effectiveTo)) effectiveTo = fyEnd;
+      }
+    }
+  }
+  if (effectiveFrom) records = records.filter(r => { const k = fundDateKey_(r[dateField]); return k && k >= effectiveFrom; });
+  if (effectiveTo) records = records.filter(r => { const k = fundDateKey_(r[dateField]); return k && k <= effectiveTo; });
+  if (targetMonth >= 1 && targetMonth <= 12) records = records.filter(r => { const k = fundDateKey_(r[dateField]); return k && k.length >= 7 && Number(k.slice(5, 7)) === targetMonth; });
   const total = records.length;
   const start = (page - 1) * limit;
   return json_({status:"success",module:key,data:records.slice(start,start+limit),pagination:{page,limit,total,totalPages:Math.ceil(total/limit)}});

@@ -19,6 +19,10 @@ import {
   CreditCard,
   RefreshCw,
   MessageCircle,
+  RotateCcw,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
 } from 'lucide-react';
 import { WhatsAppShareModal } from '../modals/WhatsAppShareModal';
 import {
@@ -41,6 +45,14 @@ import {
   filterScopedAllocationsForInvoices,
   sortResidentInvoicesNewestFirst,
 } from '../../utils/residentPortalHelpers';
+import {
+  MONTH_OPTIONS,
+  buildFinancialYearOptions,
+  getMonthLabel,
+  resolveDefaultFinancialYearId,
+  resolveDefaultMonth,
+  resolveEffectiveMonthRangeInFY,
+} from '../../utils/registerPeriodFilter';
 
 interface Props {
   initialTab?: 'register' | 'generate' | 'rates' | 'outstanding';
@@ -69,6 +81,7 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
     owners,
     ownerships,
     rates,
+    financialYears,
     societySettings,
     generateInvoice,
     cancelInvoice,
@@ -77,6 +90,8 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
     currentUser,
     refreshActiveData,
     isRefreshingData,
+    periodDataRevision,
+    fetchModulePeriodPage,
     setActiveTab,
     canAccessTab,
     hasPermission,
@@ -108,6 +123,108 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
   };
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
+
+  // Financial Year & Month filtering state for Staff Invoice Register
+  const isStaffInvoiceRegister = activeRole !== 'Resident' && activeSubTab === 'register';
+  const fyOptions = React.useMemo(() => buildFinancialYearOptions(financialYears), [financialYears]);
+  const defaultFyId = React.useMemo(() => resolveDefaultFinancialYearId(fyOptions), [fyOptions]);
+  const defaultMonth = React.useMemo(() => resolveDefaultMonth(), []);
+  const [selectedFyId, setSelectedFyId] = useState<string>(() => resolveDefaultFinancialYearId(buildFinancialYearOptions(financialYears)));
+  const [selectedMonth, setSelectedMonth] = useState<number>(() => resolveDefaultMonth());
+  const [registerPage, setRegisterPage] = useState<number>(1);
+  const registerLimit = 50;
+  const [registerInvoices, setRegisterInvoices] = useState<InvoiceRegister[]>([]);
+  const [registerTotal, setRegisterTotal] = useState<number>(0);
+  const [registerTotalPages, setRegisterTotalPages] = useState<number>(0);
+  const [registerLoading, setRegisterLoading] = useState<boolean>(false);
+  const [registerError, setRegisterError] = useState<string>('');
+  const [manualReloadTick, setManualReloadTick] = useState<number>(0);
+  const forceNextFetchRef = React.useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!fyOptions.some((opt) => opt.fyId === selectedFyId)) {
+      setSelectedFyId(defaultFyId);
+    }
+  }, [fyOptions, selectedFyId, defaultFyId]);
+
+  const activeFyOption = React.useMemo(
+    () => fyOptions.find((opt) => opt.fyId === selectedFyId) || fyOptions[0],
+    [fyOptions, selectedFyId]
+  );
+
+  const effectivePeriodRange = React.useMemo(
+    () => resolveEffectiveMonthRangeInFY(activeFyOption?.startDate || '', activeFyOption?.endDate || '', selectedMonth),
+    [activeFyOption?.startDate, activeFyOption?.endDate, selectedMonth]
+  );
+
+  const activeFyIdRef = React.useRef(activeFyOption?.fyId || '');
+  activeFyIdRef.current = activeFyOption?.fyId || '';
+
+  useEffect(() => {
+    if (!isStaffInvoiceRegister || !activeFyOption) return;
+    let cancelled = false;
+    const forceRefresh = forceNextFetchRef.current;
+    forceNextFetchRef.current = false;
+    setRegisterLoading(true);
+    setRegisterError('');
+
+    fetchModulePeriodPage<InvoiceRegister>({
+      module: 'invoices',
+      fyId: activeFyIdRef.current,
+      fromDate: effectivePeriodRange.fromDate,
+      toDate: effectivePeriodRange.toDate,
+      month: selectedMonth,
+      page: registerPage,
+      limit: registerLimit,
+      forceRefresh,
+    })
+      .then((res) => {
+        if (cancelled) return;
+        setRegisterInvoices(Array.isArray(res.data) ? res.data : []);
+        setRegisterTotal(Number(res.pagination?.total || 0));
+        setRegisterTotalPages(Number(res.pagination?.totalPages || 0));
+      })
+      .catch((err: any) => {
+        if (cancelled) return;
+        setRegisterInvoices([]);
+        setRegisterTotal(0);
+        setRegisterTotalPages(0);
+        setRegisterError(err?.message || 'Unable to load invoices for the selected period.');
+      })
+      .finally(() => {
+        if (!cancelled) setRegisterLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isStaffInvoiceRegister,
+    effectivePeriodRange.fromDate,
+    effectivePeriodRange.toDate,
+    selectedMonth,
+    registerPage,
+    periodDataRevision,
+    manualReloadTick,
+  ]);
+
+  const handleFyChange = (nextFyId: string) => {
+    setSelectedFyId(nextFyId);
+    setRegisterPage(1);
+  };
+
+  const handleMonthChange = (nextMonth: number) => {
+    setSelectedMonth(nextMonth);
+    setRegisterPage(1);
+  };
+
+  const handleResetPeriodFilter = () => {
+    setSelectedFyId(defaultFyId);
+    setSelectedMonth(defaultMonth);
+    setSearchTerm('');
+    setStatusFilter('All');
+    setRegisterPage(1);
+  };
 
   // Generator form state
   const [selectedPropertyId, setSelectedPropertyId] = useState(properties[0]?.PropertyID || '');
@@ -191,9 +308,10 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
     [residentScopedInvoices, residentScopedReceipts, residentScopedAllocs]
   );
   // Staff Outstanding Bills formula: Net_Charge_Amount (Invoice_Register) - SUM(Allocated_Amount from Bill Wise Details by InvoiceID)
+  const sourceStaffInvoices = isStaffInvoiceRegister ? registerInvoices : invoices;
   const staffInvoiceMetrics = React.useMemo(
-    () => computeInvoiceOutstandingBills(invoices, billAllocations, receipts),
-    [invoices, billAllocations, receipts]
+    () => computeInvoiceOutstandingBills(sourceStaffInvoices, billAllocations, receipts),
+    [sourceStaffInvoices, billAllocations, receipts]
   );
   const invoicesForView = activeRole === 'Resident'
     ? residentMetrics
@@ -252,7 +370,11 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                   : 'text-[#29352D]/70 hover:text-[#29352D]'
               }`}
             >
-              {activeRole === 'Resident' ? `My Bills (${invoicesForView.length})` : `Invoice Register (${invoices.length})`}
+              {activeRole === 'Resident'
+                ? `My Bills (${invoicesForView.length})`
+                : isStaffInvoiceRegister
+                ? `Invoice Register (${registerTotal})`
+                : 'Invoice Register'}
             </button>
             {activeRole !== 'Resident' && hasPermission('Maintenance & Invoices','Can_Create') && (
               <button
@@ -350,6 +472,95 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
       {/* SUBTAB 1: INVOICE REGISTER & OUTSTANDING */}
       {(activeSubTab === 'register' || activeSubTab === 'outstanding') && (
         <div className="space-y-4">
+          {/* Financial Year & Month Period Filter Bar (Staff Invoice Register) */}
+          {isStaffInvoiceRegister && (
+            <div className="bg-white p-4 rounded-2xl border border-[#E8E1D4] shadow-2xs space-y-3">
+              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap items-end gap-3 flex-1">
+                  <div className="min-w-[170px]">
+                    <label htmlFor="invoice-fy-filter" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
+                      Financial Year
+                    </label>
+                    <div className="relative">
+                      <Calendar className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-[#536B4D]" />
+                      <select
+                        id="invoice-fy-filter"
+                        aria-label="Financial Year"
+                        value={activeFyOption?.fyId || ''}
+                        onChange={(e) => handleFyChange(e.target.value)}
+                        className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] pl-8 pr-3 py-2 text-xs font-semibold text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
+                      >
+                        {fyOptions.map((fy) => (
+                          <option key={fy.fyId} value={fy.fyId}>
+                            {fy.label}{fy.isCurrent ? ' (Current)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="min-w-[170px]">
+                    <label htmlFor="invoice-month-filter" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
+                      Month
+                    </label>
+                    <select
+                      id="invoice-month-filter"
+                      aria-label="Month"
+                      value={selectedMonth}
+                      onChange={(e) => handleMonthChange(Number(e.target.value))}
+                      className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-semibold text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
+                    >
+                      {MONTH_OPTIONS.map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleResetPeriodFilter}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3.5 py-2 text-xs font-semibold text-[#29352D] hover:bg-[#EFE9DC] transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5 text-[#536B4D]" />
+                    <span>Reset Filter</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4] px-3 py-1.5 text-[#29352D] font-medium">
+                    <span className="text-gray-500">Period:</span>
+                    <strong className="text-[#536B4D]">{getMonthLabel(selectedMonth)}</strong>
+                    <span className="text-gray-400">•</span>
+                    <strong>FY {activeFyOption?.label || '—'}</strong>
+                  </span>
+                  {registerLoading && (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#536B4D]">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Loading...</span>
+                    </span>
+                  )}
+                </div>
+              </div>
+              {registerError && (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>{registerError}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => { forceNextFetchRef.current = true; setManualReloadTick((n) => n + 1); }}
+                    className="font-semibold underline cursor-pointer shrink-0"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Search & Filter Bar */}
           <div className="flex flex-col sm:flex-row gap-3 items-center justify-between bg-white p-4 rounded-2xl border border-[#E8E1D4] shadow-2xs">
             <div className="relative w-full sm:w-80">
@@ -366,6 +577,7 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
             <div className="flex items-center gap-2 w-full sm:w-auto">
               <Filter className="h-4 w-4 text-gray-400" />
               <select
+                aria-label="Status Filter"
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
                 className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-medium text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
@@ -459,16 +671,63 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                       </td>
                     </tr>
                   ))}
-                  {filteredInvoices.length === 0 && (
+                  {isStaffInvoiceRegister && registerLoading && filteredInvoices.length === 0 && (
+                    <tr>
+                      <td colSpan={17} className="p-8 text-center text-[#536B4D]">
+                        <div className="inline-flex items-center gap-2 font-medium">
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          <span>Loading invoices for {getMonthLabel(selectedMonth)} (FY {activeFyOption?.label || '—'})...</span>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                  {!(isStaffInvoiceRegister && registerLoading) && filteredInvoices.length === 0 && (
                     <tr>
                       <td colSpan={17} className="p-8 text-center text-gray-500 italic">
-                        No invoices found matching criteria.
+                        {isStaffInvoiceRegister
+                          ? (registerInvoices.length === 0
+                              ? 'No records found for the selected period'
+                              : 'No records found for the selected period matching your search or status filter.')
+                          : 'No invoices found matching criteria.'}
                       </td>
                     </tr>
                   )}
                 </tbody>
               </table>
             </div>
+            {isStaffInvoiceRegister && registerTotal > 0 && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 border-t border-[#E8E1D4] bg-[#F7F4EC] text-xs text-[#29352D]">
+                <span>
+                  Showing {(registerPage - 1) * registerLimit + 1}–{Math.min(registerPage * registerLimit, registerTotal)} of{' '}
+                  <strong>{registerTotal}</strong> records for {getMonthLabel(selectedMonth)} (FY {activeFyOption?.label || '—'})
+                </span>
+                {registerTotalPages > 1 && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={registerPage <= 1 || registerLoading}
+                      onClick={() => setRegisterPage((p) => Math.max(1, p - 1))}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#E8E1D4] bg-white px-2.5 py-1 font-semibold text-[#29352D] hover:bg-neutral-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                      <span>Prev</span>
+                    </button>
+                    <span className="font-semibold">
+                      Page {registerPage} of {registerTotalPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={registerPage >= registerTotalPages || registerLoading}
+                      onClick={() => setRegisterPage((p) => Math.min(registerTotalPages, p + 1))}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#E8E1D4] bg-white px-2.5 py-1 font-semibold text-[#29352D] hover:bg-neutral-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <span>Next</span>
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

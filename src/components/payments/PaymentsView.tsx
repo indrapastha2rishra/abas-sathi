@@ -21,6 +21,11 @@ import {
   RefreshCw,
   Download,
   MessageCircle,
+  Calendar,
+  RotateCcw,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
 } from 'lucide-react';
 import { WhatsAppShareModal } from '../modals/WhatsAppShareModal';
 import {
@@ -44,6 +49,14 @@ import {
   sortResidentReceiptsNewestFirst,
   summarizeReceipts,
 } from '../../utils/residentPortalHelpers';
+import {
+  MONTH_OPTIONS,
+  buildFinancialYearOptions,
+  getMonthLabel,
+  resolveDefaultFinancialYearId,
+  resolveDefaultMonth,
+  resolveEffectiveMonthRangeInFY,
+} from '../../utils/registerPeriodFilter';
 
 interface Props {
   initialSubTab?: 'pay_now' | 'receipts' | 'allocation' | 'advances' | 'record';
@@ -59,6 +72,8 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
     currentUser,
     refreshActiveData,
     isRefreshingData,
+    periodDataRevision,
+    fetchModulePeriodPage,
     setActiveTab,
     canAccessTab,
     hasPermission,
@@ -70,6 +85,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
     receipts,
     billAllocations,
     bankAccounts,
+    financialYears,
     submitResidentPayment,
     uploadPrivateFile,
     getPrivateFile,
@@ -101,6 +117,108 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
     if (targetNavTab && canAccessTab(targetNavTab)) {
       setActiveTab(targetNavTab);
     }
+  };
+
+  // Financial Year & Month filtering state for Staff Receipt Register
+  const isStaffReceiptRegister = activeRole !== 'Resident' && subTab === 'receipts';
+  const fyOptions = useMemo(() => buildFinancialYearOptions(financialYears), [financialYears]);
+  const defaultFyId = useMemo(() => resolveDefaultFinancialYearId(fyOptions), [fyOptions]);
+  const defaultMonth = useMemo(() => resolveDefaultMonth(), []);
+  const [selectedFyId, setSelectedFyId] = useState<string>(() => resolveDefaultFinancialYearId(buildFinancialYearOptions(financialYears)));
+  const [selectedMonth, setSelectedMonth] = useState<number>(() => resolveDefaultMonth());
+  const [registerPage, setRegisterPage] = useState<number>(1);
+  const registerLimit = 50;
+  const [registerReceipts, setRegisterReceipts] = useState<FundInflowRegister[]>([]);
+  const [registerTotal, setRegisterTotal] = useState<number>(0);
+  const [registerTotalPages, setRegisterTotalPages] = useState<number>(0);
+  const [registerLoading, setRegisterLoading] = useState<boolean>(false);
+  const [registerError, setRegisterError] = useState<string>('');
+  const [manualReloadTick, setManualReloadTick] = useState<number>(0);
+  const forceNextFetchRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!fyOptions.some((opt) => opt.fyId === selectedFyId)) {
+      setSelectedFyId(defaultFyId);
+    }
+  }, [fyOptions, selectedFyId, defaultFyId]);
+
+  const activeFyOption = useMemo(
+    () => fyOptions.find((opt) => opt.fyId === selectedFyId) || fyOptions[0],
+    [fyOptions, selectedFyId]
+  );
+
+  const effectivePeriodRange = useMemo(
+    () => resolveEffectiveMonthRangeInFY(activeFyOption?.startDate || '', activeFyOption?.endDate || '', selectedMonth),
+    [activeFyOption?.startDate, activeFyOption?.endDate, selectedMonth]
+  );
+
+  const activeFyIdRef = useRef(activeFyOption?.fyId || '');
+  activeFyIdRef.current = activeFyOption?.fyId || '';
+
+  useEffect(() => {
+    if (!isStaffReceiptRegister || !activeFyOption) return;
+    let cancelled = false;
+    const forceRefresh = forceNextFetchRef.current;
+    forceNextFetchRef.current = false;
+    setRegisterLoading(true);
+    setRegisterError('');
+
+    fetchModulePeriodPage<FundInflowRegister>({
+      module: 'receipts',
+      fyId: activeFyIdRef.current,
+      fromDate: effectivePeriodRange.fromDate,
+      toDate: effectivePeriodRange.toDate,
+      month: selectedMonth,
+      page: registerPage,
+      limit: registerLimit,
+      forceRefresh,
+    })
+      .then((res) => {
+        if (cancelled) return;
+        setRegisterReceipts(Array.isArray(res.data) ? res.data : []);
+        setRegisterTotal(Number(res.pagination?.total || 0));
+        setRegisterTotalPages(Number(res.pagination?.totalPages || 0));
+      })
+      .catch((err: any) => {
+        if (cancelled) return;
+        setRegisterReceipts([]);
+        setRegisterTotal(0);
+        setRegisterTotalPages(0);
+        setRegisterError(err?.message || 'Unable to load receipts for the selected period.');
+      })
+      .finally(() => {
+        if (!cancelled) setRegisterLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isStaffReceiptRegister,
+    effectivePeriodRange.fromDate,
+    effectivePeriodRange.toDate,
+    selectedMonth,
+    registerPage,
+    periodDataRevision,
+    manualReloadTick,
+  ]);
+
+  const handleFyChange = (nextFyId: string) => {
+    setSelectedFyId(nextFyId);
+    setRegisterPage(1);
+  };
+
+  const handleMonthChange = (nextMonth: number) => {
+    setSelectedMonth(nextMonth);
+    setRegisterPage(1);
+  };
+
+  const handleResetPeriodFilter = () => {
+    setSelectedFyId(defaultFyId);
+    setSelectedMonth(defaultMonth);
+    setReceiptSearch('');
+    setReceiptStatusFilter('All');
+    setRegisterPage(1);
   };
 
   // Resident data is scoped to the authenticated flat/ownership in the UI; backend authorization enforces the same scope.
@@ -349,7 +467,12 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
   const [confirmingReceipt, setConfirmingReceipt] = useState<FundInflowRegister | null>(null);
 
   const handleConfirmReceipt = async (receipt: FundInflowRegister) => {
-    try { const confirmed = await confirmAndAllocatePayment(receipt.Transaction_ID); setConfirmingReceipt(null); setPreviewReceipt(confirmed); }
+    try {
+      const confirmed = await confirmAndAllocatePayment(receipt.Transaction_ID, undefined, receipt);
+      setConfirmingReceipt(null);
+      setRegisterReceipts((prev) => prev.map((r) => (r.Transaction_ID === confirmed.Transaction_ID ? confirmed : r)));
+      setPreviewReceipt(confirmed);
+    }
     catch (error:any) { window.alert(error?.message || 'Payment confirmation failed.'); }
   };
 
@@ -414,7 +537,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                     : 'text-[#29352D]/70 hover:text-[#29352D]'
                 }`}
               >
-                Receipt Register ({receipts.length})
+                {isStaffReceiptRegister ? `Receipt Register (${registerTotal})` : 'Receipt Register'}
               </button>
               {(hasPermission('Bill Wise Details','Can_Edit') || subTab === 'allocation') && <button
                 onClick={() => handleSelectSubTab('allocation')}
@@ -836,18 +959,19 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
 
       {/* SUBTAB 2: RECEIPT REGISTER */}
       {subTab === 'receipts' && (() => {
-        const filteredReceipts = activeRole === 'Resident'
-          ? residentScopedReceipts.filter((rec) => {
-              const q = receiptSearch.trim().toLowerCase();
-              const matchesQuery = !q ||
-                String(rec.Receipt_Number || '').toLowerCase().includes(q) ||
-                String(rec.Transaction_ID || '').toLowerCase().includes(q) ||
-                String(rec.Received_Reference || '').toLowerCase().includes(q) ||
-                String(rec.Received_Mode || '').toLowerCase().includes(q);
-              const matchesStatus = receiptStatusFilter === 'All' || String(rec.Receipt_Status || '').trim() === receiptStatusFilter;
-              return matchesQuery && matchesStatus;
-            })
-          : residentScopedReceipts;
+        const sourceStaffReceipts = isStaffReceiptRegister ? registerReceipts : residentScopedReceipts;
+        const filteredReceipts = (activeRole === 'Resident' ? residentScopedReceipts : sourceStaffReceipts).filter((rec) => {
+          const q = receiptSearch.trim().toLowerCase();
+          const matchesQuery = !q ||
+            String(rec.Receipt_Number || '').toLowerCase().includes(q) ||
+            String(rec.Transaction_ID || '').toLowerCase().includes(q) ||
+            String(rec.Flat_No || '').toLowerCase().includes(q) ||
+            String(rec.Owner_Name || '').toLowerCase().includes(q) ||
+            String(rec.Received_Reference || '').toLowerCase().includes(q) ||
+            String(rec.Received_Mode || '').toLowerCase().includes(q);
+          const matchesStatus = receiptStatusFilter === 'All' || String(rec.Receipt_Status || '').trim() === receiptStatusFilter;
+          return matchesQuery && matchesStatus;
+        });
         const confirmedSum = residentReceiptSummary.confirmedReceivedTotal;
         const advanceSum = residentReceiptSummary.advanceCreditTotal;
         return (
@@ -893,38 +1017,126 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
               </div>
             )}
 
+            {isStaffReceiptRegister && (
+              <div className="bg-white p-4 rounded-2xl border border-[#E8E1D4] shadow-2xs space-y-3">
+                <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap items-end gap-3 flex-1">
+                    <div className="min-w-[170px]">
+                      <label htmlFor="receipt-fy-filter" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
+                        Financial Year
+                      </label>
+                      <div className="relative">
+                        <Calendar className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-[#536B4D]" />
+                        <select
+                          id="receipt-fy-filter"
+                          aria-label="Financial Year"
+                          value={activeFyOption?.fyId || ''}
+                          onChange={(e) => handleFyChange(e.target.value)}
+                          className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] pl-8 pr-3 py-2 text-xs font-semibold text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
+                        >
+                          {fyOptions.map((fy) => (
+                            <option key={fy.fyId} value={fy.fyId}>
+                              {fy.label}{fy.isCurrent ? ' (Current)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="min-w-[170px]">
+                      <label htmlFor="receipt-month-filter" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
+                        Month
+                      </label>
+                      <select
+                        id="receipt-month-filter"
+                        aria-label="Month"
+                        value={selectedMonth}
+                        onChange={(e) => handleMonthChange(Number(e.target.value))}
+                        className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-semibold text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
+                      >
+                        {MONTH_OPTIONS.map((m) => (
+                          <option key={m.value} value={m.value}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleResetPeriodFilter}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3.5 py-2 text-xs font-semibold text-[#29352D] hover:bg-[#EFE9DC] transition-colors cursor-pointer"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 text-[#536B4D]" />
+                      <span>Reset Filter</span>
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4] px-3 py-1.5 text-[#29352D] font-medium">
+                      <span className="text-gray-500">Period:</span>
+                      <strong className="text-[#536B4D]">{getMonthLabel(selectedMonth)}</strong>
+                      <span className="text-gray-400">•</span>
+                      <strong>FY {activeFyOption?.label || '—'}</strong>
+                    </span>
+                    {registerLoading && (
+                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#536B4D]">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>Loading...</span>
+                      </span>
+                    )}
+                  </div>
+                </div>
+                {registerError && (
+                  <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5">
+                      <AlertCircle className="h-4 w-4 shrink-0" />
+                      <span>{registerError}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => { forceNextFetchRef.current = true; setManualReloadTick((n) => n + 1); }}
+                      className="font-semibold underline cursor-pointer shrink-0"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="rounded-2xl border border-[#E8E1D4] bg-white overflow-hidden shadow-2xs">
               <div className="p-4 border-b border-[#E8E1D4] bg-[#F7F4EC] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h3 className="font-bold text-[#29352D] text-sm">{activeRole === 'Resident' ? 'My Payment History & Receipts / আমার রসিদ' : 'Fund Inflow Register / প্রাপ্তি রেজিস্টার'}</h3>
                   <p className="text-xs text-gray-500">{activeRole === 'Resident' ? 'Your submitted payments, official receipts, and bill-wise adjustments' : 'Official Society Receipts and Inflow Log'}</p>
                 </div>
-                {activeRole === 'Resident' ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="relative">
-                      <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-gray-400" />
-                      <input
-                        type="text"
-                        placeholder="Search receipt or UTR..."
-                        value={receiptSearch}
-                        onChange={(e) => setReceiptSearch(e.target.value)}
-                        className="rounded-xl border border-[#E8E1D4] bg-white pl-8 pr-3 py-1.5 text-xs text-[#29352D]"
-                      />
-                    </div>
-                    <select
-                      value={receiptStatusFilter}
-                      onChange={(e) => setReceiptStatusFilter(e.target.value)}
-                      className="rounded-xl border border-[#E8E1D4] bg-white px-2.5 py-1.5 text-xs text-[#29352D]"
-                    >
-                      <option value="All">All Statuses</option>
-                      <option value="Confirmed">Confirmed</option>
-                      <option value="Pending Verification">Pending Verification</option>
-                      <option value="Rejected">Rejected</option>
-                    </select>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-gray-400" />
+                    <input
+                      type="text"
+                      placeholder={activeRole === 'Resident' ? 'Search receipt or UTR...' : 'Search receipt, flat, owner...'}
+                      value={receiptSearch}
+                      onChange={(e) => setReceiptSearch(e.target.value)}
+                      className="rounded-xl border border-[#E8E1D4] bg-white pl-8 pr-3 py-1.5 text-xs text-[#29352D]"
+                    />
                   </div>
-                ) : (
-                  <span className="text-xs text-gray-500">{filteredReceipts.length} Total Receipts</span>
-                )}
+                  <select
+                    aria-label="Receipt Status Filter"
+                    value={receiptStatusFilter}
+                    onChange={(e) => setReceiptStatusFilter(e.target.value)}
+                    className="rounded-xl border border-[#E8E1D4] bg-white px-2.5 py-1.5 text-xs text-[#29352D]"
+                  >
+                    <option value="All">All Statuses</option>
+                    <option value="Confirmed">Confirmed</option>
+                    <option value="Pending Verification">Pending Verification</option>
+                    <option value="Rejected">Rejected</option>
+                  </select>
+                  {activeRole !== 'Resident' && (
+                    <span className="text-xs text-gray-500 font-medium">{registerTotal} Total Receipts</span>
+                  )}
+                </div>
               </div>
 
               <div className="overflow-x-auto">
@@ -1040,16 +1252,63 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                         </React.Fragment>
                       );
                     })}
-                    {filteredReceipts.length === 0 && (
+                    {isStaffReceiptRegister && registerLoading && filteredReceipts.length === 0 && (
+                      <tr>
+                        <td colSpan={9} className="px-4 py-8 text-center text-[#536B4D]">
+                          <div className="inline-flex items-center gap-2 font-medium">
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                            <span>Loading receipts for {getMonthLabel(selectedMonth)} (FY {activeFyOption?.label || '—'})...</span>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                    {!(isStaffReceiptRegister && registerLoading) && filteredReceipts.length === 0 && (
                       <tr>
                         <td colSpan={9} className="px-4 py-8 text-center text-gray-500 italic">
-                          No receipts recorded yet.
+                          {isStaffReceiptRegister
+                            ? (registerReceipts.length === 0
+                                ? 'No records found for the selected period'
+                                : 'No records found for the selected period matching your search or status filter.')
+                            : 'No receipts recorded yet.'}
                         </td>
                       </tr>
                     )}
                   </tbody>
                 </table>
               </div>
+              {isStaffReceiptRegister && registerTotal > 0 && (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 border-t border-[#E8E1D4] bg-[#F7F4EC] text-xs text-[#29352D]">
+                  <span>
+                    Showing {(registerPage - 1) * registerLimit + 1}–{Math.min(registerPage * registerLimit, registerTotal)} of{' '}
+                    <strong>{registerTotal}</strong> records for {getMonthLabel(selectedMonth)} (FY {activeFyOption?.label || '—'})
+                  </span>
+                  {registerTotalPages > 1 && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={registerPage <= 1 || registerLoading}
+                        onClick={() => setRegisterPage((p) => Math.max(1, p - 1))}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#E8E1D4] bg-white px-2.5 py-1 font-semibold text-[#29352D] hover:bg-neutral-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                        <span>Prev</span>
+                      </button>
+                      <span className="font-semibold">
+                        Page {registerPage} of {registerTotalPages}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={registerPage >= registerTotalPages || registerLoading}
+                        onClick={() => setRegisterPage((p) => Math.min(registerTotalPages, p + 1))}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#E8E1D4] bg-white px-2.5 py-1 font-semibold text-[#29352D] hover:bg-neutral-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        <span>Next</span>
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         );

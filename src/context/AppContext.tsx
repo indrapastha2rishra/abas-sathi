@@ -45,6 +45,7 @@ import {
   writeCachedPermissions,
   writeScopedSnapshotModules,
 } from '../utils/localDataCache';
+import { matchesFinancialYearAndMonth } from '../utils/registerPeriodFilter';
 
 export interface GoogleBackendConfig {
   spreadsheetId: string;
@@ -58,6 +59,81 @@ export interface SocietySettings {
   societyAddress: string;
   societyRegistrationNo: string;
 }
+
+export interface ModulePeriodPageParams {
+  module: 'invoices' | 'receipts';
+  fyId: string;
+  fromDate: string;
+  toDate: string;
+  month: number;
+  page?: number;
+  limit?: number;
+  forceRefresh?: boolean;
+}
+
+export interface ModulePeriodPageResult<T = any> {
+  data: T[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+// Canonicalize the real-world sheet headers without changing the source sheets.
+// Handles punctuation, spaces, slash, hyphen and common spelling variants.
+const keyOfHeader = (header: string) => String(header || '').trim()
+  .replace(/[.\/()-]/g, ' ')
+  .replace(/\s+/g, '_')
+  .replace(/_+/g, '_')
+  .replace(/^_|_$/g, '');
+
+const normalizeModuleRows = (rows: any[]) => (Array.isArray(rows) ? rows : []).map((row) => {
+  const out: Record<string, any> = {};
+  Object.keys(row || {}).forEach((key) => {
+    let normalized = keyOfHeader(key);
+    const rawHeader = String(key).trim().toLowerCase().replace(/\s+/g, '_');
+    if (/^super_built[- ]?up_area$/.test(rawHeader)) normalized = 'Super_Built_up_Area';
+    const aliases: Record<string, string> = {
+      Flat_No: 'Flat_No', Flat_No_: 'Flat_No', Floor_No: 'Floor_No',
+      Block_Tower: 'Block_Tower', Property_Type: 'Property_Type',
+      Cover_Area: 'Carpet_Area', Carpet_Area: 'Carpet_Area',
+      Coridoor_Area: 'Allocated_Common_Area', Corridor_Area: 'Allocated_Common_Area',
+      Allocated_Common_Area: 'Allocated_Common_Area',
+      Super_Buildup_Area: 'Structural_Area', Super_Builtup_Area: 'Structural_Area',
+      Structural_Area: 'Structural_Area',
+      Total_Area: 'Super_Built_up_Area', Super_Built_up_Area: 'Super_Built_up_Area',
+      Occupancy_Status: 'Occupancy_Status', Property_Status: 'Property_Status',
+      Owner_Name: 'Owner_Name', Email_ID: 'Email_ID', Mobile_No: 'Mobile_No',
+      Invoice_ID: 'InvoiceID', Invoice_No: 'Invoice_Number', Property_ID: 'PropertyID', Owner_ID: 'OwnerID', Rate_ID: 'RateID',
+      OwnershipID: 'Ownership_ID', TransactionID: 'Transaction_ID',
+      Allocated_Amt: 'Allocated_Amount', Allocation_Amount: 'Allocated_Amount',
+      Net_Charge: 'Net_Charge_Amount', Net_Amount: 'Net_Charge_Amount',
+    };
+    normalized = aliases[normalized] || normalized;
+    let value = row[key];
+    if (normalized === 'Area_Basis' && typeof value === 'string') {
+      const basis = value.trim().toLowerCase().replace(/[ _-]+/g, ' ');
+      const basisAliases: Record<string, string> = {
+        'cover area': 'Carpet_Area', 'cover': 'Carpet_Area',
+        'corridor area': 'Allocated_Common_Area', 'corridor': 'Allocated_Common_Area',
+        'super builtup area': 'Structural_Area', 'super built up area': 'Structural_Area',
+        'structural area': 'Structural_Area', 'super built-up area': 'Super_Built_up_Area',
+        'total area': 'Super_Built_up_Area', 'allocated common area': 'Allocated_Common_Area',
+        'carpet area': 'Carpet_Area', 'not applicable': 'None', 'none': 'None',
+      };
+      value = basisAliases[basis] || value;
+    }
+    if (typeof value === 'string' && value.trim() !== '' && /^-?\d+(\.\d+)?$/.test(value.trim())) {
+      value = Number(value);
+    }
+    if (out[normalized] === undefined || out[normalized] === '') {
+      out[normalized] = value;
+    }
+  });
+  return out;
+});
 
 interface AppContextType {
   language: Language;
@@ -109,6 +185,8 @@ interface AppContextType {
   users: UserMaster[];
   isRefreshingData: boolean;
   refreshActiveData: () => Promise<void>;
+  periodDataRevision: number;
+  fetchModulePeriodPage: <T = any>(params: ModulePeriodPageParams) => Promise<ModulePeriodPageResult<T>>;
 
   // Modals & previews
   previewInvoice: InvoiceRegister | null;
@@ -143,7 +221,7 @@ interface AppContextType {
     propertyId?: string;
   }) => Promise<FundInflowRegister>;
 
-  confirmAndAllocatePayment: (receiptId: string, customAllocations?: { invoiceId: string; amount: number }[]) => Promise<FundInflowRegister>;
+  confirmAndAllocatePayment: (receiptId: string, customAllocations?: { invoiceId: string; amount: number }[], receiptRecord?: FundInflowRegister) => Promise<FundInflowRegister>;
 
   addExpense: (params: Omit<ExpenseRegister, 'Expense_ID' | 'Voucher_No' | 'Created_At' | 'Created_By' | 'Approved_At' | 'Approved_By' | 'Cancelled_At' | 'Cancelled_By' | 'Cancellation_Reason'>) => Promise<ExpenseRegister>;
 
@@ -255,6 +333,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   });
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const [periodDataRevision, setPeriodDataRevision] = useState(0);
   const [isRefreshingData, setIsRefreshingData] = useState(false);
   const forceRefreshRef = useRef(false);
   const refreshResolversRef = useRef<Array<() => void>>([]);
@@ -357,6 +436,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }
   // In-flight read registry: concurrent components/navigation share one backend request.
   const inFlightReads = useRef(new Map<string,Promise<any>>());
+  const periodPageCache = useRef(new Map<string, { at: number; result: ModulePeriodPageResult<any> }>());
+  const inFlightPeriodReads = useRef(new Map<string, Promise<ModulePeriodPageResult<any>>>());
+  const clearPeriodPageCache = (moduleName?: 'invoices' | 'receipts') => {
+    if (!moduleName) {
+      periodPageCache.current.clear();
+      return;
+    }
+    const token = `:period:${moduleName}:`;
+    for (const key of Array.from(periodPageCache.current.keys())) {
+      if (key.includes(token)) periodPageCache.current.delete(key);
+    }
+  };
   const readCacheTtlMs = 30000;
   const apiCall = async <T = any,>(action: string, payload: Record<string, unknown> = {}): Promise<T> => {
     let saved: any = {};
@@ -398,9 +489,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (affected) {
           for (const key of moduleDataCache.current.keys()) if (key.endsWith(':' + affected)) moduleDataCache.current.delete(key);
           invalidateScopedSnapshotModules(scopeKey, [affected]);
+          if (affected === 'invoices' || affected === 'receipts') {
+            clearPeriodPageCache(affected);
+            setPeriodDataRevision((v) => v + 1);
+          }
         } else {
           moduleDataCache.current.clear();
           invalidateScopedSnapshotModules(scopeKey);
+          clearPeriodPageCache();
+          if (['generateInvoice', 'cancelInvoice', 'submitPayment', 'confirmPayment', 'rejectPayment', 'allocatePayment'].includes(action)) {
+            setPeriodDataRevision((v) => v + 1);
+          }
         }
         if (['confirmPayment','markExpensePaid','cancelExpense','postOpeningBalances','finalizeYearEndClosing'].includes(action)) {
           clearFundBalanceCache(saved.societyCode, saved.user?.userId);
@@ -454,64 +553,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
     }
 
-    // Canonicalize the real-world sheet headers without changing the source sheets.
-    // Handles punctuation, spaces, slash, hyphen and common spelling variants.
-    const keyOf = (header: string) => String(header || '').trim()
-      .replace(/[.\/()-]/g, ' ')
-      .replace(/\s+/g, '_')
-      .replace(/_+/g, '_')
-      .replace(/^_|_$/g, '');
-
-    const normalizeRows = (rows: any[]) => (Array.isArray(rows) ? rows : []).map((row) => {
-      const out: Record<string, any> = {};
-      Object.keys(row || {}).forEach((key) => {
-        let normalized = keyOf(key);
-        // The legacy header "Super Buildup Area" maps to Structural_Area,
-        // while the distinct header "Super Built-up Area" maps to Super_Built_up_Area.
-        // keyOf removes punctuation, so preserve this important distinction before aliasing.
-        const rawHeader = String(key).trim().toLowerCase().replace(/\s+/g, '_');
-        // Distinguish structural/super-buildup area from super built-up total area.
-        if (/^super_built[- ]?up_area$/.test(rawHeader)) normalized = 'Super_Built_up_Area';
-        // Preserve the exact TypeScript field names expected by existing screens.
-        const aliases: Record<string,string> = {
-          Flat_No:'Flat_No', Flat_No_:'Flat_No', Floor_No:'Floor_No',
-          Block_Tower:'Block_Tower', Property_Type:'Property_Type',
-          Cover_Area:'Carpet_Area', Carpet_Area:'Carpet_Area',
-          Coridoor_Area:'Allocated_Common_Area', Corridor_Area:'Allocated_Common_Area',
-          Allocated_Common_Area:'Allocated_Common_Area',
-          Super_Buildup_Area:'Structural_Area', Super_Builtup_Area:'Structural_Area',
-          Structural_Area:'Structural_Area',
-          Total_Area:'Super_Built_up_Area', Super_Built_up_Area:'Super_Built_up_Area',
-          Occupancy_Status:'Occupancy_Status', Property_Status:'Property_Status',
-          Owner_Name:'Owner_Name', Email_ID:'Email_ID', Mobile_No:'Mobile_No',
-          Invoice_ID:'InvoiceID', Invoice_No:'Invoice_Number', Property_ID:'PropertyID', Owner_ID:'OwnerID', Rate_ID:'RateID',
-          OwnershipID:'Ownership_ID', TransactionID:'Transaction_ID',
-          Allocated_Amt:'Allocated_Amount', Allocation_Amount:'Allocated_Amount',
-          Net_Charge:'Net_Charge_Amount', Net_Amount:'Net_Charge_Amount'
-        };
-        normalized = aliases[normalized] || normalized;
-        let value = row[key];
-        if (normalized === 'Area_Basis' && typeof value === 'string') {
-          const basis = value.trim().toLowerCase().replace(/[ _-]+/g, ' ');
-          const basisAliases: Record<string,string> = {
-            'cover area':'Carpet_Area', 'cover':'Carpet_Area',
-            'corridor area':'Allocated_Common_Area', 'corridor':'Allocated_Common_Area',
-            'super builtup area':'Structural_Area', 'super built up area':'Structural_Area',
-            'structural area':'Structural_Area', 'super built-up area':'Super_Built_up_Area',
-            'total area':'Super_Built_up_Area', 'allocated common area':'Allocated_Common_Area',
-            'carpet area':'Carpet_Area', 'not applicable':'None', 'none':'None'
-          };
-          value = basisAliases[basis] || value;
-        }
-        if (typeof value === 'string' && value.trim() !== '' && /^-?\d+(\.\d+)?$/.test(value.trim())) {
-          value = Number(value);
-        }
-        if (out[normalized] === undefined || out[normalized] === '') {
-          out[normalized] = value;
-        }
-      });
-      return out;
-    });
+    const normalizeRows = normalizeModuleRows;
 
     const applyModuleRows = (key: string, normalizedRows: any[]) => {
       if (cancelled) return;
@@ -563,10 +605,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       properties_all: ['properties','owners','ownershipHistory','tenants'], properties_owners: ['properties','owners','ownershipHistory','tenants'],
       properties_history: ['ownershipHistory','owners','properties','tenants'], properties_tenants: ['tenants','properties','owners','ownershipHistory'],
       invoices_generate: ['properties','rates','ownershipHistory','owners','invoices','ratePropertyMapping'],
-      invoices_register: ['invoices','properties','owners','rates','ratePropertyMapping','ownershipHistory','billWiseDetails','receipts'], invoices_rates: ['rates','ratePropertyMapping','properties'],
+      invoices_register: activeRole === 'Resident'
+        ? ['invoices','properties','owners','rates','ratePropertyMapping','ownershipHistory','billWiseDetails','receipts']
+        : ['financialYears','properties','owners','rates','ratePropertyMapping','ownershipHistory','billWiseDetails'],
+      invoices_rates: ['rates','ratePropertyMapping','properties'],
       invoices_outstanding: ['invoices','properties','owners','ownershipHistory','rates','billWiseDetails','receipts'],
       payments_record: ['receipts','invoices','properties','owners','ownershipHistory','bankAccounts','billWiseDetails'],
-      payments_receipts: ['receipts','invoices','properties','owners','ownershipHistory','billWiseDetails'], payments_allocation: ['receipts','invoices','billWiseDetails','properties','owners','ownershipHistory'],
+      payments_receipts: activeRole === 'Resident'
+        ? ['receipts','invoices','properties','owners','ownershipHistory','billWiseDetails']
+        : ['financialYears','properties','owners','ownershipHistory','billWiseDetails'],
+      payments_allocation: ['receipts','invoices','billWiseDetails','properties','owners','ownershipHistory'],
       payments_advances: ['receipts','invoices','billWiseDetails','properties'], resident_flat: ['properties','owners','ownershipHistory','propertyUtilityDetails','tenants'],
       resident_bills: ['properties','owners','ownershipHistory','invoices','receipts','billWiseDetails'], resident_pay: ['invoices','properties','owners','ownershipHistory','receipts','billWiseDetails'], resident_history: ['properties','owners','ownershipHistory','receipts','billWiseDetails','invoices'],
       resident_requests: ['activityRequests','properties','ownershipHistory'], requests_all: ['activityRequests','properties'], requests_pending: ['activityRequests','properties'],
@@ -918,14 +966,88 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     for (const key of Array.from(moduleDataCache.current.keys())) {
       if (key.startsWith(`${scopeKey}:`)) moduleDataCache.current.delete(key);
     }
+    clearPeriodPageCache();
     invalidateScopedSnapshotModules(scopeKey);
     clearFundBalanceCache(session.societyCode, session.user?.userId);
     forceRefreshRef.current = true;
     setIsRefreshingData(true);
+    setPeriodDataRevision((v) => v + 1);
     await new Promise<void>((resolve) => {
       refreshResolversRef.current.push(resolve);
       setRefreshNonce((n) => n + 1);
     });
+  };
+
+  const fetchModulePeriodPage = async <T = any,>(
+    params: ModulePeriodPageParams
+  ): Promise<ModulePeriodPageResult<T>> => {
+    const page = Math.max(1, Math.floor(Number(params.page) || 1));
+    const limit = Math.min(200, Math.max(1, Math.floor(Number(params.limit) || 50)));
+    const baseUrl = googleConfig.appsScriptWebAppUrl.trim();
+    let saved: any = {};
+    try { saved = JSON.parse(localStorage.getItem('abasSathiSession') || '{}'); } catch {}
+
+    if (!saved.token || !baseUrl) {
+      const sourceRows = params.module === 'invoices' ? invoices : receipts;
+      const dateField = params.module === 'invoices' ? 'Billing_Date' : 'Date_Of_Received';
+      const filtered = sourceRows.filter((row: any) =>
+        matchesFinancialYearAndMonth(row?.[dateField], params.fromDate, params.toDate, params.month)
+      );
+      const total = filtered.length;
+      const totalPages = Math.ceil(total / limit);
+      const start = (page - 1) * limit;
+      return {
+        data: filtered.slice(start, start + limit) as T[],
+        pagination: { page, limit, total, totalPages },
+      };
+    }
+
+    const sessionRole = normalizeAuthRole(saved.user?.role) || saved.user?.role || activeRole;
+    const scopeKey = buildScopeKey(saved.societyCode, saved.user?.userId, sessionRole, isResidentMode);
+    const cacheKey = `${scopeKey}:period:${params.module}:${params.fyId}:${params.fromDate}:${params.toDate}:${params.month}:${page}:${limit}`;
+
+    if (!params.forceRefresh) {
+      const cached = periodPageCache.current.get(cacheKey);
+      if (cached && Date.now() - cached.at < readCacheTtlMs) {
+        return cached.result as ModulePeriodPageResult<T>;
+      }
+    }
+
+    const pending = inFlightPeriodReads.current.get(cacheKey);
+    if (pending) return pending as Promise<ModulePeriodPageResult<T>>;
+
+    const task = (async () => {
+      const result: any = await apiCall('getModuleData', {
+        module: params.module,
+        page,
+        limit,
+        fyId: params.fyId,
+        fromDate: params.fromDate,
+        toDate: params.toDate,
+        month: params.month,
+      });
+      const normalized = normalizeModuleRows(Array.isArray(result.data) ? result.data : []);
+      const total = Math.max(0, Number(result.pagination?.total ?? normalized.length));
+      const totalPages = Math.max(0, Number(result.pagination?.totalPages ?? Math.ceil(total / limit)));
+      const pageResult: ModulePeriodPageResult<T> = {
+        data: normalized as T[],
+        pagination: {
+          page: Number(result.pagination?.page || page),
+          limit: Number(result.pagination?.limit || limit),
+          total,
+          totalPages,
+        },
+      };
+      periodPageCache.current.set(cacheKey, { at: Date.now(), result: pageResult });
+      return pageResult;
+    })();
+
+    inFlightPeriodReads.current.set(cacheKey, task);
+    try {
+      return await task;
+    } finally {
+      inFlightPeriodReads.current.delete(cacheKey);
+    }
   };
 
   // Helper to add audit log
@@ -1154,16 +1276,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Payment confirmation and bill allocation are committed by the backend.
   const confirmAndAllocatePayment = async (
-    receiptId: string, customAllocations?: { invoiceId: string; amount: number }[]
+    receiptId: string, customAllocations?: { invoiceId: string; amount: number }[], receiptRecord?: FundInflowRegister
   ): Promise<FundInflowRegister> => {
-    const receipt = receipts.find(r => r.Transaction_ID === receiptId || r.Receipt_Number === receiptId);
+    const receipt = receipts.find(r => r.Transaction_ID === receiptId || r.Receipt_Number === receiptId) || receiptRecord;
     if (!receipt) throw new Error('Payment record not found. Refresh the payment register.');
     let allocations = customAllocations || [];
     if (!customAllocations) {
       let remaining = Math.max(0, toInvoiceAmount(receipt.Received_Amount));
       const recProp = String(receipt.PropertyID || '').trim().toUpperCase();
       const recOwn = String(receipt.Ownership_ID || '').trim().toUpperCase();
-      allocations = computeInvoiceOutstandingBills(invoices, billAllocations, receipts)
+      let sourceInvoices = invoices.filter(i => String(i.PropertyID || '').trim().toUpperCase() === recProp);
+      if (sourceInvoices.length === 0 && receipt.PropertyID) {
+        try {
+          const res: any = await apiCall('getModuleData', {
+            module: 'invoices',
+            propertyId: receipt.PropertyID,
+            page: 1,
+            limit: 200,
+          });
+          if (Array.isArray(res?.data)) {
+            sourceInvoices = normalizeModuleRows(res.data) as InvoiceRegister[];
+          }
+        } catch {
+          sourceInvoices = [];
+        }
+      }
+      allocations = computeInvoiceOutstandingBills(sourceInvoices, billAllocations, receipts)
         .filter(i => {
           const propMatch = String(i.PropertyID || '').trim().toUpperCase() === recProp;
           const ownMatch = !recOwn || !i.Ownership_ID || String(i.Ownership_ID || '').trim().toUpperCase() === recOwn;
@@ -1177,7 +1315,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const allocated = toInvoiceAmount(result.data?.allocated || 0), unallocated = toInvoiceAmount(result.data?.unallocated || 0);
     const allocMap = new Map(allocations.map(x => [x.invoiceId, x.amount]));
     const confirmedReceipt: FundInflowRegister = { ...receipt, Receipt_Status: 'Confirmed', Unallocated_Amount: unallocated, Receipt_Number: result.data?.receiptNo || '', Bank_Account: result.data?.bankAccount || receipt.Bank_Account };
-    setReceipts(prev => prev.map(r => r.Transaction_ID === receipt.Transaction_ID ? confirmedReceipt : r));
+    setReceipts(prev => prev.some(r => r.Transaction_ID === receipt.Transaction_ID) ? prev.map(r => r.Transaction_ID === receipt.Transaction_ID ? confirmedReceipt : r) : [confirmedReceipt, ...prev]);
     setInvoices(prev => prev.map(inv => {
       const amount = toInvoiceAmount(allocMap.get(inv.InvoiceID) || 0); if (!amount) return inv;
       const net = Math.max(0, toInvoiceAmount(inv.Net_Charge_Amount));
@@ -1323,6 +1461,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         users,
         isRefreshingData,
         refreshActiveData,
+        periodDataRevision,
+        fetchModulePeriodPage,
         previewInvoice,
         setPreviewInvoice,
         previewReceipt,
