@@ -248,9 +248,9 @@ export default function App() {
           email: String(profile.Email_ID || session.user?.email || ''),
           mobile: String(profile.Mobile_No || session.user?.mobile || ''),
           role: normalizeAuthRole(profile.Role) || String(profile.Role).trim(),
-          propertyId: String(profile.PropertyID || ''),
-          ownershipId: String(profile.Ownership_ID || session.user?.ownershipId || ''),
-          accountStatus: String(profile.Account_Status),
+          propertyId: String(profile.PropertyID || '').trim(),
+          ownershipId: String(profile.Ownership_ID || '').trim(),
+          accountStatus: String(profile.Account_Status || '').trim(),
         },
       };
       localStorage.setItem('abasSathiSession', JSON.stringify(refreshed));
@@ -309,7 +309,10 @@ export default function App() {
   if (!session) return <Login onLogin={(newSession) => { setSession(newSession); setSessionCheck('verified'); }} />;
 
   return (
-    <AppProvider key={`${session?.user?.userId || ''}:${normalizeAuthRole(session?.user?.role) || session?.user?.role || ''}`}>
+    <AppProvider
+      key={`${session?.user?.userId || ''}:${normalizeAuthRole(session?.user?.role) || session?.user?.role || ''}`}
+      sessionUser={session?.user}
+    >
       <>
         {sessionCheck === 'checking' && (
           <div className="w-full px-3 py-1.5 bg-emerald-50 text-emerald-800 text-xs font-medium text-center" role="status" aria-live="polite">

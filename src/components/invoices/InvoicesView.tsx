@@ -90,6 +90,8 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
     currentUser,
     refreshActiveData,
     isRefreshingData,
+    isDashboardLoading,
+    dataLoadError,
     periodDataRevision,
     fetchModulePeriodPage,
     setActiveTab,
@@ -413,6 +415,30 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
         </div>
       </div>
 
+      {activeRole === 'Resident' && dataLoadError && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800 flex items-center justify-between gap-3"
+        >
+          <span className="font-semibold">{dataLoadError}</span>
+          <button
+            type="button"
+            onClick={() => void refreshActiveData()}
+            disabled={isRefreshingData}
+            className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-800 cursor-pointer shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {activeRole === 'Resident' && isDashboardLoading && residentScopedInvoices.length === 0 && !dataLoadError && (
+        <div role="status" className="rounded-2xl border border-[#E8E1D4] bg-white px-4 py-3 text-xs font-semibold text-[#536B4D] flex items-center gap-2">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          <span>Loading bills for your flat…</span>
+        </div>
+      )}
+
       {activeRole === 'Resident' && (() => {
         const totalBilled = roundMoney(residentMetrics.reduce((s, inv) => s + toInvoiceAmount(inv.Net_Charge_Amount), 0));
         const totalPaid = roundMoney(residentMetrics.reduce((s, inv) => s + toInvoiceAmount(inv.Paid_Amount), 0));
@@ -567,7 +593,7 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
               <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
               <input
                 type="text"
-                placeholder="Search invoice no, flat no, owner..."
+                placeholder={activeRole === 'Resident' ? 'Search invoice no or purpose...' : 'Search invoice no, flat no, owner...'}
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] pl-9 pr-3 py-2 text-xs text-[#29352D] focus:border-[#536B4D] focus:outline-hidden"
@@ -599,17 +625,17 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                 <thead className="bg-[#536B4D] text-white">
                   <tr>
                     <th className="px-4 py-3 font-semibold">Invoice No</th>
-                    <th className="px-4 py-3 font-semibold">Flat No</th>
-                    <th className="px-4 py-3 font-semibold">Owner Name</th>
-                    <th className="px-4 py-3 font-semibold">Ownership ID</th>
+                    {activeRole !== 'Resident' && <th className="px-4 py-3 font-semibold">Flat No</th>}
+                    {activeRole !== 'Resident' && <th className="px-4 py-3 font-semibold">Owner Name</th>}
+                    {activeRole !== 'Resident' && <th className="px-4 py-3 font-semibold">Ownership ID</th>}
                     <th className="px-4 py-3 font-semibold">Purpose</th>
                     <th className="px-4 py-3 font-semibold">Billing Date</th>
                     <th className="px-4 py-3 font-semibold">Billing Period</th>
                     <th className="px-4 py-3 font-semibold">Due Date</th>
-                    <th className="px-4 py-3 font-semibold text-right">Basic Charge</th>
-                    <th className="px-4 py-3 font-semibold text-right">Late Fee</th>
-                    <th className="px-4 py-3 font-semibold text-right">Discount</th>
-                    <th className="px-4 py-3 font-semibold text-right">Adjustment</th>
+                    {activeRole !== 'Resident' && <th className="px-4 py-3 font-semibold text-right">Basic Charge</th>}
+                    {activeRole !== 'Resident' && <th className="px-4 py-3 font-semibold text-right">Late Fee</th>}
+                    {activeRole !== 'Resident' && <th className="px-4 py-3 font-semibold text-right">Discount</th>}
+                    {activeRole !== 'Resident' && <th className="px-4 py-3 font-semibold text-right">Adjustment</th>}
                     <th className="px-4 py-3 font-semibold text-right">Net Charge</th>
                     <th className="px-4 py-3 font-semibold text-right">Paid</th>
                     <th className="px-4 py-3 font-semibold text-right">Due</th>
@@ -621,17 +647,17 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                   {filteredInvoices.map((inv, idx) => (
                     <tr key={`${inv.InvoiceID || inv.Invoice_Number || 'inv'}-${idx}`} className="hover:bg-neutral-50 transition-colors">
                       <td className="px-4 py-3 font-bold text-[#29352D]">{inv.Invoice_Number}</td>
-                      <td className="px-4 py-3 font-bold text-[#536B4D]">{inv.Flat_Number}</td>
-                      <td className="px-4 py-3 font-medium">{inv.Owner_Name || '—'}</td>
-                      <td className="px-4 py-3 font-mono text-gray-500">{inv.Ownership_ID || '—'}</td>
+                      {activeRole !== 'Resident' && <td className="px-4 py-3 font-bold text-[#536B4D]">{inv.Flat_Number}</td>}
+                      {activeRole !== 'Resident' && <td className="px-4 py-3 font-medium">{inv.Owner_Name || '—'}</td>}
+                      {activeRole !== 'Resident' && <td className="px-4 py-3 font-mono text-gray-500">{inv.Ownership_ID || '—'}</td>}
                       <td className="px-4 py-3 text-gray-600">{inv.Purpose}</td>
                       <td className="px-4 py-3 text-gray-500">{formatDateDisplay(inv.Billing_Date, '—')}</td>
                       <td className="px-4 py-3 text-gray-500">{formatDateDisplay(inv.Bill_Period_From, '—')} to {formatDateDisplay(inv.Bill_Period_To, '—')}</td>
                       <td className="px-4 py-3 text-gray-500">{formatDateDisplay(inv.Due_Date, '—')}</td>
-                      <td className="px-4 py-3 text-right">₹{toInvoiceAmount(inv.Charge_Amount).toFixed(2)}</td>
-                      <td className="px-4 py-3 text-right">₹{toInvoiceAmount(inv.Late_Fee).toFixed(2)}</td>
-                      <td className="px-4 py-3 text-right">₹{toInvoiceAmount(inv.Discount_Amount).toFixed(2)}</td>
-                      <td className="px-4 py-3 text-right">₹{toInvoiceAmount(inv.Adjustment_Amount).toFixed(2)}</td>
+                      {activeRole !== 'Resident' && <td className="px-4 py-3 text-right">₹{toInvoiceAmount(inv.Charge_Amount).toFixed(2)}</td>}
+                      {activeRole !== 'Resident' && <td className="px-4 py-3 text-right">₹{toInvoiceAmount(inv.Late_Fee).toFixed(2)}</td>}
+                      {activeRole !== 'Resident' && <td className="px-4 py-3 text-right">₹{toInvoiceAmount(inv.Discount_Amount).toFixed(2)}</td>}
+                      {activeRole !== 'Resident' && <td className="px-4 py-3 text-right">₹{toInvoiceAmount(inv.Adjustment_Amount).toFixed(2)}</td>}
                       <td className="px-4 py-3 text-right font-bold text-[#29352D]">₹{toInvoiceAmount(inv.Net_Charge_Amount).toFixed(2)}</td>
                       <td className="px-4 py-3 text-right text-emerald-700 font-medium">₹{toInvoiceAmount(inv.Paid_Amount).toFixed(2)}</td>
                       <td className="px-4 py-3 text-right font-bold text-red-700">₹{getInvoiceOutstanding(inv as any).toFixed(2)}</td>
@@ -683,11 +709,15 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                   )}
                   {!(isStaffInvoiceRegister && registerLoading) && filteredInvoices.length === 0 && (
                     <tr>
-                      <td colSpan={17} className="p-8 text-center text-gray-500 italic">
+                      <td colSpan={activeRole === 'Resident' ? 10 : 17} className="p-8 text-center text-gray-500 italic">
                         {isStaffInvoiceRegister
                           ? (registerInvoices.length === 0
                               ? 'No records found for the selected period'
                               : 'No records found for the selected period matching your search or status filter.')
+                          : activeRole === 'Resident'
+                          ? (residentMetrics.length === 0
+                              ? 'No bills found for your flat.'
+                              : 'No bills found matching your search or status filter.')
                           : 'No invoices found matching criteria.'}
                       </td>
                     </tr>

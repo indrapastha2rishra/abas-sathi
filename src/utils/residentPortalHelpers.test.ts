@@ -36,12 +36,14 @@ test('filterResidentNotices enforces status, date window, and Resident visibilit
     { Notice_ID: 'N3', Notice_Title: 'Board Minutes', Visibility: 'Committee Only', Notice_Status: 'Published', Publish_Date: '2026-04-03', Expiry_Date: '' },
     { Notice_ID: 'N4', Notice_Title: 'Tenant Rules', Visibility: 'Tenants Only', Notice_Status: 'Published', Publish_Date: '2026-04-04', Expiry_Date: '' },
     { Notice_ID: 'N5', Notice_Title: 'Old Notice', Visibility: 'All', Notice_Status: 'Published', Publish_Date: '2026-01-01', Expiry_Date: '2026-02-01' },
+    { Notice_ID: 'N6', Notice_Title: 'Tower A Flat 101', Visibility: 'Selected Properties', Selected_Properties: 'PROP-101, PROP-103', Notice_Status: 'Published', Publish_Date: '2026-04-05', Expiry_Date: '' },
+    { Notice_ID: 'N7', Notice_Title: 'Tower B Only', Visibility: 'Selected Flats', 'Selected Properties': 'PROP-202', Notice_Status: 'Published', Publish_Date: '2026-04-06', Expiry_Date: '' },
   ];
-  const ownerVisible = filterResidentNotices(notices, '2026-05-01', { isOwner: true, isTenant: false });
-  assert.deepEqual(ownerVisible.map((n) => n.Notice_ID), ['N2', 'N1']);
+  const ownerVisible = filterResidentNotices(notices, '2026-05-01', { isOwner: true, isTenant: false, propertyId: 'PROP-101' });
+  assert.deepEqual(ownerVisible.map((n) => n.Notice_ID), ['N6', 'N2', 'N1']);
 
-  const tenantVisible = filterResidentNotices(notices, '2026-05-01', { isOwner: false, isTenant: true });
-  assert.deepEqual(tenantVisible.map((n) => n.Notice_ID), ['N4', 'N1']);
+  const tenantVisible = filterResidentNotices(notices, '2026-05-01', { isOwner: false, isTenant: true, propertyId: 'PROP-202' });
+  assert.deepEqual(tenantVisible.map((n) => n.Notice_ID), ['N7', 'N4', 'N1']);
 
   assert.equal(isResidentVisibleGallery({ Visibility: 'Residents Only' }), true);
   assert.equal(isResidentVisibleGallery({ Visibility: 'Committee' }), false);

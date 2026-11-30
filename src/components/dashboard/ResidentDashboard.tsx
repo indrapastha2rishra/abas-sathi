@@ -18,6 +18,7 @@ import {
   RefreshCw,
   Download,
   AlertCircle,
+  Loader2,
 } from 'lucide-react';
 import { NoticeMaster } from '../../types/database';
 import { NoticeDetailModal } from '../modals/NoticeDetailModal';
@@ -42,6 +43,8 @@ export const ResidentDashboard: React.FC = () => {
     getPrivateFile,
     refreshActiveData,
     isRefreshingData,
+    isDashboardLoading,
+    dataLoadError,
     t,
     setActiveTab,
     hasPermission,
@@ -204,7 +207,9 @@ export const ResidentDashboard: React.FC = () => {
                 Flat {myProperty.Flat_No} ({myProperty.Block_Tower || 'Main Block'})
               </span>
             ) : (
-              <span className="text-xs text-amber-200 font-medium">Flat linkage pending</span>
+              <span className="text-xs text-amber-200 font-medium">
+                {dataLoadError ? 'Action Required' : isDashboardLoading ? 'Loading flat…' : 'Flat linkage pending'}
+              </span>
             )}
             <button
               type="button"
@@ -230,10 +235,12 @@ export const ResidentDashboard: React.FC = () => {
         <div className="rounded-xl bg-white/10 p-4 backdrop-blur-xs border border-white/20 flex flex-col sm:flex-row sm:items-center justify-between gap-5 min-w-[280px]">
           <div className="space-y-1">
             <span className="text-[11px] uppercase tracking-wider text-white/75 block">My Outstanding Dues</span>
-            <span className="text-2xl font-bold text-white block">{money(summary.totalOutstanding)}</span>
+            <span className="text-2xl font-bold text-white block">
+              {dataLoadError && !myProperty ? '—' : money(summary.totalOutstanding)}
+            </span>
             <span className="block text-[11px] text-amber-200">
-              Next Due: {nextDueDate}
-              {summary.unpaidOrPartialCount > 0 ? ` (${summary.unpaidOrPartialCount} bill${summary.unpaidOrPartialCount > 1 ? 's' : ''})` : ''}
+              Next Due: {dataLoadError && !myProperty ? 'Unavailable' : nextDueDate}
+              {!dataLoadError && summary.unpaidOrPartialCount > 0 ? ` (${summary.unpaidOrPartialCount} bill${summary.unpaidOrPartialCount > 1 ? 's' : ''})` : ''}
             </span>
             <div className="flex flex-wrap gap-2 pt-0.5 text-[10px]">
               {summary.pendingVerificationCount > 0 && (
@@ -248,7 +255,7 @@ export const ResidentDashboard: React.FC = () => {
               )}
             </div>
           </div>
-          {canPayNow && (
+          {canPayNow && !dataLoadError && (
             <button
               onClick={() => setActiveTab('resident_pay')}
               className="flex items-center justify-center gap-2 rounded-xl bg-[#C97958] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#A95D3E] shadow-sm transition-all cursor-pointer shrink-0"
@@ -259,6 +266,42 @@ export const ResidentDashboard: React.FC = () => {
           )}
         </div>
       </div>
+
+      {dataLoadError && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-red-200 bg-red-50 px-5 py-4 text-red-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="flex items-start gap-3">
+            <AlertCircle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="text-sm font-bold">{dataLoadError}</p>
+              <p className="text-xs text-red-700 mt-0.5">
+                Please contact your Society Admin if your flat or ownership mapping needs attention, or retry syncing.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void refreshActiveData()}
+            disabled={isRefreshingData}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-red-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-red-800 cursor-pointer shrink-0 self-start sm:self-auto"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingData ? 'animate-spin' : ''}`} />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
+
+      {isDashboardLoading && !myProperty && recentBills.length === 0 && recentReceipts.length === 0 && !dataLoadError && (
+        <div
+          role="status"
+          className="rounded-2xl border border-[#E8E1D4] bg-white px-5 py-4 text-xs font-semibold text-[#536B4D] flex items-center gap-2.5"
+        >
+          <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+          <span>Loading your flat details, bills, payment records, and notices…</span>
+        </div>
+      )}
 
       {/* Row 1: 2) Flat Information, 3) Billing Summary, 4) Service Requests */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -506,7 +549,7 @@ export const ResidentDashboard: React.FC = () => {
                 </div>
               ))}
               {recentBills.length === 0 && (
-                <p className="text-xs text-gray-500 italic p-4 text-center">No invoices issued for this flat yet.</p>
+                <p className="text-xs text-gray-500 italic p-4 text-center">No bills found for your flat.</p>
               )}
             </div>
           </div>
@@ -593,7 +636,7 @@ export const ResidentDashboard: React.FC = () => {
                 );
               })}
               {recentReceipts.length === 0 && (
-                <p className="text-xs text-gray-500 italic p-4 text-center">No payment receipts on record yet.</p>
+                <p className="text-xs text-gray-500 italic p-4 text-center">No payment records found.</p>
               )}
             </div>
           </div>

@@ -213,8 +213,9 @@ export const Login: React.FC<Props> = ({ onLogin }) => {
         email: String(result.user.email || ''),
         mobile: String(result.user.mobile || ''),
         role: normalizedRole,
-        propertyId: String(result.user.propertyId || ''),
-        accountStatus: 'Active',
+        propertyId: String(result.user.propertyId || '').trim(),
+        ownershipId: String(result.user.ownershipId || '').trim(),
+        accountStatus: String(result.user.accountStatus || 'Active').trim(),
       };
 
       const frontendLoginMs = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - loginStartedAt);

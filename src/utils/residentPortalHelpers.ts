@@ -167,7 +167,12 @@ export function isResidentVisibleNotice(
   if (vis === 'selected properties' || vis === 'selected flats') {
     const pid = normId(context.propertyId);
     const targetRaw = String(
-      notice?.Target_Properties || notice?.PropertyIDs || notice?.PropertyID || ''
+      notice?.Selected_Properties ||
+        notice?.['Selected Properties'] ||
+        notice?.Target_Properties ||
+        notice?.PropertyIDs ||
+        notice?.PropertyID ||
+        ''
     ).trim();
     if (!targetRaw) return true;
     if (!pid) return false;

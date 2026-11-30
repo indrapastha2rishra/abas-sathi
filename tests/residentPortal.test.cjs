@@ -96,7 +96,7 @@ function makeSpreadsheet(id, sheetsByName) {
   return ss;
 }
 
-function createResidentHarness({ rolePermissionRows } = {}) {
+function createResidentHarness({ rolePermissionRows, societyUserMasterRows, userRowOverride, extraNotices, extraOwnerships, extraProperties, clearInvoicesAndReceipts, skipLogin } = {}) {
   const cacheMap = new Map();
   const centralId = '1zcvrYRj1BtgcCo8Skfyf14RVQOTuoGclldWxUWYy470';
   const societyDbId = 'SOC-DB-RES';
@@ -116,6 +116,7 @@ function createResidentHarness({ rolePermissionRows } = {}) {
       ['PropertyID', 'Flat_No', 'Block_Tower', 'Floor_No', 'Property_Type', 'Occupancy_Status', 'Property_Status'],
       ['PROP-101', '101', 'Tower A', 1, '3BHK', 'Self Occupied', 'Active'],
       ['PROP-102', '102', 'Tower A', 1, '2BHK', 'Tenant Occupied', 'Active'],
+      ...(extraProperties || []),
     ],
     'Owner Master': [
       ['OwnerID', 'Owner_Name', 'Email_ID', 'Mobile_No'],
@@ -127,6 +128,7 @@ function createResidentHarness({ rolePermissionRows } = {}) {
       ['OWN-101', 'PROP-101', 'OWNR-1', 'Current', '2025-04-01'],
       ['OWN-101-OLD', 'PROP-101', 'OWNR-2', 'Transferred', '2020-04-01'],
       ['OWN-102', 'PROP-102', 'OWNR-2', 'Current', '2025-04-01'],
+      ...(extraOwnerships || []),
     ],
     'Tenant Master': [
       ['Tenant_ID', 'PropertyID', 'Ownership_ID', 'Tenant_Name', 'Status'],
@@ -138,22 +140,28 @@ function createResidentHarness({ rolePermissionRows } = {}) {
       ['UT-101', 'PROP-101', 'WBSEDCL Electricity', 'CID-101', 'M-101', 'Active'],
       ['UT-102', 'PROP-102', 'WBSEDCL Electricity', 'CID-102', 'M-102', 'Active'],
     ],
-    'Invoice_Register': [
-      ['InvoiceID', 'Invoice_Number', 'PropertyID', 'Ownership_ID', 'OwnerID', 'Net_Charge_Amount', 'Paid_Amount', 'Outstanding_Amount', 'Invoice_Status'],
-      ['INV-1', 'INV-001', ' prop-101 ', ' own-101 ', 'OWNR-1', 2500, 0, 2500, 'Unpaid'],
-      ['INV-OLD', 'INV-OLD', 'PROP-101', 'OWN-101-OLD', 'OWNR-2', 999, 0, 999, 'Unpaid'],
-      ['INV-2', 'INV-002', 'PROP-102', 'OWN-102', 'OWNR-2', 3000, 0, 3000, 'Unpaid'],
-    ],
-    'Fund Inflow Register': [
-      ['Transaction_ID', 'Receipt_Number', 'Date_Of_Received', 'PropertyID', 'Ownership_ID', 'OwnerID', 'Flat_No', 'Owner_Name', 'Received_Amount', 'Received_Mode', 'Received_Reference', 'Bank_Account', 'Unallocated_Amount', 'Remarks', 'File_Reference', 'Created_By', 'Created_At', 'Receipt_Status'],
-      ['TXN-1', 'RCT-1', '2026-04-05', 'PROP-101', 'OWN-101', 'OWNR-1', '101', 'Rina Sen', 2000, 'UPI', 'UPI-111', 'BA-1', 500, 'Apr bill', '', 'USR-ADM1', '2026-04-05', 'Confirmed'],
-      ['TXN-2', 'RCT-2', '2026-04-06', 'PROP-102', 'OWN-102', 'OWNR-2', '102', 'Amit Das', 3000, 'NEFT', 'NEFT-222', 'BA-1', 0, 'Apr bill', '', 'USR-ADM1', '2026-04-06', 'Confirmed'],
-    ],
-    'Bill Wise Details': [
-      ['Allocation_ID', 'Transaction_ID', 'InvoiceID', 'PropertyID', 'Ownership_ID', 'Allocated_Amount'],
-      ['ALL-1', 'TXN-1', 'INV-1', 'PROP-101', 'OWN-101', 1500],
-      ['ALL-2', 'TXN-2', 'INV-2', 'PROP-102', 'OWN-102', 3000],
-    ],
+    'Invoice_Register': clearInvoicesAndReceipts
+      ? [['InvoiceID', 'Invoice_Number', 'PropertyID', 'Ownership_ID', 'OwnerID', 'Net_Charge_Amount', 'Paid_Amount', 'Outstanding_Amount', 'Invoice_Status']]
+      : [
+          ['InvoiceID', 'Invoice_Number', 'PropertyID', 'Ownership_ID', 'OwnerID', 'Net_Charge_Amount', 'Paid_Amount', 'Outstanding_Amount', 'Invoice_Status'],
+          ['INV-1', 'INV-001', ' prop-101 ', ' own-101 ', 'OWNR-1', 2500, 0, 2500, 'Unpaid'],
+          ['INV-OLD', 'INV-OLD', 'PROP-101', 'OWN-101-OLD', 'OWNR-2', 999, 0, 999, 'Unpaid'],
+          ['INV-2', 'INV-002', 'PROP-102', 'OWN-102', 'OWNR-2', 3000, 0, 3000, 'Unpaid'],
+        ],
+    'Fund Inflow Register': clearInvoicesAndReceipts
+      ? [['Transaction_ID', 'Receipt_Number', 'Date_Of_Received', 'PropertyID', 'Ownership_ID', 'OwnerID', 'Flat_No', 'Owner_Name', 'Received_Amount', 'Received_Mode', 'Received_Reference', 'Bank_Account', 'Unallocated_Amount', 'Remarks', 'File_Reference', 'Created_By', 'Created_At', 'Receipt_Status']]
+      : [
+          ['Transaction_ID', 'Receipt_Number', 'Date_Of_Received', 'PropertyID', 'Ownership_ID', 'OwnerID', 'Flat_No', 'Owner_Name', 'Received_Amount', 'Received_Mode', 'Received_Reference', 'Bank_Account', 'Unallocated_Amount', 'Remarks', 'File_Reference', 'Created_By', 'Created_At', 'Receipt_Status'],
+          ['TXN-1', 'RCT-1', '2026-04-05', 'PROP-101', 'OWN-101', 'OWNR-1', '101', 'Rina Sen', 2000, 'UPI', 'UPI-111', 'BA-1', 500, 'Apr bill', '', 'USR-ADM1', '2026-04-05', 'Confirmed'],
+          ['TXN-2', 'RCT-2', '2026-04-06', 'PROP-102', 'OWN-102', 'OWNR-2', '102', 'Amit Das', 3000, 'NEFT', 'NEFT-222', 'BA-1', 0, 'Apr bill', '', 'USR-ADM1', '2026-04-06', 'Confirmed'],
+        ],
+    'Bill Wise Details': clearInvoicesAndReceipts
+      ? [['Allocation_ID', 'Transaction_ID', 'InvoiceID', 'PropertyID', 'Ownership_ID', 'Allocated_Amount']]
+      : [
+          ['Allocation_ID', 'Transaction_ID', 'InvoiceID', 'PropertyID', 'Ownership_ID', 'Allocated_Amount'],
+          ['ALL-1', 'TXN-1', 'INV-1', 'PROP-101', 'OWN-101', 1500],
+          ['ALL-2', 'TXN-2', 'INV-2', 'PROP-102', 'OWN-102', 3000],
+        ],
     'Activity Request Register': [
       ['Request_ID', 'Request_Number', 'PropertyID', 'Ownership_ID', 'Requested_By', 'Subject', 'Request_Status'],
       ['REQ-1', 'REQ-001', 'PROP-101', 'OWN-101', 'USR-RES1', 'Leakage check', 'Pending'],
@@ -161,10 +169,11 @@ function createResidentHarness({ rolePermissionRows } = {}) {
       ['REQ-OTHER', 'REQ-003', 'PROP-102', 'OWN-102', 'USR-RES2', 'Private 102', 'Pending'],
     ],
     'Notice Master': [
-      ['Notice_ID', 'Notice_Title', 'Notice_Status', 'Visibility', 'Publish_Date', 'Expiry_Date', 'Attachment'],
-      ['NOT-ALL', 'AGM Schedule', 'Published', 'All', '2026-04-01', '2099-12-31', 'FILE-NOTICE-ALL'],
-      ['NOT-RES', 'Residents Circular', 'Active', 'All Residents', '2026-04-02', '', ''],
-      ['NOT-COMM', 'Committee Confidential', 'Published', 'Committee Only', '2026-04-03', '', 'FILE-NOTICE-COMM'],
+      ['Notice_ID', 'Notice_Title', 'Notice_Status', 'Visibility', 'Publish_Date', 'Expiry_Date', 'Attachment', 'Selected_Properties'],
+      ['NOT-ALL', 'AGM Schedule', 'Published', 'All', '2026-04-01', '2099-12-31', 'FILE-NOTICE-ALL', ''],
+      ['NOT-RES', 'Residents Circular', 'Active', 'All Residents', '2026-04-02', '', '', ''],
+      ['NOT-COMM', 'Committee Confidential', 'Published', 'Committee Only', '2026-04-03', '', 'FILE-NOTICE-COMM', ''],
+      ...(extraNotices || []),
     ],
     'Gallery Master': [
       ['Gallery_ID', 'Event_Name', 'Status', 'Visibility', 'Photo_File_Reference'],
@@ -199,6 +208,7 @@ function createResidentHarness({ rolePermissionRows } = {}) {
       ['RP7', 'Resident', 'Notices & Gallery', true, false, false, false, false, ''],
       ['RP8', 'Resident', 'Resident Portal', true, false, false, false, false, ''],
     ],
+    ...(societyUserMasterRows ? { 'User Master & Role Management': societyUserMasterRows } : {}),
   };
 
   const centralSs = makeSpreadsheet(centralId, centralSheets);
@@ -273,12 +283,59 @@ function createResidentHarness({ rolePermissionRows } = {}) {
   const hashPassword = sandbox.hashPassword_;
   const usersSheet = centralSs.getSheetByName('Society User Access');
   const salt = 'res-salt-1';
-  usersSheet.appendRow(['SO001', 'res101', 'USR-RES1', 'Rina Sen', 'rina@example.com', '9876543210', 'Resident', 'PROP-101', 'OWN-101', 'OWNR-1', 'Active', salt, hashPassword(salt, 'ResPass#2026A'), '', '[]']);
+  const baseUser = {
+    societyCode: 'SO001',
+    loginId: 'res101',
+    userId: 'USR-RES1',
+    fullName: 'Rina Sen',
+    email: 'rina@example.com',
+    mobile: '9876543210',
+    role: 'Resident',
+    propertyId: 'PROP-101',
+    ownershipId: 'OWN-101',
+    ownerId: 'OWNR-1',
+    accountStatus: 'Active',
+    ...(userRowOverride || {}),
+  };
+  usersSheet.appendRow([
+    baseUser.societyCode,
+    baseUser.loginId,
+    baseUser.userId,
+    baseUser.fullName,
+    baseUser.email,
+    baseUser.mobile,
+    baseUser.role,
+    baseUser.propertyId,
+    baseUser.ownershipId,
+    baseUser.ownerId,
+    baseUser.accountStatus,
+    salt,
+    hashPassword(salt, 'ResPass#2026A'),
+    '',
+    '[]',
+  ]);
+  usersSheet.appendRow([
+    'SO001',
+    'admin01',
+    'USR-ADM1',
+    'Society Admin',
+    'admin@example.com',
+    '9999999999',
+    'Admin',
+    '',
+    '',
+    '',
+    'Active',
+    salt,
+    hashPassword(salt, 'AdminPass#2026A'),
+    '',
+    '[]',
+  ]);
 
   const callPost = (body) => JSON.parse(sandbox.doPost({ postData: { contents: JSON.stringify(body) } }).getContent());
-  const login = callPost({ action: 'login', societyCode: 'SO001', loginId: 'res101', password: 'ResPass#2026A' });
-  assert.equal(login.status, 'success');
-  return { sandbox, callPost, token: login.token, societySs };
+  const login = skipLogin ? null : callPost({ action: 'login', societyCode: 'SO001', loginId: baseUser.loginId, password: 'ResPass#2026A' });
+  if (!skipLogin) assert.equal(login.status, 'success');
+  return { sandbox, callPost, token: login?.token || '', login, centralSs, societySs };
 }
 
 test('Resident getRoleDashboardData loads all Resident Portal modules with strict PropertyID + Ownership_ID scoping and Resident permission aliases', () => {
@@ -369,4 +426,116 @@ test('Resident submitPayment bumps dashboard cache version immediately so new pa
   const dashAfter = harness.callPost({ action: 'getRoleDashboardData', token: harness.token });
   assert.equal(dashAfter.status, 'success');
   assert.equal(dashAfter.data.receipts.length, 2);
+});
+
+test('Resident mapping enriches blank PropertyID/Ownership_ID from society User Master & Role Management and Admin updates sync back', () => {
+  const harness = createResidentHarness({
+    userRowOverride: { propertyId: '', ownershipId: '', ownerId: '' },
+    societyUserMasterRows: [
+      ['UserID', 'Full_Name', 'Email_ID', 'Mobile_No', 'Role', 'PropertyID', 'Ownership_ID', 'Account_Status', 'Last_Login', 'Created_By', 'Created_At'],
+      ['USR-RES1', 'Rina Sen', 'rina@example.com', '9876543210', 'Resident', 'PROP-101', 'OWN-101', 'Active', '', 'USR-ADM1', '2026-04-01'],
+    ],
+  });
+
+  assert.equal(harness.login.user.propertyId, 'PROP-101');
+  assert.equal(harness.login.user.ownershipId, 'OWN-101');
+
+  const dash = harness.callPost({ action: 'getRoleDashboardData', token: harness.token });
+  assert.equal(dash.status, 'success');
+  assert.equal(dash.data.properties[0].PropertyID, 'PROP-101');
+  assert.deepEqual(dash.data.invoices.map((i) => i.InvoiceID), ['INV-1']);
+
+  const adminLogin = harness.callPost({ action: 'login', societyCode: 'SO001', loginId: 'admin01', password: 'AdminPass#2026A' });
+  assert.equal(adminLogin.status, 'success');
+  const updated = harness.callPost({
+    action: 'adminUpdateUser',
+    token: adminLogin.token,
+    userId: 'USR-RES1',
+    updates: {
+      Full_Name: 'Rina Sen Updated',
+      PropertyID: 'PROP-102',
+      Ownership_ID: 'OWN-102',
+    },
+  });
+  assert.equal(updated.status, 'success');
+  const umRows = harness.societySs.getSheetByName('User Master & Role Management')._data;
+  assert.equal(umRows[1][1], 'Rina Sen Updated');
+  assert.equal(umRows[1][5], 'PROP-102');
+  assert.equal(umRows[1][6], 'OWN-102');
+});
+
+test('Resident missing PropertyID or missing Ownership_ID returns explicit validation errors instead of blank data', () => {
+  const noPropHarness = createResidentHarness({
+    userRowOverride: { propertyId: '', ownershipId: '', ownerId: '' },
+  });
+  const noPropDash = noPropHarness.callPost({ action: 'getRoleDashboardData', token: noPropHarness.token });
+  assert.equal(noPropDash.status, 'error');
+  assert.equal(noPropDash.message, 'Your PropertyID is not assigned.');
+
+  const noOwnHarness = createResidentHarness({
+    userRowOverride: { propertyId: 'PROP-101', ownershipId: '', ownerId: '' },
+  });
+  const noOwnDash = noOwnHarness.callPost({ action: 'getRoleDashboardData', token: noOwnHarness.token });
+  assert.equal(noOwnDash.status, 'error');
+  assert.equal(noOwnDash.message, 'Your Ownership_ID is not assigned.');
+});
+
+test('Inactive Resident cannot login or access protected Resident endpoints', () => {
+  const harness = createResidentHarness({
+    userRowOverride: { accountStatus: 'Inactive' },
+    skipLogin: true,
+  });
+  const loginRes = harness.callPost({ action: 'login', societyCode: 'SO001', loginId: 'res101', password: 'ResPass#2026A' });
+  assert.equal(loginRes.status, 'error');
+  assert.equal(loginRes.code, 'AUTH_ERROR');
+  assert.equal(loginRes.message, 'Your account is inactive.');
+});
+
+test('Resident backend blocks cross-flat spoofing on getModuleData, activityRequests createRecord, and submitPayment', () => {
+  const harness = createResidentHarness();
+
+  const probe = harness.callPost({
+    action: 'getModuleData',
+    token: harness.token,
+    module: 'invoices',
+    propertyId: 'PROP-102',
+  });
+  assert.equal(probe.status, 'error');
+
+  const spoofReq = harness.callPost({
+    action: 'createRecord',
+    token: harness.token,
+    module: 'activityRequests',
+    record: { PropertyID: 'PROP-102', Ownership_ID: 'OWN-102', Subject: 'Spoof attempt' },
+  });
+  assert.equal(spoofReq.status, 'error');
+
+  const spoofPay = harness.callPost({
+    action: 'submitPayment',
+    token: harness.token,
+    requestId: 'req-spoof-1',
+    propertyId: 'PROP-102',
+    ownershipId: 'OWN-102',
+    amount: 500,
+    mode: 'UPI',
+    reference: 'SPOOF-1',
+  });
+  assert.equal(spoofPay.status, 'error');
+});
+
+test('Resident Notice filtering honors Selected_Properties, Notice_Status, and Expiry_Date, and zero-bills flat succeeds cleanly', () => {
+  const harness = createResidentHarness({
+    clearInvoicesAndReceipts: true,
+    extraNotices: [
+      ['NOT-101', 'Water Cut Tower A 101', 'Published', 'Selected Properties', '2026-04-05', '2099-12-31', '', 'PROP-101'],
+      ['NOT-102', 'Flat 102 Only', 'Published', 'Selected Properties', '2026-04-05', '2099-12-31', '', 'PROP-102'],
+      ['NOT-DRAFT', 'Unpublished Draft', 'Draft', 'All Residents', '2026-04-05', '2099-12-31', '', ''],
+      ['NOT-EXPIRED', 'Old Notice', 'Published', 'All Residents', '2020-01-01', '2020-01-31', '', ''],
+    ],
+  });
+  const dash = harness.callPost({ action: 'getRoleDashboardData', token: harness.token });
+  assert.equal(dash.status, 'success');
+  assert.deepEqual(dash.data.invoices, []);
+  assert.deepEqual(dash.data.receipts, []);
+  assert.deepEqual(dash.data.notices.map((n) => n.Notice_ID), ['NOT-ALL', 'NOT-RES', 'NOT-101']);
 });

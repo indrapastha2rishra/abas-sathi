@@ -72,6 +72,8 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
     currentUser,
     refreshActiveData,
     isRefreshingData,
+    isDashboardLoading,
+    dataLoadError,
     periodDataRevision,
     fetchModulePeriodPage,
     setActiveTab,
@@ -503,16 +505,30 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
               >
                 Pay Bills Online
               </button>}
-              {initialSubTab === 'receipts' && <button
-                onClick={() => setSubTab('receipts')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                  subTab === 'receipts'
-                    ? 'bg-white text-[#536B4D] shadow-xs'
-                    : 'text-[#29352D]/70 hover:text-[#29352D]'
-                }`}
-              >
-                My Receipts
-              </button>}
+              {initialSubTab === 'receipts' && (
+                <>
+                  <button
+                    onClick={() => setSubTab('receipts')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                      subTab === 'receipts'
+                        ? 'bg-white text-[#536B4D] shadow-xs'
+                        : 'text-[#29352D]/70 hover:text-[#29352D]'
+                    }`}
+                  >
+                    My Receipts ({residentScopedReceipts.length})
+                  </button>
+                  <button
+                    onClick={() => setSubTab('allocation')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                      subTab === 'allocation'
+                        ? 'bg-white text-[#536B4D] shadow-xs'
+                        : 'text-[#29352D]/70 hover:text-[#29352D]'
+                    }`}
+                  >
+                    Payment Allocations ({residentScopedAllocations.length})
+                  </button>
+                </>
+              )}
             </>
           ) : (
             <>
@@ -976,6 +992,28 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
         const advanceSum = residentReceiptSummary.advanceCreditTotal;
         return (
           <div className="space-y-4">
+            {activeRole === 'Resident' && dataLoadError && (
+              <div
+                role="alert"
+                className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800 flex items-center justify-between gap-3"
+              >
+                <span className="font-semibold">{dataLoadError}</span>
+                <button
+                  type="button"
+                  onClick={() => void refreshActiveData()}
+                  disabled={isRefreshingData}
+                  className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-800 cursor-pointer shrink-0"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+            {activeRole === 'Resident' && isDashboardLoading && residentScopedReceipts.length === 0 && !dataLoadError && (
+              <div role="status" className="rounded-2xl border border-[#E8E1D4] bg-white px-4 py-3 text-xs font-semibold text-[#536B4D] flex items-center gap-2">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Loading payment records for your flat…</span>
+              </div>
+            )}
             {activeRole === 'Resident' && (
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4">
@@ -1269,6 +1307,10 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                             ? (registerReceipts.length === 0
                                 ? 'No records found for the selected period'
                                 : 'No records found for the selected period matching your search or status filter.')
+                            : activeRole === 'Resident'
+                            ? (residentScopedReceipts.length === 0
+                                ? 'No payment records found.'
+                                : 'No payment records found matching your search or status filter.')
                             : 'No receipts recorded yet.'}
                         </td>
                       </tr>
@@ -1315,12 +1357,18 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
       })()}
 
       {/* SUBTAB 3: BILL-WISE ALLOCATION REGISTER */}
-      {subTab === 'allocation' && (
+      {subTab === 'allocation' && (() => {
+        const allocationsForView = activeRole === 'Resident' ? residentScopedAllocations : billAllocations;
+        return (
         <div className="rounded-2xl border border-[#E8E1D4] bg-white overflow-hidden shadow-2xs">
           <div className="p-4 border-b border-[#E8E1D4] bg-[#F7F4EC]">
-            <h3 className="font-bold text-[#29352D] text-sm">Bill-wise Details Register (Sheet G)</h3>
+            <h3 className="font-bold text-[#29352D] text-sm">
+              {activeRole === 'Resident' ? 'My Payment Allocations (Bill-wise)' : 'Bill-wise Details Register (Sheet G)'}
+            </h3>
             <p className="text-xs text-gray-500">
-              Audit trail showing how payments are matched and applied to individual invoices
+              {activeRole === 'Resident'
+                ? 'Confirmed invoice-wise payment allocations and remaining balances for your flat'
+                : 'Audit trail showing how payments are matched and applied to individual invoices'}
             </p>
           </div>
 
@@ -1339,7 +1387,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E8E1D4]">
-                {billAllocations.map((a) => (
+                {allocationsForView.map((a) => (
                   <tr key={a.Allocation_ID} className="hover:bg-neutral-50 transition-colors">
                     <td className="px-4 py-3 font-mono text-gray-500">{a.Allocation_ID}</td>
                     <td className="px-4 py-3 font-bold text-[#29352D]">{a.Invoice_Number}</td>
@@ -1355,10 +1403,12 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                     </td>
                   </tr>
                 ))}
-                {billAllocations.length === 0 && (
+                {allocationsForView.length === 0 && (
                   <tr>
                     <td colSpan={8} className="px-4 py-8 text-center text-gray-500 italic">
-                      No bill-wise allocations recorded yet.
+                      {activeRole === 'Resident'
+                        ? 'No payment records found.'
+                        : 'No bill-wise allocations recorded yet.'}
                     </td>
                   </tr>
                 )}
@@ -1366,7 +1416,8 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
             </table>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* SUBTAB 4: ADVANCE BALANCES */}
       {subTab === 'advances' && (

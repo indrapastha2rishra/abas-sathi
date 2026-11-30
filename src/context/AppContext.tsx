@@ -184,6 +184,8 @@ interface AppContextType {
   propertyUtilities: PropertyUtilityDetails[];
   users: UserMaster[];
   isRefreshingData: boolean;
+  isDashboardLoading: boolean;
+  dataLoadError: string;
   refreshActiveData: () => Promise<void>;
   periodDataRevision: number;
   fetchModulePeriodPage: <T = any>(params: ModulePeriodPageParams) => Promise<ModulePeriodPageResult<T>>;
@@ -272,7 +274,7 @@ interface AppContextType {
 
 const AppContext = createContext<AppContextType | null>(null);
 
-export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: any }> = ({ children, sessionUser }) => {
   const initialSession = (() => {
     try { return JSON.parse(localStorage.getItem('abasSathiSession') || '{}'); } catch { return {}; }
   })();
@@ -288,7 +290,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [language, setLanguage] = useState<Language>('en');
   const [users, setUsers] = useState<UserMaster[]>([]);
-  const [currentUser, setCurrentUser] = useState<UserMaster>(() => { try { const s = initialSession; const u = s.user || {}; return { UserID:u.userId || '', Full_Name:u.fullName || '', Email_ID:u.email || '', Mobile_No:u.mobile || '', Role:normalizeAuthRole(u.role) || 'Resident', PropertyID:u.propertyId || null, Ownership_ID:u.ownershipId || null, Account_Status:'Active', Last_Login:new Date().toISOString(), Created_By:'', Created_At:'' }; } catch { return { UserID:'', Full_Name:'', Email_ID:'', Mobile_No:'', Role:'Resident', PropertyID:null, Ownership_ID:null, Account_Status:'Active', Last_Login:'', Created_By:'', Created_At:'' }; } }); // Starts as Admin
+  const [currentUser, setCurrentUser] = useState<UserMaster>(() => { try { const s = initialSession; const u = s.user || {}; return { UserID:u.userId || '', Full_Name:u.fullName || '', Email_ID:u.email || '', Mobile_No:u.mobile || '', Role:normalizeAuthRole(u.role) || 'Resident', PropertyID:u.propertyId || null, Ownership_ID:u.ownershipId || null, Account_Status:(u.accountStatus as UserMaster['Account_Status']) || 'Active', Last_Login:new Date().toISOString(), Created_By:'', Created_At:'' }; } catch { return { UserID:'', Full_Name:'', Email_ID:'', Mobile_No:'', Role:'Resident', PropertyID:null, Ownership_ID:null, Account_Status:'Active', Last_Login:'', Created_By:'', Created_At:'' }; } });
   const [activeRole, setActiveRole] = useState<UserRole>(initialRole);
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const actualRole: UserRole = currentUser.Role || 'Resident';
@@ -336,6 +338,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [periodDataRevision, setPeriodDataRevision] = useState(0);
   const [isRefreshingData, setIsRefreshingData] = useState(false);
+  const [isDashboardLoading, setIsDashboardLoading] = useState(false);
+  const [dataLoadError, setDataLoadError] = useState('');
   const forceRefreshRef = useRef(false);
   const refreshResolversRef = useRef<Array<() => void>>([]);
 
@@ -638,8 +642,64 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     const isForcedRefresh = forceRefreshRef.current;
     forceRefreshRef.current = false;
+
+    const toFriendlyLoadError = (err: unknown): string => {
+      const msg = String((err as any)?.message || err || '').trim();
+      const lower = msg.toLowerCase();
+      if (
+        lower.includes('resident profile not found') ||
+        lower.includes('propertyid is not assigned') ||
+        lower.includes('ownership_id is not assigned') ||
+        lower.includes('your account is inactive') ||
+        lower.includes('ownership mapping') ||
+        lower.includes('assigned propertyid') ||
+        lower.includes('assigned ownership')
+      ) {
+        return msg;
+      }
+      return 'Unable to load data. Please retry.';
+    };
+
     const load = async () => {
+      if (!cancelled) {
+        setDataLoadError('');
+        setIsDashboardLoading(true);
+      }
       try {
+        if (actualRole === 'Resident' && !isResidentMode) {
+          const uid = String(currentUser.UserID || '').trim();
+          const status = String(currentUser.Account_Status || '').trim();
+          const pid = String(currentUser.PropertyID || '').trim();
+          const oid = String(currentUser.Ownership_ID || '').trim();
+          if (!uid) {
+            if (!cancelled) {
+              setDataLoadError('Resident profile not found.');
+              setPermissionsReady(true);
+            }
+            return;
+          }
+          if (status.toLowerCase() !== 'active') {
+            if (!cancelled) {
+              setDataLoadError('Your account is inactive.');
+              setPermissionsReady(true);
+            }
+            return;
+          }
+          if (!pid) {
+            if (!cancelled) {
+              setDataLoadError('Your PropertyID is not assigned.');
+              setPermissionsReady(true);
+            }
+            return;
+          }
+          if (!oid) {
+            if (!cancelled) {
+              setDataLoadError('Your Ownership_ID is not assigned.');
+              setPermissionsReady(true);
+            }
+            return;
+          }
+        }
         const permModuleMap: Record<string, string> = {
           properties: 'Properties & Residents', owners: 'Owner Management', ownershipHistory: 'Ownership History',
           tenants: 'Tenant Management', rates: 'Maintenance & Invoices', invoices: 'Maintenance & Invoices',
@@ -823,6 +883,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
           const permsPromise = loadPermissionsFast();
           let dashLoadedOk = allDashWarm;
+          let capturedDashError = '';
 
           const dashDataPromise = allDashWarm
             ? Promise.resolve()
@@ -842,6 +903,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 })
                 .catch((err) => {
                   dashLoadedOk = false;
+                  capturedDashError = toFriendlyLoadError(err);
                   console.error('ABAS SATHI module load error', { module: 'Role Dashboard Data', role: activeRole, error: String(err || 'Unknown error') });
                   if (err instanceof BackendRequestError && err.code === 'AUTH_ERROR') {
                     clearAllUserDataCaches();
@@ -892,6 +954,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               );
 
           const [permsSettled] = await Promise.allSettled([permsPromise, dashDataPromise]);
+          if (!cancelled && capturedDashError) {
+            setDataLoadError(capturedDashError);
+          }
 
           // Silently pre-warm commonly visited secondary master modules and any permitted calculation modules missing from backend cache.
           if (!cancelled) {
@@ -931,15 +996,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           void summaryPromise;
         } else {
           // Progressive per-module loading: each screen updates as soon as each module resolves.
+          let capturedTabError = '';
           const tasks = permittedRequested.map((mod) => {
             if (mod === 'rolePermissions') return loadPermissionsFast();
             return loadOne(mod, isForcedRefresh)
               .then((rows) => applyModuleRows(mod, rows))
               .catch((err) => {
+                if (!capturedTabError) capturedTabError = toFriendlyLoadError(err);
                 console.error('ABAS SATHI module load error', { module: mod, role: activeRole, error: String(err || 'Unknown error') });
+                if (err instanceof BackendRequestError && err.code === 'AUTH_ERROR') {
+                  clearAllUserDataCaches();
+                  localStorage.removeItem('abasSathiSession');
+                  window.location.reload();
+                }
               });
           });
           await Promise.allSettled(tasks);
+          if (!cancelled && capturedTabError) {
+            setDataLoadError(capturedTabError);
+          }
         }
 
         if (cancelled) return;
@@ -947,20 +1022,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         console.info('ABAS SATHI screen load timing', { tab: activeTab, role: activeRole, modules: permittedRequested.length });
       } catch (error:any) {
         setPermissionsReady(true);
+        if (!cancelled) setDataLoadError(toFriendlyLoadError(error));
         console.error('ABAS SATHI selective database load failed:', error);
         if (String(error?.message || '').toLowerCase().includes('session')) {
           clearAllUserDataCaches();
           localStorage.removeItem('abasSathiSession'); window.location.reload();
         }
       } finally {
-        if (!cancelled) setIsRefreshingData(false);
+        if (!cancelled) {
+          setIsRefreshingData(false);
+          setIsDashboardLoading(false);
+        }
         const pendingResolvers = refreshResolversRef.current.splice(0);
         pendingResolvers.forEach((resolve) => resolve());
       }
     };
     load();
     return () => { cancelled = true; };
-  }, [googleConfig.appsScriptWebAppUrl, activeTab, activeRole, isResidentMode, refreshNonce]);
+  }, [
+    googleConfig.appsScriptWebAppUrl,
+    activeTab,
+    activeRole,
+    isResidentMode,
+    refreshNonce,
+    currentUser.UserID,
+    currentUser.PropertyID,
+    currentUser.Ownership_ID,
+    currentUser.Account_Status,
+  ]);
 
   const refreshActiveData = async () => {
     let session: any = {};
@@ -1153,8 +1242,52 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setActiveTab('dashboard');
   };
 
-  // Keep currentUser.Ownership_ID synchronized from Ownership History if PropertyID is linked.
+  // Keep currentUser synchronized when App refreshes profile from backend getMyProfile.
   useEffect(() => {
+    if (!sessionUser) return;
+    const nextUid = String(sessionUser.userId || '').trim();
+    const nextPid = String(sessionUser.propertyId || '').trim() || null;
+    const nextOid = String(sessionUser.ownershipId || '').trim() || null;
+    const nextStatus = (String(sessionUser.accountStatus || 'Active').trim() || 'Active') as UserMaster['Account_Status'];
+    const nextRole = normalizeAuthRole(sessionUser.role) || currentUser.Role;
+    setCurrentUser((prev) => {
+      if (
+        prev.UserID === nextUid &&
+        (prev.PropertyID || null) === nextPid &&
+        (prev.Ownership_ID || null) === nextOid &&
+        prev.Account_Status === nextStatus &&
+        prev.Role === nextRole &&
+        prev.Full_Name === String(sessionUser.fullName || prev.Full_Name)
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        UserID: nextUid || prev.UserID,
+        Full_Name: String(sessionUser.fullName || prev.Full_Name || ''),
+        Email_ID: String(sessionUser.email || prev.Email_ID || ''),
+        Mobile_No: String(sessionUser.mobile || prev.Mobile_No || ''),
+        Role: nextRole,
+        PropertyID: nextPid,
+        Ownership_ID: nextOid,
+        Account_Status: nextStatus,
+      };
+    });
+  }, [
+    sessionUser?.userId,
+    sessionUser?.fullName,
+    sessionUser?.email,
+    sessionUser?.mobile,
+    sessionUser?.role,
+    sessionUser?.propertyId,
+    sessionUser?.ownershipId,
+    sessionUser?.accountStatus,
+  ]);
+
+  // Keep currentUser.Ownership_ID synchronized from Ownership History only for staff preview mode.
+  // Real Residents must have an explicit Ownership_ID assigned in User Master.
+  useEffect(() => {
+    if (actualRole === 'Resident') return;
     if (!currentUser.PropertyID || currentUser.Ownership_ID || ownerships.length === 0) return;
     const match = ownerships.find(
       (o) =>
@@ -1164,7 +1297,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (match?.Ownership_ID) {
       setCurrentUser((prev) => (prev.Ownership_ID ? prev : { ...prev, Ownership_ID: String(match.Ownership_ID) }));
     }
-  }, [currentUser.PropertyID, currentUser.Ownership_ID, ownerships]);
+  }, [actualRole, currentUser.PropertyID, currentUser.Ownership_ID, ownerships]);
 
   const handleRoleChange = (role: UserRole) => {
     // UI display mode only. This never changes the authenticated user's actual role.
@@ -1533,6 +1666,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         propertyUtilities,
         users,
         isRefreshingData,
+        isDashboardLoading,
+        dataLoadError,
         refreshActiveData,
         periodDataRevision,
         fetchModulePeriodPage,

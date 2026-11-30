@@ -37,6 +37,7 @@ export const ActivityRequestsView: React.FC = () => {
     getPrivateFile,
     refreshActiveData,
     isRefreshingData,
+    dataLoadError,
     t,
   } = useApp();
 
@@ -180,15 +181,35 @@ export const ActivityRequestsView: React.FC = () => {
             <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingData ? 'animate-spin' : ''}`} />
             <span>{isRefreshingData ? 'Syncing…' : 'Sync'}</span>
           </button>
-          {hasPermission('Activity Requests','Can_Create') && <button
-            onClick={() => setIsNewModalOpen(true)}
-            className="flex items-center gap-2 rounded-xl bg-[#536B4D] px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#3F523A] transition-colors cursor-pointer"
-          >
-            <PlusCircle className="h-4 w-4" />
-            <span>Raise New Request</span>
-          </button>}
+          {hasPermission('Activity Requests','Can_Create') && (
+            <button
+              onClick={() => setIsNewModalOpen(true)}
+              disabled={activeRole === 'Resident' && (!currentUser.PropertyID || !currentUser.Ownership_ID)}
+              className="flex items-center gap-2 rounded-xl bg-[#536B4D] px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#3F523A] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            >
+              <PlusCircle className="h-4 w-4" />
+              <span>Raise New Request</span>
+            </button>
+          )}
         </div>
       </div>
+
+      {activeRole === 'Resident' && dataLoadError && (
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span className="font-semibold">{dataLoadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void refreshActiveData()}
+            disabled={isRefreshingData}
+            className="rounded-lg bg-red-700 px-3 py-1 text-xs font-bold text-white hover:bg-red-800 cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {actionError && (
         <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800 flex items-center gap-2">

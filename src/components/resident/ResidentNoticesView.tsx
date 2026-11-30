@@ -26,6 +26,7 @@ export const ResidentNoticesView: React.FC = () => {
     getPrivateFile,
     refreshActiveData,
     isRefreshingData,
+    dataLoadError,
   } = useApp();
 
   const today = new Date();
@@ -188,6 +189,23 @@ export const ResidentNoticesView: React.FC = () => {
             </button>
           </div>
         </div>
+
+        {dataLoadError && (
+          <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span className="font-semibold">{dataLoadError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void refreshActiveData()}
+              disabled={isRefreshingData}
+              className="rounded-lg bg-red-700 px-3 py-1 text-xs font-bold text-white hover:bg-red-800 cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        )}
 
         {errorMsg && (
           <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800 flex items-center gap-2">
