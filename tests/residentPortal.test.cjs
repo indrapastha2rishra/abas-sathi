@@ -96,7 +96,7 @@ function makeSpreadsheet(id, sheetsByName) {
   return ss;
 }
 
-function createResidentHarness({ rolePermissionRows, societyUserMasterRows, userRowOverride, extraNotices, extraOwnerships, extraProperties, clearInvoicesAndReceipts, skipLogin } = {}) {
+function createResidentHarness({ rolePermissionRows, societyUserMasterRows, userRowOverride, extraNotices, extraOwnerships, extraProperties, extraInvoices, financialYearRows, clearInvoicesAndReceipts, skipLogin } = {}) {
   const cacheMap = new Map();
   const centralId = '1zcvrYRj1BtgcCo8Skfyf14RVQOTuoGclldWxUWYy470';
   const societyDbId = 'SOC-DB-RES';
@@ -124,10 +124,10 @@ function createResidentHarness({ rolePermissionRows, societyUserMasterRows, user
       ['OWNR-2', 'Amit Das', 'amit@example.com', '9876543211'],
     ],
     'Ownership History': [
-      ['Ownership_ID', 'PropertyID', 'OwnerID', 'Ownership_Status', 'Ownership_Start_Date'],
-      ['OWN-101', 'PROP-101', 'OWNR-1', 'Current', '2025-04-01'],
-      ['OWN-101-OLD', 'PROP-101', 'OWNR-2', 'Transferred', '2020-04-01'],
-      ['OWN-102', 'PROP-102', 'OWNR-2', 'Current', '2025-04-01'],
+      ['Ownership_ID', 'PropertyID', 'OwnerID', 'Ownership_Status', 'Ownership_Start_Date', 'Ownership_Type', 'Ownership_Share', 'Deed_No', 'Municipality_Assessee_No', 'Municipality_Holding_No', 'Khatian', 'JL_No', 'Remarks', 'Owner_Document'],
+      ['OWN-101', 'PROP-101', 'OWNR-1', 'Current', '2025-04-01', 'Sole', 100, 'DEED-101', 'ASS-101', 'HLD-101', 'KH-1', 'JL-1', 'Initial', ''],
+      ['OWN-101-OLD', 'PROP-101', 'OWNR-2', 'Transferred', '2020-04-01', 'Purchased', 100, 'DEED-OLD', '', '', '', '', '', ''],
+      ['OWN-102', 'PROP-102', 'OWNR-2', 'Current', '2025-04-01', 'Sole', 100, 'DEED-102', '', '', '', '', '', ''],
       ...(extraOwnerships || []),
     ],
     'Tenant Master': [
@@ -141,12 +141,13 @@ function createResidentHarness({ rolePermissionRows, societyUserMasterRows, user
       ['UT-102', 'PROP-102', 'WBSEDCL Electricity', 'CID-102', 'M-102', 'Active'],
     ],
     'Invoice_Register': clearInvoicesAndReceipts
-      ? [['InvoiceID', 'Invoice_Number', 'PropertyID', 'Ownership_ID', 'OwnerID', 'Net_Charge_Amount', 'Paid_Amount', 'Outstanding_Amount', 'Invoice_Status']]
+      ? [['InvoiceID', 'Invoice_Number', 'PropertyID', 'Ownership_ID', 'OwnerID', 'Billing_Date', 'Net_Charge_Amount', 'Paid_Amount', 'Outstanding_Amount', 'Invoice_Status']]
       : [
-          ['InvoiceID', 'Invoice_Number', 'PropertyID', 'Ownership_ID', 'OwnerID', 'Net_Charge_Amount', 'Paid_Amount', 'Outstanding_Amount', 'Invoice_Status'],
-          ['INV-1', 'INV-001', ' prop-101 ', ' own-101 ', 'OWNR-1', 2500, 0, 2500, 'Unpaid'],
-          ['INV-OLD', 'INV-OLD', 'PROP-101', 'OWN-101-OLD', 'OWNR-2', 999, 0, 999, 'Unpaid'],
-          ['INV-2', 'INV-002', 'PROP-102', 'OWN-102', 'OWNR-2', 3000, 0, 3000, 'Unpaid'],
+          ['InvoiceID', 'Invoice_Number', 'PropertyID', 'Ownership_ID', 'OwnerID', 'Billing_Date', 'Net_Charge_Amount', 'Paid_Amount', 'Outstanding_Amount', 'Invoice_Status'],
+          ['INV-1', 'INV-001', ' prop-101 ', ' own-101 ', 'OWNR-1', '2026-11-01', 2500, 0, 2500, 'Unpaid'],
+          ['INV-OLD', 'INV-OLD', 'PROP-101', 'OWN-101-OLD', 'OWNR-2', '2026-11-01', 999, 0, 999, 'Unpaid'],
+          ['INV-2', 'INV-002', 'PROP-102', 'OWN-102', 'OWNR-2', '2026-11-01', 3000, 0, 3000, 'Unpaid'],
+          ...(extraInvoices || []),
         ],
     'Fund Inflow Register': clearInvoicesAndReceipts
       ? [['Transaction_ID', 'Receipt_Number', 'Date_Of_Received', 'PropertyID', 'Ownership_ID', 'OwnerID', 'Flat_No', 'Owner_Name', 'Received_Amount', 'Received_Mode', 'Received_Reference', 'Bank_Account', 'Unallocated_Amount', 'Remarks', 'File_Reference', 'Created_By', 'Created_At', 'Receipt_Status']]
@@ -195,7 +196,11 @@ function createResidentHarness({ rolePermissionRows, societyUserMasterRows, user
     'Expense Register': [['Expense_ID', 'Expense_Status', 'Payment_Amount', 'Payment_Date']],
     'Bank Account Master': [['BankAccount_ID', 'Account_Name', 'Opening_Balance']],
     'Preventive Maintenance Master': [['Maintenance_ID', 'Maintenance_Status']],
-    'Financial Year Master': [['FY_ID', 'FY_Name', 'Start_Date', 'End_Date', 'Is_Current']],
+    'Financial Year Master': financialYearRows || [
+      ['FY_ID', 'FY_Name', 'Start_Date', 'End_Date', 'Is_Current'],
+      ['FY-2025-26', '2025-26', '2025-04-01', '2026-03-31', false],
+      ['FY-2026-27', '2026-27', '2026-04-01', '2027-03-31', true],
+    ],
     'Audit Log': [['Log_ID', 'UserID', 'Action_Type', 'Module_Name', 'Record_ID']],
     'Role_Permission': rolePermissionRows || [
       ['Permission_ID', 'Role', 'Module_Name', 'Can_View', 'Can_Create', 'Can_Edit', 'Can_Delete', 'Can_Approve', 'Remarks'],
@@ -236,6 +241,27 @@ function createResidentHarness({ rolePermissionRows, societyUserMasterRows, user
     },
     DriveApp: {
       Access: { PRIVATE: 'PRIVATE', ANYONE: 'ANYONE' },
+      Permission: { NONE: 'NONE' },
+      getFolderById: () => {
+        const subFolder = {
+          getId: () => 'SUB-FOLDER-SO001',
+          getSharingAccess: () => 'PRIVATE',
+          createFile: (blob) => {
+            const fid = 'DRV-UPLOAD-' + crypto.randomUUID().slice(0, 8);
+            return {
+              getId: () => fid,
+              getName: () => blob.getName(),
+              setSharing: () => {},
+              setTrashed: () => {},
+            };
+          },
+        };
+        return {
+          getSharingAccess: () => 'PRIVATE',
+          getFoldersByName: () => ({ hasNext: () => true, next: () => subFolder }),
+          createFolder: () => subFolder,
+        };
+      },
       getFileById: (fileId) => ({
         getBlob: () => fakeBlob(fileId),
         getName: () => fileId + '.dat',
@@ -274,6 +300,12 @@ function createResidentHarness({ rolePermissionRows, societyUserMasterRows, user
       Charset: { UTF_8: 'UTF_8' },
       getUuid: () => crypto.randomUUID(),
       base64Encode: (bytes) => Buffer.from(bytes).toString('base64'),
+      base64Decode: (str) => Array.from(Buffer.from(String(str), 'base64')),
+      newBlob: (bytes, mimeType, fileName) => ({
+        getBytes: () => bytes,
+        getContentType: () => mimeType,
+        getName: () => fileName,
+      }),
       computeDigest: (_alg, val) => Array.from(crypto.createHash('sha256').update(String(val), 'utf8').digest()).map(b => (b > 127 ? b - 256 : b)),
       formatDate: (d) => new Date(d).toISOString().slice(0, 10),
     },
@@ -538,4 +570,180 @@ test('Resident Notice filtering honors Selected_Properties, Notice_Status, and E
   assert.deepEqual(dash.data.invoices, []);
   assert.deepEqual(dash.data.receipts, []);
   assert.deepEqual(dash.data.notices.map((n) => n.Notice_ID), ['NOT-ALL', 'NOT-RES', 'NOT-101']);
+});
+
+test('Resident can update allowlisted Ownership Title & Municipal Records and cannot mutate protected fields or other flats', () => {
+  const harness = createResidentHarness();
+
+  const updateRes = harness.callPost({
+    action: 'updateRecord',
+    token: harness.token,
+    requestId: 'req-own-upd-1',
+    module: 'ownershipHistory',
+    recordId: 'OWN-101',
+    record: {
+      Ownership_Type: 'Joint',
+      Deed_No: 'DEED-2026-99',
+      Municipality_Assessee_No: 'ASS-999',
+      Municipality_Holding_No: 'HLD-999',
+      Khatian: 'KH-55',
+      JL_No: 'JL-12',
+      Remarks: 'Updated by owner',
+      // Attempt to tamper with protected fields (must be stripped)
+      Ownership_Share: 50,
+      Ownership_Status: 'Transferred',
+      PropertyID: 'PROP-102',
+      OwnerID: 'OWNR-2',
+    },
+  });
+  assert.equal(updateRes.status, 'success', updateRes.message);
+  assert.equal(updateRes.data.record.Ownership_Type, 'Joint');
+  assert.equal(updateRes.data.record.Deed_No, 'DEED-2026-99');
+  assert.equal(updateRes.data.record.Municipality_Assessee_No, 'ASS-999');
+  assert.equal(updateRes.data.record.Municipality_Holding_No, 'HLD-999');
+  assert.equal(updateRes.data.record.Khatian, 'KH-55');
+  assert.equal(updateRes.data.record.JL_No, 'JL-12');
+  assert.equal(updateRes.data.record.Remarks, 'Updated by owner');
+  // Protected fields preserved
+  assert.equal(updateRes.data.record.Ownership_Share, 100);
+  assert.equal(updateRes.data.record.Ownership_Status, 'Current');
+  assert.equal(updateRes.data.record.PropertyID, 'PROP-101');
+  assert.equal(updateRes.data.record.OwnerID, 'OWNR-1');
+
+  // Invalid Ownership_Type rejected
+  const badType = harness.callPost({
+    action: 'updateRecord',
+    token: harness.token,
+    requestId: 'req-own-upd-2',
+    module: 'ownershipHistory',
+    recordId: 'OWN-101',
+    record: { Ownership_Type: 'InvalidType' },
+  });
+  assert.equal(badType.status, 'error');
+
+  // Cannot update transferred/inactive ownership on same flat or another flat's ownership
+  const oldOwn = harness.callPost({
+    action: 'updateRecord',
+    token: harness.token,
+    requestId: 'req-own-upd-3',
+    module: 'ownershipHistory',
+    recordId: 'OWN-101-OLD',
+    record: { Deed_No: 'TAMPER' },
+  });
+  assert.equal(oldOwn.status, 'error');
+
+  const otherFlatOwn = harness.callPost({
+    action: 'updateRecord',
+    token: harness.token,
+    requestId: 'req-own-upd-4',
+    module: 'ownershipHistory',
+    recordId: 'OWN-102',
+    record: { Deed_No: 'TAMPER' },
+  });
+  assert.equal(otherFlatOwn.status, 'error');
+
+  // Cannot create or cancel ownershipHistory records as Resident
+  const createRes = harness.callPost({
+    action: 'createRecord',
+    token: harness.token,
+    requestId: 'req-own-create-1',
+    module: 'ownershipHistory',
+    record: { Ownership_ID: 'OWN-NEW', PropertyID: 'PROP-101' },
+  });
+  assert.equal(createRes.status, 'error');
+});
+
+test('Resident can upload Ownership Document only for their active Ownership_ID', () => {
+  const harness = createResidentHarness();
+  const samplePdfBase64 = Buffer.from('%PDF-1.4 test deed').toString('base64');
+
+  const okUpload = harness.callPost({
+    action: 'uploadPrivateFile',
+    token: harness.token,
+    requestId: 'req-own-doc-upload-001',
+    operationId: 'req-own-doc-upload-001',
+    fileName: 'title-deed.pdf',
+    mimeType: 'application/pdf',
+    base64: samplePdfBase64,
+    category: 'Ownership Document',
+    propertyId: 'PROP-101',
+    ownerId: 'OWNR-1',
+    relatedModule: 'ownershipHistory',
+    relatedRecordId: 'OWN-101',
+  });
+  assert.equal(okUpload.status, 'success', okUpload.message);
+  assert.equal(okUpload.data.linked, true);
+  assert.ok(okUpload.data.fileId);
+
+  const ownRows = harness.societySs.getSheetByName('Ownership History')._data;
+  assert.equal(ownRows[1][13], okUpload.data.fileId);
+
+  const crossFlatUpload = harness.callPost({
+    action: 'uploadPrivateFile',
+    token: harness.token,
+    requestId: 'req-own-doc-upload-002',
+    operationId: 'req-own-doc-upload-002',
+    fileName: 'tamper.pdf',
+    mimeType: 'application/pdf',
+    base64: samplePdfBase64,
+    category: 'Ownership Document',
+    propertyId: 'PROP-102',
+    ownerId: 'OWNR-2',
+    relatedModule: 'ownershipHistory',
+    relatedRecordId: 'OWN-102',
+  });
+  assert.equal(crossFlatUpload.status, 'error');
+});
+
+test('Resident getModuleData supports financialYears and FY+Month filtered invoices scoped strictly to Resident', () => {
+  const harness = createResidentHarness({
+    extraInvoices: [
+      ['INV-OCT', 'INV-OCT-2026', 'PROP-101', 'OWN-101', 'OWNR-1', '2026-10-05', 2200, 0, 2200, 'Unpaid'],
+      ['INV-FY25-NOV', 'INV-NOV-2025', 'PROP-101', 'OWN-101', 'OWNR-1', '2025-11-05', 1800, 1800, 0, 'Paid'],
+      ['INV-OTHER-OCT', 'INV-102-OCT', 'PROP-102', 'OWN-102', 'OWNR-2', '2026-10-05', 3000, 0, 3000, 'Unpaid'],
+    ],
+  });
+
+  const fyRes = harness.callPost({ action: 'getModuleData', token: harness.token, module: 'financialYears' });
+  assert.equal(fyRes.status, 'success');
+  assert.deepEqual(fyRes.data.map((f) => f.FY_ID), ['FY-2025-26', 'FY-2026-27']);
+
+  // Default Nov 2026 in FY-2026-27
+  const nov2026 = harness.callPost({
+    action: 'getModuleData',
+    token: harness.token,
+    module: 'invoices',
+    fyId: 'FY-2026-27',
+    month: 11,
+    fromDate: '2026-04-01',
+    toDate: '2027-03-31',
+  });
+  assert.equal(nov2026.status, 'success');
+  assert.deepEqual(nov2026.data.map((i) => i.InvoiceID), ['INV-1']);
+
+  // Oct 2026 in FY-2026-27 (PROP-102 OCT excluded)
+  const oct2026 = harness.callPost({
+    action: 'getModuleData',
+    token: harness.token,
+    module: 'invoices',
+    fyId: 'FY-2026-27',
+    month: 10,
+    fromDate: '2026-04-01',
+    toDate: '2027-03-31',
+  });
+  assert.equal(oct2026.status, 'success');
+  assert.deepEqual(oct2026.data.map((i) => i.InvoiceID), ['INV-OCT']);
+
+  // Nov 2025 in FY-2025-26
+  const nov2025 = harness.callPost({
+    action: 'getModuleData',
+    token: harness.token,
+    module: 'invoices',
+    fyId: 'FY-2025-26',
+    month: 11,
+    fromDate: '2025-04-01',
+    toDate: '2026-03-31',
+  });
+  assert.equal(nov2025.status, 'success');
+  assert.deepEqual(nov2025.data.map((i) => i.InvoiceID), ['INV-FY25-NOV']);
 });

@@ -1488,7 +1488,8 @@ const RESIDENT_PERMISSION_ALIASES_ = {
   activityRequests: ["Activity Requests", "Resident Portal"],
   notices: ["Notices", "Notices & Gallery", "Resident Portal"],
   gallery: ["Gallery", "Notices & Gallery", "Resident Portal"],
-  galleryPhotos: ["Gallery", "Notices & Gallery", "Resident Portal"]
+  galleryPhotos: ["Gallery", "Notices & Gallery", "Resident Portal"],
+  financialYears: ["Financial Year Management", "My Bills", "Maintenance & Invoices", "Resident Portal"]
 };
 function hasModuleReadPermission_(session, key, effectiveRole) {
   const role = effectiveRole || session.role;
@@ -1552,7 +1553,7 @@ function getDashboardData_(session,body) {
     if(cached){try{return json_(JSON.parse(cached));}catch(e){cache.remove(cacheKey);}}
   }
   let keys = role === "Resident"
-    ? ["properties","owners","ownershipHistory","tenants","invoices","receipts","billWiseDetails","activityRequests","notices","gallery","galleryPhotos","propertyUtilityDetails"]
+    ? ["properties","owners","ownershipHistory","tenants","financialYears","invoices","receipts","billWiseDetails","activityRequests","notices","gallery","galleryPhotos","propertyUtilityDetails"]
     : ["properties","owners","ownershipHistory","tenants","rates","financialYears","invoices","receipts","billWiseDetails",
        ...(role === "Admin" || role === "Committee" || role === "Accountant" ? ["activityRequests","expenses"] : []),
        "notices","gallery","galleryPhotos","preventiveMaintenance",
@@ -1652,7 +1653,7 @@ function seedRolePermissionDefaults_(sh){
     if(role==="Admin")return {Can_View:true,Can_Create:true,Can_Edit:true,Can_Delete:module!=="Audit Log",Can_Approve:true};
     if(role==="Committee")return {Can_View:true,Can_Create:module==="Activity Requests",Can_Edit:module==="Activity Requests",Can_Delete:false,Can_Approve:["Activity Requests","Expenses"].includes(module)};
     if(role==="Accountant")return {Can_View:true,Can_Create:["Payments","Fund Inflow","Expenses","Financial Transactions"].includes(module),Can_Edit:["Payments","Fund Inflow","Bill Wise Details","Expenses"].includes(module),Can_Delete:false,Can_Approve:["Payments"].includes(module)};
-    return {Can_View:true,Can_Create:["Pay Now","Activity Requests"].includes(module),Can_Edit:module==="Activity Requests",Can_Delete:false,Can_Approve:false};
+    return {Can_View:true,Can_Create:["Pay Now","Activity Requests"].includes(module),Can_Edit:["Activity Requests","My Flat"].includes(module),Can_Delete:false,Can_Approve:false};
   }
   Object.keys(defaultMap).forEach(role=>defaultMap[role].forEach(module=>{const a=perms(role,module);rows.push(["RP"+String(n++).padStart(5,"0"),role,module,a.Can_View,a.Can_Create,a.Can_Edit,a.Can_Delete,a.Can_Approve,"V6.0.0 starter permissions; Admin may customize per society"]);}));
   sh.getRange(2,1,rows.length,ROLE_PERMISSION_HEADERS_.length).setValues(rows);
@@ -1686,7 +1687,7 @@ function seedMissingRolesPermissions_(sh){
     if(role==="Admin")return {Can_View:true,Can_Create:true,Can_Edit:true,Can_Delete:module!=="Audit Log",Can_Approve:true};
     if(role==="Committee")return {Can_View:true,Can_Create:module==="Activity Requests",Can_Edit:module==="Activity Requests",Can_Delete:false,Can_Approve:["Activity Requests","Expenses"].includes(module)};
     if(role==="Accountant")return {Can_View:true,Can_Create:["Payments","Fund Inflow","Expenses","Financial Transactions"].includes(module),Can_Edit:["Payments","Fund Inflow","Bill Wise Details","Expenses"].includes(module),Can_Delete:false,Can_Approve:["Payments"].includes(module)};
-    return {Can_View:true,Can_Create:["Pay Now","Activity Requests"].includes(module),Can_Edit:module==="Activity Requests",Can_Delete:false,Can_Approve:false};
+    return {Can_View:true,Can_Create:["Pay Now","Activity Requests"].includes(module),Can_Edit:["Activity Requests","My Flat"].includes(module),Can_Delete:false,Can_Approve:false};
   }
   const headers=headerMap_(sh);
   let seq=existing.length+1;
@@ -1800,6 +1801,7 @@ function residentModuleRecords_(session,key,ss,sheet){
     return rows;
   }
   if(key==="owners")return currentOwnerIds.flatMap(id=>findRowsByHeaderValue_(sheet,"OwnerID",id));
+  if(key==="financialYears")return sheetObjects_(sheet);
   if(key==="notices")return scopeRecords_(session,key,sheetObjects_(sheet),ss);
   if(key==="gallery")return scopeRecords_(session,key,sheetObjects_(sheet),ss);
   if(key==="galleryPhotos"){
@@ -2438,7 +2440,7 @@ function assertOwnership_(session,propertyId,ownershipId,ownerId){
 function appendByHeaders_(sh,obj){const h=headerMap_(sh);const row=h.map(k=>Object.prototype.hasOwnProperty.call(obj,k)?obj[k]:"");sh.getRange(sh.getLastRow()+1,1,1,h.length).setValues([row]);}
 function updateByHeaders_(sh,row,obj,immutable){const h=headerMap_(sh),old=sh.getRange(row,1,1,h.length).getValues()[0];const blocked=(immutable||[]);const next=old.slice();h.forEach((key,i)=>{if(Object.prototype.hasOwnProperty.call(obj,key)&&blocked.indexOf(key)<0)next[i]=obj[key];});sh.getRange(row,1,1,h.length).setValues([next]);}
 function actionMapForModuleWrite_(action){return ({create:"Can_Create",update:"Can_Edit",cancel:"Can_Delete"})[action]||"Can_View";}
-function requireModuleWrite_(session,mod,action,body){const cfg=CRUD_MODULES[mod];if(!cfg)throw new Error("Unsupported module.");if(mod==="rolePermissions"){requireRole_(session,["Admin"]);requirePermission_(session,"Role Permission Management",actionMapForModuleWrite_(action));return cfg;}if(mod==="activityRequests"&&body&&body.viewAsResident){if(!["Committee","Accountant"].includes(session.role)||!session.propertyId||!session.ownershipId)throw new Error("Resident preview requires a linked PropertyID and Ownership_ID.");requirePermission_(session,"Activity Requests",action==="create"?"Can_Create":"Can_Edit","Resident");return cfg;}if(cfg.roles.indexOf(session.role)<0)throw new Error("Permission denied.");if(mod==="bankAccounts"&&session.role==="Committee")throw new Error("Bank account details are restricted.");const permissionModule=PERMISSION_MODULE_MAP_[mod]||mod;const actionMap={create:"Can_Create",update:mod==="activityRequests"&&body&&Object.prototype.hasOwnProperty.call(body.record||{},"Request_Status")?"Can_Approve":"Can_Edit",cancel:"Can_Delete"};requirePermission_(session,permissionModule,actionMap[action]||"Can_View");return cfg;}
+function requireModuleWrite_(session,mod,action,body){const cfg=CRUD_MODULES[mod];if(!cfg)throw new Error("Unsupported module.");if(mod==="rolePermissions"){requireRole_(session,["Admin"]);requirePermission_(session,"Role Permission Management",actionMapForModuleWrite_(action));return cfg;}if(mod==="activityRequests"&&body&&body.viewAsResident){if(!["Committee","Accountant"].includes(session.role)||!session.propertyId||!session.ownershipId)throw new Error("Resident preview requires a linked PropertyID and Ownership_ID.");requirePermission_(session,"Activity Requests",action==="create"?"Can_Create":"Can_Edit","Resident");return cfg;}if(mod==="ownershipHistory"&&action==="update"&&(session.role==="Resident"||(body&&body.viewAsResident))){const effRole=(body&&body.viewAsResident)?(["Committee","Accountant"].includes(session.role)?"Resident":""):"Resident";if(!effRole)throw new Error("Permission denied.");if(!hasModuleReadPermission_(session,"ownershipHistory","Resident"))throw new Error("Permission denied by Role_Permission configuration.");return cfg;}if(cfg.roles.indexOf(session.role)<0)throw new Error("Permission denied.");if(mod==="bankAccounts"&&session.role==="Committee")throw new Error("Bank account details are restricted.");const permissionModule=PERMISSION_MODULE_MAP_[mod]||mod;const actionMap={create:"Can_Create",update:mod==="activityRequests"&&body&&Object.prototype.hasOwnProperty.call(body.record||{},"Request_Status")?"Can_Approve":"Can_Edit",cancel:"Can_Delete"};requirePermission_(session,permissionModule,actionMap[action]||"Can_View");return cfg;}
 function deleteRolePermission_(session,body){
   requireRole_(session,["Admin"]);requirePermission_(session,"Role Permission Management","Can_Delete");const permissionId=cleanText_(body.permissionId,100);if(!permissionId)throw new Error("Permission_ID is required.");
   const ss=SpreadsheetApp.openById(session.databaseId),sh=ensureRolePermissionSheet_(ss),found=rowById_(sh,"Permission_ID",permissionId);if(!found)throw new Error("Permission record not found.");
@@ -2564,9 +2566,13 @@ function updateRecord_(session,body){
   try{const {ss,sh}=societySheet_(session,cfg.sheet);const ledger=operationLedger_(ss);const prior=findOperation_(ledger,id);if(prior&&prior.status==="DONE")return json_({status:"success",duplicate:true,data:JSON.parse(prior.result)});
     if(prior)throw new Error("A previous update is incomplete; reconcile it before retrying.");
     const recordId=cleanText_(body.recordId,100),found=rowById_(sh,cfg.id,recordId);if(!found)throw new Error("Record not found.");const current=objectFromRow_(found.headers,found.values);if(cfg.resident){if(body.viewAsResident)assertPropertyAccess_(Object.assign({},session,{role:"Resident"}),current.PropertyID);else assertPropertyAccess_(session,current.PropertyID);if((session.role==="Resident"||body.viewAsResident)&&String(current.Requested_By)!==String(session.userId))throw new Error("You may update only your own activity request.");}
-    const changes=safeRecord_(body.record,found.headers);if(mod==="activityRequests"&&Object.prototype.hasOwnProperty.call(changes,"Request_Status")&&!body.viewAsResident)requirePermission_(session,"Activity Requests","Can_Approve");if(mod==="rolePermissions"){delete changes.Role;delete changes.Module_Name;validateRolePermissionRecord_(Object.assign({},current,changes),sh,recordId);if(String(current.Role)==="Admin"&&String(current.Module_Name)==="Role Permission Management"&&changes.Can_View===false)throw new Error("Admin permission-management access cannot be disabled here.");}if(mod==="bankAccounts")delete changes.Opening_Balance;if(mod==="ownershipHistory"&&(Object.prototype.hasOwnProperty.call(body.record||{},"Ownership_Status")||Object.prototype.hasOwnProperty.call(body.record||{},"Ownership_End_Date")))throw new Error("Use End Ownership to close an ownership period; ownership history status/date cannot be edited directly.");validateMasterRecord_(session,mod,Object.assign({},current,changes),recordId);if(cfg.resident&&(session.role==="Resident"||body.viewAsResident)){const allowed=["Subject","Description","Priority","Attachment"];Object.keys(changes).forEach(k=>{if(allowed.indexOf(k)<0)delete changes[k];});}
+    const isResidentOwnershipEdit=mod==="ownershipHistory"&&(session.role==="Resident"||Boolean(body&&body.viewAsResident));
+    if(isResidentOwnershipEdit){const resSession=body&&body.viewAsResident?residentViewSession_(session,true):session;validateResidentOwnershipMapping_(resSession,ss);const norm=v=>String(v==null?"":v).trim().toUpperCase();if(norm(recordId)!==norm(resSession.ownershipId)||norm(current.PropertyID)!==norm(resSession.propertyId)||!["CURRENT","ACTIVE"].includes(norm(current.Ownership_Status)))throw new Error("You may edit Ownership Title & Municipal Records only for your own active ownership record.");}
+    const changes=safeRecord_(body.record,found.headers);if(mod==="activityRequests"&&Object.prototype.hasOwnProperty.call(changes,"Request_Status")&&!body.viewAsResident)requirePermission_(session,"Activity Requests","Can_Approve");if(mod==="rolePermissions"){delete changes.Role;delete changes.Module_Name;validateRolePermissionRecord_(Object.assign({},current,changes),sh,recordId);if(String(current.Role)==="Admin"&&String(current.Module_Name)==="Role Permission Management"&&changes.Can_View===false)throw new Error("Admin permission-management access cannot be disabled here.");}if(mod==="bankAccounts")delete changes.Opening_Balance;if(mod==="ownershipHistory"&&!isResidentOwnershipEdit&&(Object.prototype.hasOwnProperty.call(body.record||{},"Ownership_Status")||Object.prototype.hasOwnProperty.call(body.record||{},"Ownership_End_Date")))throw new Error("Use End Ownership to close an ownership period; ownership history status/date cannot be edited directly.");
+    if(isResidentOwnershipEdit){const allowedOwnFields=["Ownership_Type","Deed_No","Municipality_Assessee_No","Municipality_Holding_No","Khatian","JL_No","Remarks"];Object.keys(changes).forEach(k=>{if(allowedOwnFields.indexOf(k)<0)delete changes[k];});if(Object.prototype.hasOwnProperty.call(changes,"Ownership_Type")){const oType=cleanText_(changes.Ownership_Type,40);if(oType&&["Sole","Joint","Inherited","Purchased"].indexOf(oType)<0)throw new Error("Invalid Ownership Type.");changes.Ownership_Type=oType;}["Deed_No","Municipality_Assessee_No","Municipality_Holding_No","Khatian","JL_No"].forEach(k=>{if(Object.prototype.hasOwnProperty.call(changes,k))changes[k]=cleanText_(changes[k],100);});if(Object.prototype.hasOwnProperty.call(changes,"Remarks"))changes.Remarks=cleanText_(changes.Remarks,300);if(!Object.keys(changes).length)throw new Error("No valid Ownership Title or Municipal Record fields were provided.");}
+    validateMasterRecord_(session,mod,Object.assign({},current,changes),recordId);if(cfg.resident&&(session.role==="Resident"||body.viewAsResident)){const allowed=["Subject","Description","Priority","Attachment"];Object.keys(changes).forEach(k=>{if(allowed.indexOf(k)<0)delete changes[k];});}
     changes.Updated_At=new Date();writeOperation_(ledger,id,"updateRecord",recordId,"STARTED",{});updateByHeaders_(sh,found.row,changes,[cfg.id,"Created_By","Created_At"]);auditEvent_(session,"UPDATE",cfg.sheet,recordId,"Record updated through server API",current,changes);if(mod==="rolePermissions")clearRolePermissionCache_(session.societyCode);bumpDashboardCacheVersion_(session.societyCode);
-    const result={recordId};writeOperation_(ledger,id,"updateRecord",recordId,"DONE",result);return json_({status:"success",data:result});
+    const result={recordId,record:Object.assign({},current,changes)};writeOperation_(ledger,id,"updateRecord",recordId,"DONE",result);return json_({status:"success",data:result});
   }finally{lock.releaseLock();}
 }
 function cancelRecord_(session,body){
@@ -2690,7 +2696,7 @@ function uploadPrivateFile_(session,body){
   const category=cleanText_(body.category,40),lower=category.toLowerCase(),propertyId=cleanText_(body.propertyId,80),ownerId=cleanText_(body.ownerId,80);
   const relatedModule=cleanText_(body.relatedModule,60),relatedRecordId=cleanText_(body.relatedRecordId,100);
   const categoryRoles={
-    "owner document":["Admin"],"ownership document":["Admin"],"property document":["Admin"],
+    "owner document":["Admin","Resident"],"ownership document":["Admin","Resident"],"property document":["Admin"],
     "expense voucher":["Admin","Accountant"],"gallery photo":["Admin","Committee"],
     "notice attachment":["Admin","Committee"],"activity request attachment":["Admin","Committee","Resident"],
     "payment proof":["Admin","Accountant","Resident"],"invoice pdf":["Admin","Accountant"],
@@ -2698,7 +2704,7 @@ function uploadPrivateFile_(session,body){
   };
   if(!categoryRoles[lower])throw new Error("Unsupported document category.");
   const residentPreview=Boolean(body.viewAsResident)&&["Committee","Accountant"].includes(session.role);
-  const previewAllowedCategories=["payment proof","activity request attachment"];
+  const previewAllowedCategories=["payment proof","activity request attachment","owner document","ownership document"];
   if(categoryRoles[lower].indexOf(session.role)<0&&!(residentPreview&&previewAllowedCategories.includes(lower)))throw new Error("Permission denied for this document category.");
   if(residentPreview){if(!session.propertyId||!session.ownershipId||String(propertyId)!==String(session.propertyId))throw new Error("Resident preview document access is restricted to your linked property and ownership.");if(lower==="payment proof")requirePermission_(session,"Pay Now","Can_Create","Resident");if(lower==="activity request attachment")requirePermission_(session,"Activity Requests","Can_Create","Resident");}
   if(propertyId&&!rowById_(societySheet_(session,"Property Master").sh,"PropertyID",propertyId))throw new Error("Selected property does not exist in this society.");
@@ -2716,6 +2722,9 @@ function uploadPrivateFile_(session,body){
     "invoice pdf":{module:"invoices",sheet:"Invoice_Register",id:"InvoiceID",fields:["File_Reference","Invoice_PDF_File_ID"]}
   };
   let relatedTarget=null,relatedRecord=null,targetField="",resolvedPropertyId=propertyId,resolvedOwnerId=ownerId;
+  if((session.role==="Resident"||residentPreview)&&["owner document","ownership document"].includes(lower)){
+    if(relatedModule!=="ownershipHistory"||!relatedRecordId)throw new Error("Ownership document uploads must be linked to your active Ownership History record.");
+  }
   if(relatedModule||relatedRecordId){
     const cfg=linkMap[lower];
     if(!cfg||cfg.module!==relatedModule||!relatedRecordId)throw new Error("The selected module does not match this document category.");
@@ -2723,6 +2732,11 @@ function uploadPrivateFile_(session,body){
     if(!found)throw new Error("Related record was not found.");
     relatedTarget={cfg,sh:target.sh};relatedRecord=objectFromRow_(found.headers,found.values);
     if(relatedRecord.PropertyID)assertPropertyAccess_(residentPreview?Object.assign({},session,{role:"Resident"}):session,relatedRecord.PropertyID);
+    if((session.role==="Resident"||residentPreview)&&["owner document","ownership document"].includes(lower)){
+      const resSess=residentPreview?residentViewSession_(session,true):session;
+      const norm=v=>String(v==null?"":v).trim().toUpperCase();
+      if(norm(relatedRecord.Ownership_ID)!==norm(resSess.ownershipId)||norm(relatedRecord.PropertyID)!==norm(resSess.propertyId)||!["CURRENT","ACTIVE"].includes(norm(relatedRecord.Ownership_Status)))throw new Error("You may upload documents only for your own active ownership record.");
+    }
     if((session.role==="Resident"||residentPreview)&&lower==="activity request attachment"&&String(relatedRecord.Requested_By)!==String(session.userId))throw new Error("You may attach files only to your own activity requests.");
     if(residentPreview&&lower==="payment proof"){if(String(relatedRecord.Created_By||"")!==String(session.userId))throw new Error("Resident preview may upload proof only to a payment submitted by your account.");assertOwnership_(Object.assign({},session,{role:"Resident"}),relatedRecord.PropertyID,relatedRecord.Ownership_ID,relatedRecord.OwnerID);}
     if(propertyId&&relatedRecord.PropertyID&&String(propertyId)!==String(relatedRecord.PropertyID))throw new Error("Document property does not match the related record.");

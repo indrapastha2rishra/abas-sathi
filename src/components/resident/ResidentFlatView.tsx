@@ -6,8 +6,29 @@
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { formatDateDisplay } from '../../utils/dateFormat';
-import { normId, normText } from '../../utils/residentPortalHelpers';
-import { Home, Shield, Building, Zap, Users, RefreshCw, Download, AlertCircle, Loader2 } from 'lucide-react';
+import {
+  RESIDENT_OWNERSHIP_TYPES,
+  buildResidentOwnershipDraft,
+  normId,
+  normText,
+  validateAndNormalizeResidentOwnershipUpdate,
+  type ResidentOwnershipEditableFields,
+} from '../../utils/residentPortalHelpers';
+import {
+  Home,
+  Shield,
+  Building,
+  Zap,
+  Users,
+  RefreshCw,
+  Download,
+  AlertCircle,
+  Loader2,
+  Pencil,
+  CheckCircle2,
+  Upload,
+  X,
+} from 'lucide-react';
 
 export const ResidentFlatView: React.FC = () => {
   const {
@@ -18,6 +39,8 @@ export const ResidentFlatView: React.FC = () => {
     propertyUtilities,
     currentUser,
     getPrivateFile,
+    uploadPrivateFile,
+    updateResidentOwnershipRecord,
     refreshActiveData,
     isRefreshingData,
     isDashboardLoading,
@@ -26,6 +49,14 @@ export const ResidentFlatView: React.FC = () => {
 
   const [docError, setDocError] = useState('');
   const [downloadingDoc, setDownloadingDoc] = useState(false);
+  const [isEditingOwnership, setIsEditingOwnership] = useState(false);
+  const [ownershipDraft, setOwnershipDraft] = useState<ResidentOwnershipEditableFields>(() =>
+    buildResidentOwnershipDraft(null)
+  );
+  const [selectedDeedFile, setSelectedDeedFile] = useState<File | null>(null);
+  const [savingOwnership, setSavingOwnership] = useState(false);
+  const [ownershipSaveError, setOwnershipSaveError] = useState('');
+  const [ownershipSaveSuccess, setOwnershipSaveSuccess] = useState('');
 
   const pid = residentProperty?.PropertyID || currentUser.PropertyID || '';
 
@@ -93,6 +124,61 @@ export const ResidentFlatView: React.FC = () => {
       setDocError(err?.message || 'Unable to download document or access denied.');
     } finally {
       setDownloadingDoc(false);
+    }
+  };
+
+  const canEditOwnership = Boolean(
+    myOwnership?.Ownership_ID &&
+      !['transferred', 'historical', 'previous', 'inactive'].includes(normText(myOwnership.Ownership_Status))
+  );
+
+  const handleStartEditOwnership = () => {
+    if (!myOwnership) return;
+    setOwnershipDraft(buildResidentOwnershipDraft(myOwnership));
+    setSelectedDeedFile(null);
+    setOwnershipSaveError('');
+    setOwnershipSaveSuccess('');
+    setIsEditingOwnership(true);
+  };
+
+  const handleCancelEditOwnership = () => {
+    setIsEditingOwnership(false);
+    setSelectedDeedFile(null);
+    setOwnershipSaveError('');
+  };
+
+  const handleSaveOwnership = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!myOwnership?.Ownership_ID) return;
+    setOwnershipSaveError('');
+    setOwnershipSaveSuccess('');
+
+    const check = validateAndNormalizeResidentOwnershipUpdate(ownershipDraft);
+    if (!check.valid) {
+      setOwnershipSaveError(check.error);
+      return;
+    }
+
+    setSavingOwnership(true);
+    try {
+      await updateResidentOwnershipRecord(myOwnership.Ownership_ID, check.payload);
+      if (selectedDeedFile) {
+        await uploadPrivateFile(
+          selectedDeedFile,
+          'Ownership Document',
+          pid,
+          myOwnership.OwnerID,
+          'ownershipHistory',
+          myOwnership.Ownership_ID
+        );
+      }
+      setIsEditingOwnership(false);
+      setSelectedDeedFile(null);
+      setOwnershipSaveSuccess('Ownership Title & Municipal Records updated successfully.');
+    } catch (err: any) {
+      setOwnershipSaveError(err?.message || 'Unable to update Ownership Title & Municipal Records. Please retry.');
+    } finally {
+      setSavingOwnership(false);
     }
   };
 
@@ -215,72 +301,301 @@ export const ResidentFlatView: React.FC = () => {
 
         {/* Legal Title & Municipal Records */}
         <div className="rounded-2xl border border-[#E8E1D4] bg-white p-6 shadow-2xs space-y-4">
-          <div className="flex items-center justify-between border-b border-[#E8E1D4] pb-3">
+          <div className="flex items-center justify-between gap-2 border-b border-[#E8E1D4] pb-3">
             <h3 className="font-bold text-sm text-[#29352D] flex items-center gap-2">
               <Shield className="h-4 w-4 text-[#536B4D]" />
               Ownership Title & Municipal Records
             </h3>
-            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#536B4D]/10 text-[#536B4D]">
-              {myOwnership?.Ownership_Status || 'Linked'}
-            </span>
-          </div>
-
-          <div className="space-y-2.5 text-xs">
-            <div className="flex justify-between py-1 border-b border-[#E8E1D4]/60">
-              <span className="text-gray-500">Registered Owner:</span>
-              <span className="font-bold text-[#29352D]">{myOwner?.Owner_Name || currentUser.Full_Name || '—'}</span>
-            </div>
-            <div className="flex justify-between py-1 border-b border-[#E8E1D4]/60">
-              <span className="text-gray-500">Contact (Mobile / Email):</span>
-              <span className="font-medium text-[#29352D]">
-                {myOwner?.Mobile_No || currentUser.Mobile_No || '—'} · {myOwner?.Email_ID || currentUser.Email_ID || '—'}
+            <div className="flex items-center gap-2">
+              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#536B4D]/10 text-[#536B4D]">
+                {myOwnership?.Ownership_Status || 'Linked'}
               </span>
-            </div>
-            <div className="flex justify-between py-1 border-b border-[#E8E1D4]/60">
-              <span className="text-gray-500">Ownership ID & Start:</span>
-              <span className="font-mono text-[#29352D]">
-                {myOwnership?.Ownership_ID || currentUser.Ownership_ID || '—'} ({formatDateDisplay(myOwnership?.Ownership_Start_Date, '—')})
-              </span>
-            </div>
-            <div className="flex justify-between py-1 border-b border-[#E8E1D4]/60">
-              <span className="text-gray-500">Ownership Share:</span>
-              <span className="font-semibold text-[#29352D]">
-                {myOwnership?.Ownership_Share ?? 100}% ({myOwnership?.Ownership_Type || '—'})
-              </span>
-            </div>
-            <div className="flex justify-between py-1 border-b border-[#E8E1D4]/60">
-              <span className="text-gray-500">Registered Deed Number:</span>
-              <span className="font-mono font-bold text-[#C97958]">{myOwnership?.Deed_No || '—'}</span>
-            </div>
-            <div className="flex justify-between py-1 border-b border-[#E8E1D4]/60">
-              <span className="text-gray-500">Assessee / Holding No:</span>
-              <span className="font-mono">
-                {myOwnership?.Municipality_Assessee_No || '—'} / {myOwnership?.Municipality_Holding_No || '—'}
-              </span>
-            </div>
-            <div className="flex justify-between py-1 border-b border-[#E8E1D4]/60">
-              <span className="text-gray-500">Khatian & JL Number:</span>
-              <span className="font-mono">
-                {myOwnership?.Khatian || '—'} (JL: {myOwnership?.JL_No || '—'})
-              </span>
-            </div>
-            <div className="flex justify-between items-center py-1">
-              <span className="text-gray-500">Title Deed Document:</span>
-              {myOwnership?.Owner_Document ? (
+              {canEditOwnership && !isEditingOwnership && (
                 <button
                   type="button"
-                  disabled={downloadingDoc}
-                  onClick={() => void handleOpenDocument(myOwnership.Owner_Document, `Deed-${residentProperty.Flat_No}`)}
-                  className="inline-flex items-center gap-1 font-semibold text-[#536B4D] hover:underline cursor-pointer"
+                  onClick={handleStartEditOwnership}
+                  aria-label="Edit Ownership Title & Municipal Records"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#E8E1D4] bg-[#F7F4EC] px-2.5 py-1 text-[11px] font-semibold text-[#536B4D] hover:bg-[#EFE9DC] transition-colors cursor-pointer"
                 >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>{downloadingDoc ? 'Opening…' : 'Download Document'}</span>
+                  <Pencil className="h-3 w-3" />
+                  <span>Edit</span>
                 </button>
-              ) : (
-                <span className="text-gray-400">Not uploaded</span>
               )}
             </div>
           </div>
+
+          {ownershipSaveSuccess && !isEditingOwnership && (
+            <div
+              role="status"
+              className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800 flex items-center gap-2"
+            >
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>{ownershipSaveSuccess}</span>
+            </div>
+          )}
+
+          {isEditingOwnership ? (
+            <form onSubmit={handleSaveOwnership} className="space-y-3 text-xs">
+              {ownershipSaveError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 flex items-center gap-2"
+                >
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{ownershipSaveError}</span>
+                </div>
+              )}
+
+              <div className="rounded-xl bg-[#F7F4EC] border border-[#E8E1D4] px-3 py-2 space-y-1 text-[11px] text-gray-600">
+                <div className="flex justify-between">
+                  <span>Registered Owner:</span>
+                  <strong className="text-[#29352D]">{myOwner?.Owner_Name || currentUser.Full_Name || '—'}</strong>
+                </div>
+                <div className="flex justify-between">
+                  <span>Ownership ID & Share:</span>
+                  <span className="font-mono text-[#29352D]">
+                    {myOwnership?.Ownership_ID || currentUser.Ownership_ID} · {myOwnership?.Ownership_Share ?? 100}%
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="res-ownership-type" className="block font-semibold text-[#29352D] mb-1">
+                    Ownership Type
+                  </label>
+                  <select
+                    id="res-ownership-type"
+                    value={ownershipDraft.Ownership_Type}
+                    onChange={(e) =>
+                      setOwnershipDraft((prev) => ({
+                        ...prev,
+                        Ownership_Type: e.target.value as ResidentOwnershipEditableFields['Ownership_Type'],
+                      }))
+                    }
+                    className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-medium text-[#29352D] focus:border-[#536B4D] focus:outline-hidden"
+                  >
+                    {RESIDENT_OWNERSHIP_TYPES.map((typeOption) => (
+                      <option key={typeOption} value={typeOption}>
+                        {typeOption}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="res-deed-no" className="block font-semibold text-[#29352D] mb-1">
+                    Registered Deed Number
+                  </label>
+                  <input
+                    id="res-deed-no"
+                    type="text"
+                    value={ownershipDraft.Deed_No}
+                    onChange={(e) => setOwnershipDraft((prev) => ({ ...prev, Deed_No: e.target.value }))}
+                    placeholder="e.g., DEED-2026-104"
+                    maxLength={100}
+                    className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-mono text-[#29352D] focus:border-[#536B4D] focus:outline-hidden"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="res-assessee-no" className="block font-semibold text-[#29352D] mb-1">
+                    Municipality Assessee No
+                  </label>
+                  <input
+                    id="res-assessee-no"
+                    type="text"
+                    value={ownershipDraft.Municipality_Assessee_No}
+                    onChange={(e) =>
+                      setOwnershipDraft((prev) => ({ ...prev, Municipality_Assessee_No: e.target.value }))
+                    }
+                    placeholder="e.g., KMC-JAD-1001"
+                    maxLength={100}
+                    className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-mono text-[#29352D] focus:border-[#536B4D] focus:outline-hidden"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="res-holding-no" className="block font-semibold text-[#29352D] mb-1">
+                    Municipality Holding No
+                  </label>
+                  <input
+                    id="res-holding-no"
+                    type="text"
+                    value={ownershipDraft.Municipality_Holding_No}
+                    onChange={(e) =>
+                      setOwnershipDraft((prev) => ({ ...prev, Municipality_Holding_No: e.target.value }))
+                    }
+                    placeholder="e.g., HLD-301"
+                    maxLength={100}
+                    className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-mono text-[#29352D] focus:border-[#536B4D] focus:outline-hidden"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="res-khatian" className="block font-semibold text-[#29352D] mb-1">
+                    Khatian No
+                  </label>
+                  <input
+                    id="res-khatian"
+                    type="text"
+                    value={ownershipDraft.Khatian}
+                    onChange={(e) => setOwnershipDraft((prev) => ({ ...prev, Khatian: e.target.value }))}
+                    placeholder="e.g., KH-452"
+                    maxLength={100}
+                    className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-mono text-[#29352D] focus:border-[#536B4D] focus:outline-hidden"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="res-jl-no" className="block font-semibold text-[#29352D] mb-1">
+                    JL Number
+                  </label>
+                  <input
+                    id="res-jl-no"
+                    type="text"
+                    value={ownershipDraft.JL_No}
+                    onChange={(e) => setOwnershipDraft((prev) => ({ ...prev, JL_No: e.target.value }))}
+                    placeholder="e.g., JL-19"
+                    maxLength={100}
+                    className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-mono text-[#29352D] focus:border-[#536B4D] focus:outline-hidden"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="res-ownership-remarks" className="block font-semibold text-[#29352D] mb-1">
+                  Remarks
+                </label>
+                <input
+                  id="res-ownership-remarks"
+                  type="text"
+                  value={ownershipDraft.Remarks}
+                  onChange={(e) => setOwnershipDraft((prev) => ({ ...prev, Remarks: e.target.value }))}
+                  placeholder="Optional mutation or municipal reference notes"
+                  maxLength={300}
+                  className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs text-[#29352D] focus:border-[#536B4D] focus:outline-hidden"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="res-title-deed-file" className="block font-semibold text-[#29352D] mb-1">
+                  Title Deed Document (Optional Upload: PDF, JPG, PNG)
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label
+                    htmlFor="res-title-deed-file"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-1.5 text-xs font-semibold text-[#536B4D] hover:bg-[#EFE9DC] cursor-pointer"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>{selectedDeedFile ? selectedDeedFile.name : 'Choose Document'}</span>
+                  </label>
+                  <input
+                    id="res-title-deed-file"
+                    type="file"
+                    accept=".pdf,.jpg,.jpeg,.png"
+                    className="sr-only"
+                    onChange={(e) => setSelectedDeedFile(e.target.files?.[0] || null)}
+                  />
+                  {selectedDeedFile && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDeedFile(null)}
+                      className="inline-flex items-center gap-1 text-[11px] text-gray-500 hover:text-red-700 cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                      <span>Clear</span>
+                    </button>
+                  )}
+                  {!selectedDeedFile && myOwnership?.Owner_Document && (
+                    <span className="text-[11px] text-gray-500">Current document linked</span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E8E1D4]">
+                <button
+                  type="button"
+                  onClick={handleCancelEditOwnership}
+                  disabled={savingOwnership}
+                  className="rounded-xl border border-[#E8E1D4] px-3.5 py-2 text-xs font-semibold text-[#29352D] hover:bg-neutral-100 cursor-pointer disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingOwnership}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#536B4D] px-4 py-2 text-xs font-bold text-white hover:bg-[#3F523A] cursor-pointer disabled:opacity-50"
+                >
+                  {savingOwnership && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  <span>{savingOwnership ? 'Saving…' : 'Save Changes'}</span>
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="space-y-2.5 text-xs">
+              <div className="flex justify-between py-1 border-b border-[#E8E1D4]/60">
+                <span className="text-gray-500">Registered Owner:</span>
+                <span className="font-bold text-[#29352D]">{myOwner?.Owner_Name || currentUser.Full_Name || '—'}</span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-[#E8E1D4]/60">
+                <span className="text-gray-500">Contact (Mobile / Email):</span>
+                <span className="font-medium text-[#29352D]">
+                  {myOwner?.Mobile_No || currentUser.Mobile_No || '—'} · {myOwner?.Email_ID || currentUser.Email_ID || '—'}
+                </span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-[#E8E1D4]/60">
+                <span className="text-gray-500">Ownership ID & Start:</span>
+                <span className="font-mono text-[#29352D]">
+                  {myOwnership?.Ownership_ID || currentUser.Ownership_ID || '—'} ({formatDateDisplay(myOwnership?.Ownership_Start_Date, '—')})
+                </span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-[#E8E1D4]/60">
+                <span className="text-gray-500">Ownership Share:</span>
+                <span className="font-semibold text-[#29352D]">
+                  {myOwnership?.Ownership_Share ?? 100}% ({myOwnership?.Ownership_Type || '—'})
+                </span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-[#E8E1D4]/60">
+                <span className="text-gray-500">Registered Deed Number:</span>
+                <span className="font-mono font-bold text-[#C97958]">{myOwnership?.Deed_No || '—'}</span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-[#E8E1D4]/60">
+                <span className="text-gray-500">Assessee / Holding No:</span>
+                <span className="font-mono">
+                  {myOwnership?.Municipality_Assessee_No || '—'} / {myOwnership?.Municipality_Holding_No || '—'}
+                </span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-[#E8E1D4]/60">
+                <span className="text-gray-500">Khatian & JL Number:</span>
+                <span className="font-mono">
+                  {myOwnership?.Khatian || '—'} (JL: {myOwnership?.JL_No || '—'})
+                </span>
+              </div>
+              {myOwnership?.Remarks && (
+                <div className="flex justify-between py-1 border-b border-[#E8E1D4]/60 gap-4">
+                  <span className="text-gray-500 shrink-0">Remarks:</span>
+                  <span className="text-right text-[#29352D]">{myOwnership.Remarks}</span>
+                </div>
+              )}
+              <div className="flex justify-between items-center py-1">
+                <span className="text-gray-500">Title Deed Document:</span>
+                {myOwnership?.Owner_Document ? (
+                  <button
+                    type="button"
+                    disabled={downloadingDoc}
+                    onClick={() => void handleOpenDocument(myOwnership.Owner_Document, `Deed-${residentProperty.Flat_No}`)}
+                    className="inline-flex items-center gap-1 font-semibold text-[#536B4D] hover:underline cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>{downloadingDoc ? 'Opening…' : 'Download Document'}</span>
+                  </button>
+                ) : (
+                  <span className="text-gray-400">Not uploaded</span>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

@@ -127,7 +127,8 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
 
-  // Financial Year & Month filtering state for Staff Invoice Register
+  // Financial Year & Month filtering state for Staff Invoice Register & Resident My Bills
+  const isPeriodFilteredRegister = activeSubTab === 'register';
   const isStaffInvoiceRegister = activeRole !== 'Resident' && activeSubTab === 'register';
   const fyOptions = React.useMemo(() => buildFinancialYearOptions(financialYears), [financialYears]);
   const defaultFyId = React.useMemo(() => resolveDefaultFinancialYearId(fyOptions), [fyOptions]);
@@ -164,7 +165,7 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
   activeFyIdRef.current = activeFyOption?.fyId || '';
 
   useEffect(() => {
-    if (!isStaffInvoiceRegister || !activeFyOption) return;
+    if (!isPeriodFilteredRegister || !activeFyOption) return;
     let cancelled = false;
     const forceRefresh = forceNextFetchRef.current;
     forceNextFetchRef.current = false;
@@ -192,7 +193,7 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
         setRegisterInvoices([]);
         setRegisterTotal(0);
         setRegisterTotalPages(0);
-        setRegisterError(err?.message || 'Unable to load invoices for the selected period.');
+        setRegisterError(err?.message || 'Unable to load bills for the selected period.');
       })
       .finally(() => {
         if (!cancelled) setRegisterLoading(false);
@@ -202,7 +203,10 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
       cancelled = true;
     };
   }, [
-    isStaffInvoiceRegister,
+    isPeriodFilteredRegister,
+    activeRole,
+    currentUser.Ownership_ID,
+    activeFyOption?.fyId,
     effectivePeriodRange.fromDate,
     effectivePeriodRange.toDate,
     selectedMonth,
@@ -278,33 +282,50 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
     } catch (error:any) { window.alert(error?.message || 'Invoice could not be saved. Please retry.'); }
   };
 
-  // Resident scope: only the authenticated flat & ownership. Payment/outstanding values come strictly from confirmed Fund Inflow + Bill Wise Details.
+  // Resident scope: only the authenticated flat & ownership for the selected FY & Month.
+  // Payment/outstanding values come strictly from confirmed Fund Inflow + Bill Wise Details.
   const residentScopedInvoices = React.useMemo(
     () =>
       activeRole === 'Resident'
-        ? filterResidentScopedRecords(invoices, residentProperty?.PropertyID, currentUser.Ownership_ID)
+        ? filterResidentScopedRecords(
+            registerInvoices,
+            residentProperty?.PropertyID || currentUser.PropertyID,
+            currentUser.Ownership_ID
+          )
         : invoices,
-    [activeRole, invoices, residentProperty?.PropertyID, currentUser.Ownership_ID]
+    [activeRole, registerInvoices, residentProperty?.PropertyID, currentUser.PropertyID, currentUser.Ownership_ID, invoices]
   );
   const residentScopedReceipts = React.useMemo(
     () =>
       activeRole === 'Resident'
-        ? filterResidentScopedRecords(receipts, residentProperty?.PropertyID, currentUser.Ownership_ID)
+        ? filterResidentScopedRecords(
+            receipts,
+            residentProperty?.PropertyID || currentUser.PropertyID,
+            currentUser.Ownership_ID
+          )
         : receipts,
-    [activeRole, receipts, residentProperty?.PropertyID, currentUser.Ownership_ID]
+    [activeRole, receipts, residentProperty?.PropertyID, currentUser.PropertyID, currentUser.Ownership_ID]
   );
   const residentScopedAllocs = React.useMemo(
     () =>
       activeRole === 'Resident'
         ? filterScopedAllocationsForInvoices(
             billAllocations,
-            residentProperty?.PropertyID,
+            residentProperty?.PropertyID || currentUser.PropertyID,
             currentUser.Ownership_ID,
             residentScopedInvoices,
             residentScopedReceipts
           )
         : billAllocations,
-    [activeRole, billAllocations, residentProperty?.PropertyID, currentUser.Ownership_ID, residentScopedInvoices, residentScopedReceipts]
+    [
+      activeRole,
+      billAllocations,
+      residentProperty?.PropertyID,
+      currentUser.PropertyID,
+      currentUser.Ownership_ID,
+      residentScopedInvoices,
+      residentScopedReceipts,
+    ]
   );
   const residentMetrics = React.useMemo(
     () => sortResidentInvoicesNewestFirst(calculateResidentInvoiceMetrics(residentScopedInvoices, residentScopedReceipts, residentScopedAllocs)),
@@ -374,7 +395,7 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
               }`}
             >
               {activeRole === 'Resident'
-                ? `My Bills (${invoicesForView.length})`
+                ? `My Bills (${registerTotal})`
                 : isStaffInvoiceRegister
                 ? `Invoice Register (${registerTotal})`
                 : 'Invoice Register'}
@@ -433,160 +454,166 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
         </div>
       )}
 
-      {activeRole === 'Resident' && isDashboardLoading && residentScopedInvoices.length === 0 && !dataLoadError && (
+      {activeRole === 'Resident' && (isDashboardLoading || registerLoading) && residentScopedInvoices.length === 0 && !dataLoadError && (
         <div role="status" className="rounded-2xl border border-[#E8E1D4] bg-white px-4 py-3 text-xs font-semibold text-[#536B4D] flex items-center gap-2">
           <Loader2 className="h-4 w-4 animate-spin" />
-          <span>Loading bills for your flat…</span>
+          <span>Loading bills for {getMonthLabel(selectedMonth)} (FY {activeFyOption?.label || '—'})…</span>
         </div>
       )}
 
-      {activeRole === 'Resident' && (() => {
-        const totalBilled = roundMoney(residentMetrics.reduce((s, inv) => s + toInvoiceAmount(inv.Net_Charge_Amount), 0));
-        const totalPaid = roundMoney(residentMetrics.reduce((s, inv) => s + toInvoiceAmount(inv.Paid_Amount), 0));
-        const totalDue = roundMoney(residentMetrics.reduce((s, inv) => s + toInvoiceAmount(inv.Outstanding_Amount), 0));
-        const unpaidCount = residentMetrics.filter((inv) => toInvoiceAmount(inv.Outstanding_Amount) > 0).length;
-        const canPay = (hasPermission('Pay Now', 'Can_View') && hasPermission('Pay Now', 'Can_Create')) || (hasPermission('Payments', 'Can_View') && hasPermission('Payments', 'Can_Create'));
-        return (
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4">
-              <p className="text-xs text-gray-500">Total Billed</p>
-              <p className="mt-1 text-lg font-bold text-[#29352D]">₹{totalBilled.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</p>
-            </div>
-            <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4">
-              <p className="text-xs text-gray-500">Paid (Confirmed)</p>
-              <p className="mt-1 text-lg font-bold text-emerald-700">₹{totalPaid.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</p>
-            </div>
-            <div className="rounded-2xl border border-red-100 bg-white p-4 flex items-center justify-between gap-2">
-              <div>
-                <p className="text-xs text-gray-500">Outstanding Dues</p>
-                <p className="mt-1 text-lg font-bold text-red-700">₹{totalDue.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</p>
-              </div>
-              {canPay && totalDue > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('resident_pay')}
-                  className="inline-flex items-center gap-1 rounded-xl bg-[#C97958] px-3 py-2 text-xs font-bold text-white hover:bg-[#A95D3E] cursor-pointer shrink-0"
-                >
-                  <CreditCard className="h-3.5 w-3.5" />
-                  <span>Pay</span>
-                </button>
-              )}
-            </div>
-            <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4">
-              <p className="text-xs text-gray-500">Unpaid / Overdue Bills</p>
-              <p className="mt-1 text-lg font-bold text-amber-700">{unpaidCount} of {residentMetrics.length}</p>
-            </div>
-          </div>
-        );
-      })()}
-
-      {activeSubTab === 'outstanding' && (() => {
-        const activeOutstanding = invoicesForView.filter((inv) => {
-          const due = getInvoiceOutstanding(inv as any);
-          return !isExcludedInvoiceStatus(inv.Invoice_Status) && due > 0;
-        });
-        const totalDue = roundMoney(activeOutstanding.reduce((sum, inv) => sum + getInvoiceOutstanding(inv as any), 0));
-        const overdueCount = activeOutstanding.filter((inv) => inv.Invoice_Status === 'Overdue').length;
-        return (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="rounded-2xl border border-red-100 bg-white p-4"><p className="text-xs text-gray-500">Total Outstanding</p><p className="mt-1 text-xl font-bold text-red-700">₹{totalDue.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}</p></div>
-            <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4"><p className="text-xs text-gray-500">Outstanding Invoices</p><p className="mt-1 text-xl font-bold text-[#29352D]">{activeOutstanding.length}</p></div>
-            <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4"><p className="text-xs text-gray-500">Overdue Invoices</p><p className="mt-1 text-xl font-bold text-amber-700">{overdueCount}</p></div>
-          </div>
-        );
-      })()}
-
-      {/* SUBTAB 1: INVOICE REGISTER & OUTSTANDING */}
-      {(activeSubTab === 'register' || activeSubTab === 'outstanding') && (
-        <div className="space-y-4">
-          {/* Financial Year & Month Period Filter Bar (Staff Invoice Register) */}
-          {isStaffInvoiceRegister && (
-            <div className="bg-white p-4 rounded-2xl border border-[#E8E1D4] shadow-2xs space-y-3">
-              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap items-end gap-3 flex-1">
-                  <div className="min-w-[170px]">
-                    <label htmlFor="invoice-fy-filter" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
-                      Financial Year
-                    </label>
-                    <div className="relative">
-                      <Calendar className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-[#536B4D]" />
-                      <select
-                        id="invoice-fy-filter"
-                        aria-label="Financial Year"
-                        value={activeFyOption?.fyId || ''}
-                        onChange={(e) => handleFyChange(e.target.value)}
-                        className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] pl-8 pr-3 py-2 text-xs font-semibold text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
-                      >
-                        {fyOptions.map((fy) => (
-                          <option key={fy.fyId} value={fy.fyId}>
-                            {fy.label}{fy.isCurrent ? ' (Current)' : ''}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="min-w-[170px]">
-                    <label htmlFor="invoice-month-filter" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
-                      Month
-                    </label>
+      {(() => {
+        const periodFilterBar = isPeriodFilteredRegister ? (
+          <div className="bg-white p-4 rounded-2xl border border-[#E8E1D4] shadow-2xs space-y-3">
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap items-end gap-3 flex-1">
+                <div className="min-w-[170px]">
+                  <label htmlFor="invoice-fy-filter" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
+                    Financial Year
+                  </label>
+                  <div className="relative">
+                    <Calendar className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-[#536B4D]" />
                     <select
-                      id="invoice-month-filter"
-                      aria-label="Month"
-                      value={selectedMonth}
-                      onChange={(e) => handleMonthChange(Number(e.target.value))}
-                      className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-semibold text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
+                      id="invoice-fy-filter"
+                      aria-label="Financial Year"
+                      value={activeFyOption?.fyId || ''}
+                      onChange={(e) => handleFyChange(e.target.value)}
+                      className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] pl-8 pr-3 py-2 text-xs font-semibold text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
                     >
-                      {MONTH_OPTIONS.map((m) => (
-                        <option key={m.value} value={m.value}>
-                          {m.label}
+                      {fyOptions.map((fy) => (
+                        <option key={fy.fyId} value={fy.fyId}>
+                          {fy.label}{fy.isCurrent ? ' (Current)' : ''}
                         </option>
                       ))}
                     </select>
                   </div>
+                </div>
 
-                  <button
-                    type="button"
-                    onClick={handleResetPeriodFilter}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3.5 py-2 text-xs font-semibold text-[#29352D] hover:bg-[#EFE9DC] transition-colors cursor-pointer"
+                <div className="min-w-[170px]">
+                  <label htmlFor="invoice-month-filter" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
+                    Month
+                  </label>
+                  <select
+                    id="invoice-month-filter"
+                    aria-label="Month"
+                    value={selectedMonth}
+                    onChange={(e) => handleMonthChange(Number(e.target.value))}
+                    className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-semibold text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
                   >
-                    <RotateCcw className="h-3.5 w-3.5 text-[#536B4D]" />
-                    <span>Reset Filter</span>
-                  </button>
+                    {MONTH_OPTIONS.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2 text-xs">
-                  <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4] px-3 py-1.5 text-[#29352D] font-medium">
-                    <span className="text-gray-500">Period:</span>
-                    <strong className="text-[#536B4D]">{getMonthLabel(selectedMonth)}</strong>
-                    <span className="text-gray-400">•</span>
-                    <strong>FY {activeFyOption?.label || '—'}</strong>
-                  </span>
-                  {registerLoading && (
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#536B4D]">
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>Loading...</span>
-                    </span>
-                  )}
-                </div>
+                <button
+                  type="button"
+                  onClick={handleResetPeriodFilter}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3.5 py-2 text-xs font-semibold text-[#29352D] hover:bg-[#EFE9DC] transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 text-[#536B4D]" />
+                  <span>Reset Filter</span>
+                </button>
               </div>
-              {registerError && (
-                <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5">
-                    <AlertCircle className="h-4 w-4 shrink-0" />
-                    <span>{registerError}</span>
+
+              <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4] px-3 py-1.5 text-[#29352D] font-medium">
+                  <span className="text-gray-500">Period:</span>
+                  <strong className="text-[#536B4D]">{getMonthLabel(selectedMonth)}</strong>
+                  <span className="text-gray-400">•</span>
+                  <strong>FY {activeFyOption?.label || '—'}</strong>
+                </span>
+                {registerLoading && (
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#536B4D]">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Loading...</span>
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => { forceNextFetchRef.current = true; setManualReloadTick((n) => n + 1); }}
-                    className="font-semibold underline cursor-pointer shrink-0"
-                  >
-                    Retry
-                  </button>
-                </div>
-              )}
+                )}
+              </div>
             </div>
-          )}
+            {registerError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{registerError}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => { forceNextFetchRef.current = true; setManualReloadTick((n) => n + 1); }}
+                  className="font-semibold underline cursor-pointer shrink-0"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+          </div>
+        ) : null;
+
+        return (
+          <>
+            {activeRole === 'Resident' && periodFilterBar}
+
+            {activeRole === 'Resident' && (() => {
+              const totalBilled = roundMoney(residentMetrics.reduce((s, inv) => s + toInvoiceAmount(inv.Net_Charge_Amount), 0));
+              const totalPaid = roundMoney(residentMetrics.reduce((s, inv) => s + toInvoiceAmount(inv.Paid_Amount), 0));
+              const totalDue = roundMoney(residentMetrics.reduce((s, inv) => s + toInvoiceAmount(inv.Outstanding_Amount), 0));
+              const unpaidCount = residentMetrics.filter((inv) => toInvoiceAmount(inv.Outstanding_Amount) > 0).length;
+              const canPay = (hasPermission('Pay Now', 'Can_View') && hasPermission('Pay Now', 'Can_Create')) || (hasPermission('Payments', 'Can_View') && hasPermission('Payments', 'Can_Create'));
+              return (
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4">
+                    <p className="text-xs text-gray-500">Total Billed</p>
+                    <p className="mt-1 text-lg font-bold text-[#29352D]">₹{totalBilled.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</p>
+                  </div>
+                  <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4">
+                    <p className="text-xs text-gray-500">Paid (Confirmed)</p>
+                    <p className="mt-1 text-lg font-bold text-emerald-700">₹{totalPaid.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</p>
+                  </div>
+                  <div className="rounded-2xl border border-red-100 bg-white p-4 flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs text-gray-500">Outstanding Dues</p>
+                      <p className="mt-1 text-lg font-bold text-red-700">₹{totalDue.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</p>
+                    </div>
+                    {canPay && totalDue > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('resident_pay')}
+                        className="inline-flex items-center gap-1 rounded-xl bg-[#C97958] px-3 py-2 text-xs font-bold text-white hover:bg-[#A95D3E] cursor-pointer shrink-0"
+                      >
+                        <CreditCard className="h-3.5 w-3.5" />
+                        <span>Pay</span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4">
+                    <p className="text-xs text-gray-500">Unpaid / Overdue Bills</p>
+                    <p className="mt-1 text-lg font-bold text-amber-700">{unpaidCount} of {residentMetrics.length}</p>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {activeSubTab === 'outstanding' && (() => {
+              const activeOutstanding = invoicesForView.filter((inv) => {
+                const due = getInvoiceOutstanding(inv as any);
+                return !isExcludedInvoiceStatus(inv.Invoice_Status) && due > 0;
+              });
+              const totalDue = roundMoney(activeOutstanding.reduce((sum, inv) => sum + getInvoiceOutstanding(inv as any), 0));
+              const overdueCount = activeOutstanding.filter((inv) => inv.Invoice_Status === 'Overdue').length;
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="rounded-2xl border border-red-100 bg-white p-4"><p className="text-xs text-gray-500">Total Outstanding</p><p className="mt-1 text-xl font-bold text-red-700">₹{totalDue.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}</p></div>
+                  <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4"><p className="text-xs text-gray-500">Outstanding Invoices</p><p className="mt-1 text-xl font-bold text-[#29352D]">{activeOutstanding.length}</p></div>
+                  <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4"><p className="text-xs text-gray-500">Overdue Invoices</p><p className="mt-1 text-xl font-bold text-amber-700">{overdueCount}</p></div>
+                </div>
+              );
+            })()}
+
+            {/* SUBTAB 1: INVOICE REGISTER & OUTSTANDING */}
+            {(activeSubTab === 'register' || activeSubTab === 'outstanding') && (
+              <div className="space-y-4">
+                {activeRole !== 'Resident' && periodFilterBar}
 
           {/* Search & Filter Bar */}
           <div className="flex flex-col sm:flex-row gap-3 items-center justify-between bg-white p-4 rounded-2xl border border-[#E8E1D4] shadow-2xs">
@@ -698,27 +725,27 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                       </td>
                     </tr>
                   ))}
-                  {isStaffInvoiceRegister && registerLoading && filteredInvoices.length === 0 && (
+                  {isPeriodFilteredRegister && registerLoading && filteredInvoices.length === 0 && (
                     <tr>
-                      <td colSpan={17} className="p-8 text-center text-[#536B4D]">
+                      <td colSpan={activeRole === 'Resident' ? 10 : 17} className="p-8 text-center text-[#536B4D]">
                         <div className="inline-flex items-center gap-2 font-medium">
                           <Loader2 className="h-4 w-4 animate-spin" />
-                          <span>Loading invoices for {getMonthLabel(selectedMonth)} (FY {activeFyOption?.label || '—'})...</span>
+                          <span>Loading {activeRole === 'Resident' ? 'bills' : 'invoices'} for {getMonthLabel(selectedMonth)} (FY {activeFyOption?.label || '—'})...</span>
                         </div>
                       </td>
                     </tr>
                   )}
-                  {!(isStaffInvoiceRegister && registerLoading) && filteredInvoices.length === 0 && (
+                  {!(isPeriodFilteredRegister && registerLoading) && filteredInvoices.length === 0 && (
                     <tr>
                       <td colSpan={activeRole === 'Resident' ? 10 : 17} className="p-8 text-center text-gray-500 italic">
-                        {isStaffInvoiceRegister
-                          ? (registerInvoices.length === 0
-                              ? 'No records found for the selected period'
-                              : 'No records found for the selected period matching your search or status filter.')
-                          : activeRole === 'Resident'
-                          ? (residentMetrics.length === 0
-                              ? 'No bills found for your flat.'
-                              : 'No bills found matching your search or status filter.')
+                        {isPeriodFilteredRegister
+                          ? (activeRole === 'Resident'
+                              ? (residentMetrics.length === 0
+                                  ? `No bills found for ${getMonthLabel(selectedMonth)} (FY ${activeFyOption?.label || '—'}).`
+                                  : 'No bills found for the selected period matching your search or status filter.')
+                              : (registerInvoices.length === 0
+                                  ? 'No records found for the selected period'
+                                  : 'No records found for the selected period matching your search or status filter.'))
                           : 'No invoices found matching criteria.'}
                       </td>
                     </tr>
@@ -726,7 +753,7 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                 </tbody>
               </table>
             </div>
-            {isStaffInvoiceRegister && registerTotal > 0 && (
+            {isPeriodFilteredRegister && registerTotal > 0 && (
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 border-t border-[#E8E1D4] bg-[#F7F4EC] text-xs text-[#29352D]">
                 <span>
                   Showing {(registerPage - 1) * registerLimit + 1}–{Math.min(registerPage * registerLimit, registerTotal)} of{' '}
@@ -762,6 +789,9 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
           </div>
         </div>
       )}
+          </>
+        );
+      })()}
 
       {/* SUBTAB 2: GENERATE INVOICE FORM */}
       {activeSubTab === 'generate' && (

@@ -46,6 +46,7 @@ import {
   writeScopedSnapshotModules,
 } from '../utils/localDataCache';
 import { matchesFinancialYearAndMonth } from '../utils/registerPeriodFilter';
+import { filterResidentScopedRecords, type ResidentOwnershipEditableFields } from '../utils/residentPortalHelpers';
 
 export interface GoogleBackendConfig {
   spreadsheetId: string;
@@ -255,6 +256,7 @@ interface AppContextType {
   uploadPrivateFile: (file: File, category: string, propertyId?: string, ownerId?: string, relatedModule?: string, relatedRecordId?: string) => Promise<{fileId:string;fileName:string;mimeType:string}>;
   createModuleRecord: (module: string, record: Record<string, unknown>) => Promise<any>;
   updateModuleRecord: (module: string, recordId: string, record: Record<string, unknown>) => Promise<any>;
+  updateResidentOwnershipRecord: (ownershipId: string, updates: Partial<ResidentOwnershipEditableFields>) => Promise<OwnershipHistory>;
   cancelModuleRecord: (module: string, recordId: string, reason: string) => Promise<any>;
   getPrivateFile: (fileId: string, propertyId?: string) => Promise<any>;
   createSocietyBackup: () => Promise<any>;
@@ -613,12 +615,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     };
 
     const modulePlan: Record<string, string[]> = {
-      dashboard: activeRole === 'Resident' ? ['properties','owners','ownershipHistory','tenants','invoices','receipts','billWiseDetails','activityRequests','notices','gallery','galleryPhotos','propertyUtilityDetails'] : ['properties','owners','ownershipHistory','tenants','rates','financialYears','invoices','receipts','billWiseDetails','activityRequests','notices','gallery','galleryPhotos','expenses','bankAccounts','preventiveMaintenance'],
+      dashboard: activeRole === 'Resident' ? ['properties','owners','ownershipHistory','tenants','financialYears','invoices','receipts','billWiseDetails','activityRequests','notices','gallery','galleryPhotos','propertyUtilityDetails'] : ['properties','owners','ownershipHistory','tenants','rates','financialYears','invoices','receipts','billWiseDetails','activityRequests','notices','gallery','galleryPhotos','expenses','bankAccounts','preventiveMaintenance'],
       properties_all: ['properties','owners','ownershipHistory','tenants'], properties_owners: ['properties','owners','ownershipHistory','tenants'],
       properties_history: ['ownershipHistory','owners','properties','tenants'], properties_tenants: ['tenants','properties','owners','ownershipHistory'],
       invoices_generate: ['properties','rates','ownershipHistory','owners','invoices','ratePropertyMapping'],
       invoices_register: activeRole === 'Resident'
-        ? ['invoices','properties','owners','rates','ratePropertyMapping','ownershipHistory','billWiseDetails','receipts']
+        ? ['financialYears','properties','owners','rates','ratePropertyMapping','ownershipHistory','billWiseDetails','receipts']
         : ['financialYears','properties','owners','rates','ratePropertyMapping','ownershipHistory','billWiseDetails'],
       invoices_rates: ['rates','ratePropertyMapping','properties'],
       invoices_outstanding: ['invoices','properties','owners','ownershipHistory','rates','billWiseDetails','receipts'],
@@ -630,7 +632,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         ? ['receipts','invoices','billWiseDetails','properties','owners','ownershipHistory']
         : ['financialYears','properties','owners','ownershipHistory','invoices'],
       payments_advances: ['receipts','invoices','billWiseDetails','properties'], resident_flat: ['properties','owners','ownershipHistory','propertyUtilityDetails','tenants'],
-      resident_bills: ['properties','owners','ownershipHistory','invoices','receipts','billWiseDetails'], resident_pay: ['invoices','properties','owners','ownershipHistory','receipts','billWiseDetails'], resident_history: ['properties','owners','ownershipHistory','receipts','billWiseDetails','invoices'],
+      resident_bills: ['financialYears','properties','owners','ownershipHistory','receipts','billWiseDetails'], resident_pay: ['invoices','properties','owners','ownershipHistory','receipts','billWiseDetails'], resident_history: ['properties','owners','ownershipHistory','receipts','billWiseDetails','invoices'],
       resident_requests: ['activityRequests','properties','ownershipHistory'], requests_all: ['activityRequests','properties'], requests_pending: ['activityRequests','properties'],
       expenses_add: ['expenseCategories','bankAccounts'], expenses_register: ['financialYears','expenseCategories','bankAccounts'],
       expenses_categories: ['expenseCategories','expenses','bankAccounts'],
@@ -727,6 +729,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
           notices: ['Notices', 'Notices & Gallery', 'Resident Portal'],
           gallery: ['Gallery', 'Notices & Gallery', 'Resident Portal'],
           galleryPhotos: ['Gallery', 'Notices & Gallery', 'Resident Portal'],
+          financialYears: ['Financial Year Management', 'My Bills', 'Maintenance & Invoices', 'Resident Portal'],
         };
         const reportCalculationKeys = new Set([
           'invoices',
@@ -949,7 +952,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
                 ? permsSettled.value
                 : rolePermissions;
             const prefetchCandidates = activeRole === 'Resident'
-              ? ['propertyUtilityDetails', 'galleryPhotos']
+              ? ['propertyUtilityDetails', 'galleryPhotos', 'financialYears']
               : ['owners', 'ownershipHistory', 'rates', 'expenseCategories', 'financialYears', 'galleryPhotos'];
             const calcModulesToVerify =
               dashLoadedOk && activeRole !== 'Resident'
@@ -1094,7 +1097,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     try { saved = JSON.parse(localStorage.getItem('abasSathiSession') || '{}'); } catch {}
 
     if (!saved.token || !baseUrl) {
-      const sourceRows =
+      const rawSourceRows =
         params.module === 'invoices'
           ? invoices
           : params.module === 'receipts'
@@ -1102,6 +1105,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
             : params.module === 'expenses'
               ? expenses
               : billAllocations;
+      const sourceRows =
+        activeRole === 'Resident' && params.module !== 'expenses'
+          ? filterResidentScopedRecords(rawSourceRows as any[], residentProperty?.PropertyID || currentUser.PropertyID, currentUser.Ownership_ID)
+          : rawSourceRows;
       const dateField =
         params.module === 'invoices'
           ? 'Billing_Date'
@@ -1430,6 +1437,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     const base64 = btoa(binary);
     const result: any = await apiCall('uploadPrivateFile', { fileName:file.name, mimeType:file.type, base64, category, propertyId:propertyId || '', ownerId:ownerId || '', relatedModule:relatedModule||'', relatedRecordId:relatedRecordId||'' });
     if (!result.data?.fileId) throw new Error('Drive upload did not return a file reference.');
+    if (relatedModule === 'ownershipHistory' && relatedRecordId) {
+      setOwnerships((prev) =>
+        prev.map((o) =>
+          String(o.Ownership_ID || '').trim().toUpperCase() === String(relatedRecordId).trim().toUpperCase()
+            ? { ...o, Owner_Document: String(result.data.fileId) }
+            : o
+        )
+      );
+    }
     return result.data;
   };
 
@@ -1437,6 +1453,46 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     apiCall('createRecord', { module, record });
   const updateModuleRecord = (module: string, recordId: string, record: Record<string, unknown>) =>
     apiCall('updateRecord', { module, recordId, record });
+  const updateResidentOwnershipRecord = async (
+    ownershipId: string,
+    updates: Partial<ResidentOwnershipEditableFields>
+  ): Promise<OwnershipHistory> => {
+    const targetId = String(ownershipId || '').trim();
+    if (!targetId) throw new Error('Ownership_ID is required.');
+    const existing = ownerships.find(
+      (o) => String(o.Ownership_ID || '').trim().toUpperCase() === targetId.toUpperCase()
+    );
+    let savedSession: any = {};
+    try { savedSession = JSON.parse(localStorage.getItem('abasSathiSession') || '{}'); } catch {}
+    const baseUrl = googleConfig.appsScriptWebAppUrl.trim();
+    if (savedSession.token && baseUrl) {
+      const res: any = await apiCall('updateRecord', {
+        module: 'ownershipHistory',
+        recordId: targetId,
+        record: updates,
+      });
+      const serverRow = res?.data?.record ? normalizeModuleRows([res.data.record])[0] : null;
+      const merged = ({ ...(existing || {}), ...(updates || {}), ...(serverRow || {}), Ownership_ID: existing?.Ownership_ID || targetId }) as OwnershipHistory;
+      setOwnerships((prev) => {
+        const hasMatch = prev.some((o) => String(o.Ownership_ID || '').trim().toUpperCase() === targetId.toUpperCase());
+        const nextList = hasMatch
+          ? prev.map((o) => (String(o.Ownership_ID || '').trim().toUpperCase() === targetId.toUpperCase() ? merged : o))
+          : [merged, ...prev];
+        const sessionRole = normalizeAuthRole(savedSession.user?.role) || savedSession.user?.role || activeRole;
+        const scopeKey = buildScopeKey(savedSession.societyCode, savedSession.user?.userId, sessionRole, isResidentMode);
+        const now = Date.now();
+        moduleDataCache.current.set(`${scopeKey}:ownershipHistory`, { at: now, data: nextList });
+        writeScopedSnapshotModules(scopeKey, { ownershipHistory: nextList }, now);
+        return nextList;
+      });
+      return merged;
+    }
+    const localUpdated = ({ ...(existing || {}), ...(updates || {}), Ownership_ID: existing?.Ownership_ID || targetId }) as OwnershipHistory;
+    setOwnerships((prev) =>
+      prev.map((o) => (String(o.Ownership_ID || '').trim().toUpperCase() === targetId.toUpperCase() ? localUpdated : o))
+    );
+    return localUpdated;
+  };
   const cancelModuleRecord = (module: string, recordId: string, reason: string) =>
     apiCall('cancelRecord', { module, recordId, reason });
   const getPrivateFile = (fileId: string, propertyId?: string) =>
@@ -1738,6 +1794,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         uploadPrivateFile,
         createModuleRecord,
         updateModuleRecord,
+        updateResidentOwnershipRecord,
         cancelModuleRecord,
         getPrivateFile,
         createSocietyBackup,

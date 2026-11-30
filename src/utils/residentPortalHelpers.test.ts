@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildResidentOwnershipDraft,
   buildResidentStatementLedger,
   filterResidentNotices,
   filterResidentScopedRecords,
@@ -9,6 +10,7 @@ import {
   sortResidentReceiptsNewestFirst,
   summarizeResidentPortalData,
   toResidentStatementCsv,
+  validateAndNormalizeResidentOwnershipUpdate,
 } from './residentPortalHelpers';
 
 test('filterResidentScopedRecords strictly isolates by PropertyID and Ownership_ID', () => {
@@ -121,4 +123,54 @@ test('buildResidentStatementLedger and toResidentStatementCsv neutralize formula
   assert.equal(ledger.closingBalance, 500);
   const csv = toResidentStatementCsv(ledger.rows);
   assert.match(csv, /"'=CMD\|calc"/);
+});
+
+test('buildResidentOwnershipDraft and validateAndNormalizeResidentOwnershipUpdate sanitize and validate fields', () => {
+  const defaultDraft = buildResidentOwnershipDraft(null);
+  assert.deepEqual(defaultDraft, {
+    Ownership_Type: 'Sole',
+    Deed_No: '',
+    Municipality_Assessee_No: '',
+    Municipality_Holding_No: '',
+    Khatian: '',
+    JL_No: '',
+    Remarks: '',
+  });
+
+  const populatedDraft = buildResidentOwnershipDraft({
+    Ownership_Type: 'Joint',
+    Deed_No: ' DEED-7788 ',
+    Municipality_Assessee_No: ' ASS-901 ',
+    Municipality_Holding_No: ' HLD-44 ',
+    Khatian: ' KH-12 ',
+    JL_No: ' JL-08 ',
+    Remarks: ' Updated note ',
+  });
+  assert.equal(populatedDraft.Ownership_Type, 'Joint');
+  assert.equal(populatedDraft.Deed_No, 'DEED-7788');
+  assert.equal(populatedDraft.Municipality_Assessee_No, 'ASS-901');
+  assert.equal(populatedDraft.Municipality_Holding_No, 'HLD-44');
+
+  const invalid = validateAndNormalizeResidentOwnershipUpdate({ Ownership_Type: 'Leasehold' as any });
+  assert.equal(invalid.valid, false);
+
+  const valid = validateAndNormalizeResidentOwnershipUpdate({
+    Ownership_Type: 'Inherited',
+    Deed_No: `  ${'D'.repeat(120)}  `,
+    Municipality_Assessee_No: ' 112233 ',
+    Municipality_Holding_No: ' 4455 ',
+    Khatian: ' 889 ',
+    JL_No: ' 21 ',
+    Remarks: `  ${'R'.repeat(350)}  `,
+  });
+  assert.equal(valid.valid, true);
+  if (valid.valid) {
+    assert.equal(valid.payload.Ownership_Type, 'Inherited');
+    assert.equal(valid.payload.Deed_No.length, 100);
+    assert.equal(valid.payload.Remarks.length, 300);
+    assert.equal(valid.payload.Municipality_Assessee_No, '112233');
+    assert.equal(valid.payload.Municipality_Holding_No, '4455');
+    assert.equal(valid.payload.Khatian, '889');
+    assert.equal(valid.payload.JL_No, '21');
+  }
 });

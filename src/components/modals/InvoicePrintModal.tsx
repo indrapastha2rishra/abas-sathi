@@ -75,7 +75,7 @@ export const InvoicePrintModal: React.FC = () => {
       setPropertyHistory(null);
       return;
     }
-    const needsPropertyFetch = activeRole !== 'Resident' && (invoices.length === 0 || receipts.length === 0);
+    const needsPropertyFetch = invoices.length === 0 || receipts.length === 0;
     if (!needsPropertyFetch) return;
     let cancelled = false;
     fetchPropertyBillingHistory(propertyId)

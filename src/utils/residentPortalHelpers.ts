@@ -528,3 +528,59 @@ export function toResidentStatementCsv(rows: ResidentStatementRow[]): string {
   ];
   return lines.join('\r\n');
 }
+
+export const RESIDENT_OWNERSHIP_TYPES = ['Sole', 'Joint', 'Inherited', 'Purchased'] as const;
+
+export interface ResidentOwnershipEditableFields {
+  Ownership_Type: OwnershipHistory['Ownership_Type'];
+  Deed_No: string;
+  Municipality_Assessee_No: string;
+  Municipality_Holding_No: string;
+  Khatian: string;
+  JL_No: string;
+  Remarks: string;
+}
+
+export function buildResidentOwnershipDraft(
+  ownership?: Partial<OwnershipHistory> | null
+): ResidentOwnershipEditableFields {
+  const rawType = String(ownership?.Ownership_Type || '').trim();
+  const safeType = (RESIDENT_OWNERSHIP_TYPES as readonly string[]).includes(rawType)
+    ? (rawType as OwnershipHistory['Ownership_Type'])
+    : 'Sole';
+  return {
+    Ownership_Type: safeType,
+    Deed_No: String(ownership?.Deed_No ?? '').trim(),
+    Municipality_Assessee_No: String(ownership?.Municipality_Assessee_No ?? '').trim(),
+    Municipality_Holding_No: String(ownership?.Municipality_Holding_No ?? '').trim(),
+    Khatian: String(ownership?.Khatian ?? '').trim(),
+    JL_No: String(ownership?.JL_No ?? '').trim(),
+    Remarks: String(ownership?.Remarks ?? '').trim(),
+  };
+}
+
+export function validateAndNormalizeResidentOwnershipUpdate(
+  draft: Partial<ResidentOwnershipEditableFields>
+):
+  | { valid: true; payload: ResidentOwnershipEditableFields }
+  | { valid: false; error: string } {
+  const rawType = String(draft.Ownership_Type || '').trim();
+  if (!rawType || !(RESIDENT_OWNERSHIP_TYPES as readonly string[]).includes(rawType)) {
+    return {
+      valid: false,
+      error: 'Please select a valid Ownership Type (Sole, Joint, Inherited, or Purchased).',
+    };
+  }
+  const cleanField = (val: unknown, maxLen: number) => String(val ?? '').trim().slice(0, maxLen);
+  const payload: ResidentOwnershipEditableFields = {
+    Ownership_Type: rawType as OwnershipHistory['Ownership_Type'],
+    Deed_No: cleanField(draft.Deed_No, 100),
+    Municipality_Assessee_No: cleanField(draft.Municipality_Assessee_No, 100),
+    Municipality_Holding_No: cleanField(draft.Municipality_Holding_No, 100),
+    Khatian: cleanField(draft.Khatian, 100),
+    JL_No: cleanField(draft.JL_No, 100),
+    Remarks: cleanField(draft.Remarks, 300),
+  };
+  return { valid: true, payload };
+}
+
