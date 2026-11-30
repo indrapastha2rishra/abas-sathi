@@ -186,7 +186,7 @@ function getModuleData_(session, body) {
   const search = String(body.search || "").trim().toLowerCase();
   if (search) records = records.filter(row => Object.keys(row).some(k => String(row[k] == null ? "" : row[k]).toLowerCase().includes(search)));
   const statusField = {properties:"Property_Status",rates:"Status",invoices:"Invoice_Status",receipts:"Receipt_Status",expenses:"Expense_Status",activityRequests:"Request_Status",notices:"Notice_Status",preventiveMaintenance:"Maintenance_Status",tenants:"Status",gallery:"Status",bankAccounts:"Status",expenseCategories:"Status",propertyUtilityDetails:"Status",financialYears:"FY_Status",ratePropertyMapping:"Status"}[key] || "Status";
-  const dateField = {invoices:"Billing_Date",receipts:"Date_Of_Received",expenses:"Payment_Date",activityRequests:"Request_Date",notices:"Publish_Date",preventiveMaintenance:"Next_Service_Date",auditLogs:"Action_DateTime",gallery:"Event_Date",rates:"Effective_From",ownershipHistory:"Ownership_Start_Date",ratePropertyMapping:"Effective_From",propertyUtilityDetails:"Effective_From",financialYears:"Start_Date"}[key] || "Created_At";
+  const dateField = {invoices:"Billing_Date",receipts:"Date_Of_Received",expenses:"Payment_Date",billWiseDetails:"Allocation_Date",activityRequests:"Request_Date",notices:"Publish_Date",preventiveMaintenance:"Next_Service_Date",auditLogs:"Action_DateTime",gallery:"Event_Date",rates:"Effective_From",ownershipHistory:"Ownership_Start_Date",ratePropertyMapping:"Effective_From",propertyUtilityDetails:"Effective_From",financialYears:"Start_Date"}[key] || "Created_At";
   if (body.status != null && body.status !== "") records = records.filter(r => String(r[statusField] || "") === String(body.status));
   if (body.propertyId != null && body.propertyId !== "") records = records.filter(r => String(rowField_(r,["PropertyID","Property_ID","Property ID"]) || "") === String(body.propertyId));
   if (body.ownerId != null && body.ownerId !== "") records = records.filter(r => String(rowField_(r,["OwnerID","Owner_ID","Owner ID"]) || "") === String(body.ownerId));
@@ -1114,14 +1114,54 @@ function getReports_(session, body) {
   if(type==="receiptPayment") {
     const from=fundDateKey_(body.fromDate||"0000-01-01")||"0000-01-01";
     const to=fundDateKey_(body.toDate||"9999-12-31")||"9999-12-31";
+    const fmtDmy_ = (v) => { const k = fundDateKey_(v); if (!k || k.length < 10) return ""; const p = k.split("-"); return p[2]+"/"+p[1]+"/"+p[0]; };
+    const invSheet = ss.getSheetByName("Invoice_Register") || ss.getSheetByName("Invoice Register");
+    const billSheet = ss.getSheetByName("Bill Wise Details");
+    const invById = {}; const invByNum = {};
+    if (invSheet) {
+      sheetObjects_(invSheet).forEach(inv => {
+        const iid = String(inv.InvoiceID || inv.Invoice_ID || "").trim().toUpperCase();
+        const inum = String(inv.Invoice_Number || inv.Invoice_No || "").trim().toUpperCase();
+        if (iid) invById[iid] = inv;
+        if (inum) invByNum[inum] = inv;
+      });
+    }
+    const allocByTxn = {};
+    if (billSheet) {
+      sheetObjects_(billSheet).forEach(al => {
+        const st = String(al.Allocation_Status || al.Status || "").trim().toLowerCase();
+        if (["cancelled","canceled","rejected","void","reversed"].indexOf(st) >= 0) return;
+        const tid = String(al.Transaction_ID || al.TransactionID || "").trim().toUpperCase();
+        if (!tid) return;
+        if (!allocByTxn[tid]) allocByTxn[tid] = [];
+        allocByTxn[tid].push(al);
+      });
+    }
     const receipts=sheetObjects_(ss.getSheetByName("Fund Inflow Register"))
       .filter(x=>String(x.Receipt_Status||x.Status||"").trim().toLowerCase()==="confirmed")
       .filter(x=>{const d=fundDateKey_(x.Date_Of_Received);return d&&d>=from&&d<=to;})
-      .map(x=>({Transaction_ID:x.Transaction_ID,Receipt_Number:x.Receipt_Number,Date_Of_Received:fundDateKey_(x.Date_Of_Received),PropertyID:x.PropertyID,Flat_No:x.Flat_No,Owner_Name:x.Owner_Name,Received_Amount:fundMoney_(x.Received_Amount),Received_Mode:x.Received_Mode,Bank_Account:x.Bank_Account}));
+      .map(x=>{
+        const tid = String(x.Transaction_ID || "").trim().toUpperCase();
+        const matchedAllocs = tid ? (allocByTxn[tid] || []) : [];
+        const periods = [];
+        matchedAllocs.forEach(al => {
+          const iid = String(al.InvoiceID || al.Invoice_ID || "").trim().toUpperCase();
+          const inum = String(al.Invoice_Number || al.Invoice_No || "").trim().toUpperCase();
+          const inv = (iid && invById[iid]) || (inum && invByNum[inum]);
+          if (!inv) return;
+          const pf = fmtDmy_(inv.Bill_Period_From), pt = fmtDmy_(inv.Bill_Period_To);
+          const lbl = (pf && pt) ? (pf === pt ? pf : pf + " to " + pt) : (pf || pt || fmtDmy_(inv.Billing_Date));
+          if (lbl && periods.indexOf(lbl) < 0) periods.push(lbl);
+        });
+        const unalloc = fundMoney_(x.Unallocated_Amount);
+        const recAmt = fundMoney_(x.Received_Amount);
+        const invoicePeriod = periods.length ? periods.join(", ") : (unalloc > 0 && unalloc >= recAmt ? "Advance / Unallocated" : String(x.Remarks || "").trim() || "—");
+        return {Transaction_ID:x.Transaction_ID,Receipt_Number:x.Receipt_Number,Date_Of_Received:fundDateKey_(x.Date_Of_Received),PropertyID:x.PropertyID,Flat_No:x.Flat_No,Owner_Name:x.Owner_Name,Invoice_Period:invoicePeriod,Received_Amount:recAmt,Unallocated_Amount:unalloc,Received_Mode:x.Received_Mode,Bank_Account:x.Bank_Account,Remarks:x.Remarks||""};
+      });
     const expenses=sheetObjects_(ss.getSheetByName("Expense Register"))
       .filter(x=>String(x.Expense_Status||"").trim().toLowerCase()==="paid")
       .filter(x=>{const d=fundDateKey_(x.Payment_Date);return d&&d>=from&&d<=to;})
-      .map(x=>({Expense_ID:x.Expense_ID,Voucher_No:x.Voucher_No,Payment_Date:fundDateKey_(x.Payment_Date),Expense_Category:x.Expense_Category,Payee_Name:x.Payee_Name,Payment_Amount:fundMoney_(x.Payment_Amount),Payment_Mode:x.Payment_Mode,Bank_Account:x.Bank_Account}));
+      .map(x=>({Expense_ID:x.Expense_ID,Voucher_No:x.Voucher_No,Payment_Date:fundDateKey_(x.Payment_Date),Expense_Category:x.Expense_Category,Payee_Name:x.Payee_Name,Particulars:x.Particulars||x.Remarks||"",Payment_Amount:fundMoney_(x.Payment_Amount),Payment_Mode:x.Payment_Mode,Bank_Account:x.Bank_Account}));
     const totalIn=fundMoney_(receipts.reduce((a,x)=>a+x.Received_Amount,0));
     const totalOut=fundMoney_(expenses.reduce((a,x)=>a+x.Payment_Amount,0));
     const ob=openingBalanceAtDate_(ss,from);

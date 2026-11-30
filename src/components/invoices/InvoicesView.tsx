@@ -30,6 +30,7 @@ import {
   canUseWhatsAppMessaging,
   resolveOwnerContactForRecord,
 } from '../../utils/whatsappHelpers';
+import { generateInvoicePdfFile } from '../../utils/pdfDocumentGenerator';
 import { calculateChargeAmount, calculateNetChargeAmount } from '../../utils/calculations';
 import type { InvoiceRegister } from '../../types/database';
 import { calculateResidentInvoiceMetrics } from '../../utils/residentBilling';
@@ -1006,6 +1007,13 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
         const contact = resolveOwnerContactForRecord(whatsappInvoice, owners, ownerships);
         const outstandingAmt = getInvoiceOutstanding(whatsappInvoice);
         const paidAmt = toInvoiceAmount(whatsappInvoice.Paid_Amount);
+        const matchedProperty =
+          properties.find((p) => String(p.PropertyID || '').trim().toUpperCase() === String(whatsappInvoice.PropertyID || '').trim().toUpperCase()) ||
+          properties.find((p) => String(p.Flat_No || '').trim().toUpperCase() === String(whatsappInvoice.Flat_Number || '').trim().toUpperCase()) ||
+          null;
+        const matchedRate =
+          rates.find((r) => String(r.RateID || '').trim().toUpperCase() === String(whatsappInvoice.RateID || '').trim().toUpperCase()) ||
+          null;
         return (
           <WhatsAppShareModal
             isOpen={Boolean(whatsappInvoice)}
@@ -1022,6 +1030,16 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
               paidAmount: paidAmt,
               outstandingAmount: outstandingAmt,
             })}
+            createPdf={() =>
+              generateInvoicePdfFile({
+                invoice: whatsappInvoice,
+                societyName: societySettings.societyName || t.apartmentName,
+                societyAddress: societySettings.societyAddress,
+                societyRegistrationNo: societySettings.societyRegistrationNo,
+                matchedProperty,
+                matchedRate,
+              })
+            }
           />
         );
       })()}

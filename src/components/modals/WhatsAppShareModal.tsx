@@ -3,14 +3,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Copy, ExternalLink, MessageCircle, X } from 'lucide-react';
+import { Check, Copy, Download, ExternalLink, FileText, MessageCircle, X } from 'lucide-react';
 import {
   buildWhatsAppShareUrl,
   canUseWhatsAppMessaging,
   normalizeWhatsAppPhone,
 } from '../../utils/whatsappHelpers';
+import { GeneratedPdfDocument } from '../../utils/pdfDocumentGenerator';
 import { UserRole } from '../../types/database';
 
 interface WhatsAppShareModalProps {
@@ -22,6 +23,28 @@ interface WhatsAppShareModalProps {
   flatNo?: string;
   initialPhone: string;
   initialMessage: string;
+  createPdf?: () => GeneratedPdfDocument;
+}
+
+function triggerBlobDownload(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+function openExternalLink(url: string) {
+  const link = document.createElement('a');
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
 }
 
 export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
@@ -33,16 +56,28 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
   flatNo,
   initialPhone,
   initialMessage,
+  createPdf,
 }) => {
   const [phone, setPhone] = useState(initialPhone);
   const [message, setMessage] = useState(initialMessage);
   const [copied, setCopied] = useState(false);
+  const [shareHint, setShareHint] = useState('');
+
+  const pdfDoc = useMemo<GeneratedPdfDocument | null>(() => {
+    if (!isOpen || !createPdf) return null;
+    try {
+      return createPdf();
+    } catch {
+      return null;
+    }
+  }, [isOpen, createPdf]);
 
   useEffect(() => {
     if (!isOpen) return;
     setPhone(initialPhone);
     setMessage(initialMessage);
     setCopied(false);
+    setShareHint('');
   }, [isOpen, initialPhone, initialMessage]);
 
   useEffect(() => {
@@ -67,6 +102,36 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
     } catch {
       setCopied(false);
     }
+  };
+
+  const handleDownloadAttachment = () => {
+    if (!pdfDoc) return;
+    triggerBlobDownload(pdfDoc.blob, pdfDoc.fileName);
+    setShareHint(`Downloaded ${pdfDoc.fileName}. You can attach it directly in WhatsApp.`);
+  };
+
+  const handleSendViaWhatsApp = async () => {
+    if (pdfDoc) {
+      const nav = typeof navigator !== 'undefined' ? (navigator as any) : null;
+      if (nav?.share && typeof nav.canShare === 'function') {
+        try {
+          if (nav.canShare({ files: [pdfDoc.file] })) {
+            await nav.share({
+              title,
+              text: message,
+              files: [pdfDoc.file],
+            });
+            onClose();
+            return;
+          }
+        } catch (err: any) {
+          if (err?.name === 'AbortError') return;
+        }
+      }
+      triggerBlobDownload(pdfDoc.blob, pdfDoc.fileName);
+    }
+    openExternalLink(whatsappUrl);
+    onClose();
   };
 
   const modalContent = (
@@ -123,17 +188,55 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
             </p>
           </div>
 
+          {pdfDoc && (
+            <div
+              data-testid="whatsapp-pdf-attachment"
+              className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 flex items-center justify-between gap-3"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white border border-emerald-200 text-emerald-700">
+                  <FileText className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-800">
+                    Attached PDF Document
+                  </p>
+                  <p className="text-xs font-semibold text-[#29352D] truncate">
+                    {pdfDoc.fileName}{' '}
+                    <span className="font-normal text-gray-500">
+                      ({Math.max(1, Math.round(pdfDoc.blob.size / 1024))} KB)
+                    </span>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleDownloadAttachment}
+                className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 cursor-pointer shrink-0"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Download PDF</span>
+              </button>
+            </div>
+          )}
+
           <div>
             <label className="block font-semibold text-[#29352D] mb-1">
               Message Preview (Editable):
             </label>
             <textarea
-              rows={10}
+              rows={8}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC]/70 p-3 text-xs leading-relaxed text-[#29352D] focus:border-[#536B4D] focus:outline-hidden"
             />
           </div>
+
+          {shareHint && (
+            <p className="text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5">
+              {shareHint}
+            </p>
+          )}
 
           <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[#E8E1D4]">
             <button
@@ -151,17 +254,15 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
               {copied ? <Check className="h-3.5 w-3.5 text-emerald-700" /> : <Copy className="h-3.5 w-3.5" />}
               <span>{copied ? 'Copied' : 'Copy Text'}</span>
             </button>
-            <a
-              href={whatsappUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={onClose}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 shadow-xs"
+            <button
+              type="button"
+              onClick={() => void handleSendViaWhatsApp()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 shadow-xs cursor-pointer"
             >
               <MessageCircle className="h-3.5 w-3.5" />
-              <span>Send on WhatsApp</span>
+              <span>{pdfDoc ? 'Send PDF & Message on WhatsApp' : 'Send on WhatsApp'}</span>
               <ExternalLink className="h-3 w-3" />
-            </a>
+            </button>
           </div>
         </div>
       </div>

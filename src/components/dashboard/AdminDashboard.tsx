@@ -898,7 +898,6 @@ export const AdminDashboard: React.FC = () => {
                   <th className="px-3 py-2.5 font-bold">Owner</th>
                   <th className="px-3 py-2.5 font-bold">Purpose</th>
                   <th className="px-3 py-2.5 font-bold">Ownership Period</th>
-                  <th className="px-3 py-2.5 font-bold text-right">Pending Invoices</th>
                   <th className="px-3 py-2.5 font-bold text-right text-red-700">Outstanding</th>
                   <th className="px-3 py-2.5 font-bold text-right" title="Pending duration in months from oldest unpaid bill">Due month</th>
                 </tr>
@@ -919,7 +918,6 @@ export const AdminDashboard: React.FC = () => {
                       <td className="px-3 py-2.5 whitespace-nowrap text-gray-600">
                         {formatDateDisplay(r.Ownership_Start_Date, '—')} to {formatDateDisplay(r.Ownership_End_Date, 'Current')}
                       </td>
-                      <td className="px-3 py-2.5 text-right font-medium">{pendingCount}</td>
                       <td className="px-3 py-2.5 text-right font-bold text-red-700">
                         ₹{Number(r.Outstanding || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </td>
@@ -938,7 +936,7 @@ export const AdminDashboard: React.FC = () => {
                 })}
                 {sortedOwnershipOutstandingRows.length === 0 && (
                   <tr>
-                    <td colSpan={9} className="px-3 py-6 text-center text-gray-500">
+                    <td colSpan={8} className="px-3 py-6 text-center text-gray-500">
                       No outstanding ownership dues found.
                     </td>
                   </tr>

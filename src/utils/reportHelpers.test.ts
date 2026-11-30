@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  computeFloorSummaryFromPurposeGroups,
   computeOwnerOutstandingRows,
   computeOwnershipOutstandingClient,
   computePropertyOutstandingRows,
@@ -608,6 +609,51 @@ test('computeOwnershipOutstandingClient segregates Ownership-wise Outstanding by
   assert.equal(osh1Sinking.Due_Months, 1); // Oct -> Nov
 });
 
+test('computeFloorSummaryFromPurposeGroups aggregates floor totals and deduplicates ownerships across purposes', () => {
+  const summary = computeFloorSummaryFromPurposeGroups([
+    {
+      floorGroups: [
+        {
+          floorKey: '1',
+          floorLabel: 'Floor 1',
+          floorRank: 1,
+          rows: [
+            { Ownership_ID: 'OSH-1', PropertyID: 'P1', Total_Billed: 3000, Total_Paid: 1000, Outstanding: 2000 },
+            { Ownership_ID: 'OSH-2', PropertyID: 'P2', Total_Billed: 2500, Total_Paid: 0, Outstanding: 2500 },
+          ],
+        },
+        {
+          floorKey: '2',
+          floorLabel: 'Floor 2',
+          floorRank: 2,
+          rows: [
+            { Ownership_ID: 'OSH-3', PropertyID: 'P3', Total_Billed: 4000, Total_Paid: 1000, Outstanding: 3000 },
+          ],
+        },
+      ],
+    },
+    {
+      floorGroups: [
+        {
+          floorKey: '1',
+          floorLabel: 'Floor 1',
+          floorRank: 1,
+          rows: [
+            { Ownership_ID: 'OSH-1', PropertyID: 'P1', Total_Billed: 5000, Total_Paid: 0, Outstanding: 5000 },
+          ],
+        },
+      ],
+    },
+  ]);
 
+  assert.equal(summary.length, 2);
+  assert.equal(summary[0].floorLabel, 'Floor 1');
+  assert.equal(summary[0].ownershipCount, 2); // OSH-1 deduplicated across 2 purposes + OSH-2
+  assert.equal(summary[0].totalBilled, 10500);
+  assert.equal(summary[0].totalPaid, 1000);
+  assert.equal(summary[0].totalOutstanding, 9500);
 
-
+  assert.equal(summary[1].floorLabel, 'Floor 2');
+  assert.equal(summary[1].ownershipCount, 1);
+  assert.equal(summary[1].totalOutstanding, 3000);
+});

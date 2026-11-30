@@ -18,6 +18,8 @@ import {
   canUseWhatsAppMessaging,
   resolveOwnerContactForRecord,
 } from '../../utils/whatsappHelpers';
+import { formatRupeesInFigures, formatRupeesInWords } from '../../utils/numberToWords';
+import { generateReceiptPdfFile } from '../../utils/pdfDocumentGenerator';
 
 export const ReceiptPrintModal: React.FC = () => {
   const { previewReceipt, setPreviewReceipt, billAllocations, owners, ownerships, t, activeRole, residentProperty, societySettings } = useApp();
@@ -103,12 +105,26 @@ export const ReceiptPrintModal: React.FC = () => {
           </div>
 
           {/* Acknowledgement statement */}
-          <div className="my-6 p-5 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4] text-xs md:text-sm leading-relaxed">
+          <div className="my-6 p-5 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4] text-xs md:text-sm leading-relaxed space-y-2">
             <p>
               Received with thanks from <strong>{previewReceipt.Owner_Name}</strong> (Flat No: <strong>{previewReceipt.Flat_No}</strong>, Property ID: {previewReceipt.PropertyID})
-              the sum of <strong className="text-base text-emerald-900">₹{Number(previewReceipt.Received_Amount || 0).toLocaleString('en-IN')}</strong>{' '}
-              (Rupees in figures) via <strong>{previewReceipt.Received_Mode}</strong> (Ref: {previewReceipt.Received_Reference}).
+              the sum of{' '}
+              <strong data-testid="receipt-rupees-figures" className="text-base text-emerald-900">
+                {formatRupeesInFigures(previewReceipt.Received_Amount)}
+              </strong>{' '}
+              (<strong data-testid="receipt-rupees-words" className="text-[#29352D]">{formatRupeesInWords(previewReceipt.Received_Amount)}</strong>) via{' '}
+              <strong>{previewReceipt.Received_Mode}</strong> (Ref: {previewReceipt.Received_Reference}).
             </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-[#E8E1D4]/80 text-xs">
+              <div>
+                <span className="text-gray-500">Rupees in Figures:</span>{' '}
+                <strong className="text-emerald-900">{formatRupeesInFigures(previewReceipt.Received_Amount)}</strong>
+              </div>
+              <div>
+                <span className="text-gray-500">Rupees in Words:</span>{' '}
+                <strong className="text-[#29352D]">{formatRupeesInWords(previewReceipt.Received_Amount)}</strong>
+              </div>
+            </div>
             {previewReceipt.Remarks && (
               <p className="mt-2 text-xs text-[#29352D]/70 italic">Remarks: {previewReceipt.Remarks}</p>
             )}
@@ -192,6 +208,15 @@ export const ReceiptPrintModal: React.FC = () => {
               societyName,
               ownerName: contact.ownerName,
             })}
+            createPdf={() =>
+              generateReceiptPdfFile({
+                receipt: previewReceipt,
+                allocations,
+                societyName,
+                societyAddress,
+                societyRegistrationNo: societySettings.societyRegistrationNo,
+              })
+            }
           />
         );
       })()}

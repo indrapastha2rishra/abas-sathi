@@ -61,11 +61,12 @@ export interface SocietySettings {
 }
 
 export interface ModulePeriodPageParams {
-  module: 'invoices' | 'receipts';
-  fyId: string;
-  fromDate: string;
-  toDate: string;
-  month: number;
+  module: 'invoices' | 'receipts' | 'expenses' | 'billWiseDetails';
+  fyId?: string;
+  fromDate?: string;
+  toDate?: string;
+  month?: number;
+  status?: string;
   page?: number;
   limit?: number;
   forceRefresh?: boolean;
@@ -229,7 +230,7 @@ interface AppContextType {
   addExpense: (params: Omit<ExpenseRegister, 'Expense_ID' | 'Voucher_No' | 'Created_At' | 'Created_By' | 'Approved_At' | 'Approved_By' | 'Cancelled_At' | 'Cancelled_By' | 'Cancellation_Reason'>) => Promise<ExpenseRegister>;
 
   approveExpense: (expenseId: string) => Promise<void>;
-  markExpensePaid: (expenseId: string) => Promise<void>;
+  markExpensePaid: (expenseId: string, expenseRecord?: ExpenseRegister) => Promise<void>;
 
   createActivityRequest: (params: {
     category: ActivityRequestRegister['Request_Category'];
@@ -445,7 +446,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
   const inFlightPeriodReads = useRef(new Map<string, Promise<ModulePeriodPageResult<any>>>());
   const propertyHistoryCache = useRef(new Map<string, { at: number; data: { invoices: InvoiceRegister[]; receipts: FundInflowRegister[] } }>());
   const inFlightPropertyHistoryReads = useRef(new Map<string, Promise<{ invoices: InvoiceRegister[]; receipts: FundInflowRegister[] }>>());
-  const clearPeriodPageCache = (moduleName?: 'invoices' | 'receipts') => {
+  const clearPeriodPageCache = (moduleName?: 'invoices' | 'receipts' | 'expenses' | 'billWiseDetails') => {
     if (!moduleName) {
       periodPageCache.current.clear();
       propertyHistoryCache.current.clear();
@@ -498,7 +499,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         if (affected) {
           for (const key of moduleDataCache.current.keys()) if (key.endsWith(':' + affected)) moduleDataCache.current.delete(key);
           invalidateScopedSnapshotModules(scopeKey, [affected]);
-          if (affected === 'invoices' || affected === 'receipts') {
+          if (affected === 'invoices' || affected === 'receipts' || affected === 'expenses' || affected === 'billWiseDetails') {
             clearPeriodPageCache(affected);
             setPeriodDataRevision((v) => v + 1);
           }
@@ -506,7 +507,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
           moduleDataCache.current.clear();
           invalidateScopedSnapshotModules(scopeKey);
           clearPeriodPageCache();
-          if (['generateInvoice', 'cancelInvoice', 'submitPayment', 'confirmPayment', 'rejectPayment', 'allocatePayment'].includes(action)) {
+          if (['generateInvoice', 'cancelInvoice', 'submitPayment', 'confirmPayment', 'rejectPayment', 'allocatePayment', 'createExpense', 'approveExpense', 'markExpensePaid', 'cancelExpense'].includes(action)) {
             setPeriodDataRevision((v) => v + 1);
           }
         }
@@ -623,11 +624,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       payments_receipts: activeRole === 'Resident'
         ? ['receipts','invoices','properties','owners','ownershipHistory','billWiseDetails']
         : ['financialYears','properties','owners','ownershipHistory','billWiseDetails'],
-      payments_allocation: ['receipts','invoices','billWiseDetails','properties','owners','ownershipHistory'],
+      payments_allocation: activeRole === 'Resident'
+        ? ['receipts','invoices','billWiseDetails','properties','owners','ownershipHistory']
+        : ['financialYears','properties','owners','ownershipHistory','invoices'],
       payments_advances: ['receipts','invoices','billWiseDetails','properties'], resident_flat: ['properties','owners','ownershipHistory','propertyUtilityDetails','tenants'],
       resident_bills: ['properties','owners','ownershipHistory','invoices','receipts','billWiseDetails'], resident_pay: ['invoices','properties','owners','ownershipHistory','receipts','billWiseDetails'], resident_history: ['properties','owners','ownershipHistory','receipts','billWiseDetails','invoices'],
       resident_requests: ['activityRequests','properties','ownershipHistory'], requests_all: ['activityRequests','properties'], requests_pending: ['activityRequests','properties'],
-      expenses_add: ['expenses','expenseCategories','bankAccounts'], expenses_register: ['expenses','expenseCategories','bankAccounts'],
+      expenses_add: ['expenseCategories','bankAccounts'], expenses_register: ['financialYears','expenseCategories','bankAccounts'],
       expenses_categories: ['expenseCategories','expenses','bankAccounts'],
       reports_monthly: ['invoices','receipts','expenses','properties','owners','billWiseDetails','bankAccounts','financialYears'],
       reports_fy: ['invoices','receipts','expenses','properties','owners','billWiseDetails','bankAccounts','financialYears','rates'],
@@ -1077,16 +1080,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
   ): Promise<ModulePeriodPageResult<T>> => {
     const page = Math.max(1, Math.floor(Number(params.page) || 1));
     const limit = Math.min(200, Math.max(1, Math.floor(Number(params.limit) || 50)));
+    const fyId = String(params.fyId || '').trim();
+    const fromDate = String(params.fromDate || '').trim();
+    const toDate = String(params.toDate || '').trim();
+    const month = typeof params.month === 'number' ? params.month : 0;
+    const status = String(params.status || '').trim();
     const baseUrl = googleConfig.appsScriptWebAppUrl.trim();
     let saved: any = {};
     try { saved = JSON.parse(localStorage.getItem('abasSathiSession') || '{}'); } catch {}
 
     if (!saved.token || !baseUrl) {
-      const sourceRows = params.module === 'invoices' ? invoices : receipts;
-      const dateField = params.module === 'invoices' ? 'Billing_Date' : 'Date_Of_Received';
-      const filtered = sourceRows.filter((row: any) =>
-        matchesFinancialYearAndMonth(row?.[dateField], params.fromDate, params.toDate, params.month)
-      );
+      const sourceRows =
+        params.module === 'invoices'
+          ? invoices
+          : params.module === 'receipts'
+            ? receipts
+            : params.module === 'expenses'
+              ? expenses
+              : billAllocations;
+      const dateField =
+        params.module === 'invoices'
+          ? 'Billing_Date'
+          : params.module === 'receipts'
+            ? 'Date_Of_Received'
+            : params.module === 'expenses'
+              ? 'Payment_Date'
+              : 'Allocation_Date';
+      const statusField =
+        params.module === 'invoices'
+          ? 'Invoice_Status'
+          : params.module === 'receipts'
+            ? 'Receipt_Status'
+            : params.module === 'expenses'
+              ? 'Expense_Status'
+              : 'Status';
+      const filtered = sourceRows.filter((row: any) => {
+        if (status && String(row?.[statusField] || '') !== status) return false;
+        if (fromDate || toDate || (month >= 1 && month <= 12)) {
+          return matchesFinancialYearAndMonth(row?.[dateField], fromDate, toDate, month);
+        }
+        return true;
+      });
       const total = filtered.length;
       const totalPages = Math.ceil(total / limit);
       const start = (page - 1) * limit;
@@ -1098,7 +1132,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
 
     const sessionRole = normalizeAuthRole(saved.user?.role) || saved.user?.role || activeRole;
     const scopeKey = buildScopeKey(saved.societyCode, saved.user?.userId, sessionRole, isResidentMode);
-    const cacheKey = `${scopeKey}:period:${params.module}:${params.fyId}:${params.fromDate}:${params.toDate}:${params.month}:${page}:${limit}`;
+    const cacheKey = `${scopeKey}:period:${params.module}:${fyId}:${fromDate}:${toDate}:${month}:${status}:${page}:${limit}`;
 
     if (!params.forceRefresh) {
       const cached = periodPageCache.current.get(cacheKey);
@@ -1115,10 +1149,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         module: params.module,
         page,
         limit,
-        fyId: params.fyId,
-        fromDate: params.fromDate,
-        toDate: params.toDate,
-        month: params.month,
+        ...(fyId ? { fyId } : {}),
+        ...(fromDate ? { fromDate } : {}),
+        ...(toDate ? { toDate } : {}),
+        ...(month >= 1 && month <= 12 ? { month } : {}),
+        ...(status ? { status } : {}),
       });
       const normalized = normalizeModuleRows(Array.isArray(result.data) ? result.data : []);
       const total = Math.max(0, Number(result.pagination?.total ?? normalized.length));
@@ -1559,13 +1594,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     setExpenses(prev => prev.map(e => e.Expense_ID === expenseId ? { ...e, Expense_Status: 'Approved', Approved_By: currentUser.Full_Name, Approved_At: now } : e));
   };
 
-  const markExpensePaid = async (expenseId: string): Promise<void> => {
-    const expense = expenses.find(e => e.Expense_ID === expenseId);
+  const markExpensePaid = async (expenseId: string, expenseRecord?: ExpenseRegister): Promise<void> => {
+    const expense = expenses.find(e => e.Expense_ID === expenseId) || expenseRecord;
     if (!expense) throw new Error('Expense record not found.');
     if (String(expense.Expense_Status || '').trim().toLowerCase() !== 'approved') throw new Error('Expense must be approved before payment.');
     await apiCall('markExpensePaid', { expenseId });
     const now = new Date().toISOString();
-    setExpenses(prev => prev.map(e => e.Expense_ID === expenseId ? { ...e, Expense_Status: 'Paid', Payment_Date: now.slice(0,10) } : e));
+    setExpenses(prev => {
+      const exists = prev.some(e => e.Expense_ID === expenseId);
+      const updated = { ...expense, Expense_Status: 'Paid' as const, Payment_Date: now.slice(0,10) };
+      return exists ? prev.map(e => e.Expense_ID === expenseId ? updated : e) : [updated, ...prev];
+    });
     setBankAccounts(prev => prev.map(b => b.BankAccount_ID === expense.Bank_Account ? { ...b, Current_Balance: roundMoney(toInvoiceAmount(b.Current_Balance) - toInvoiceAmount(expense.Payment_Amount)) } : b));
   };
 

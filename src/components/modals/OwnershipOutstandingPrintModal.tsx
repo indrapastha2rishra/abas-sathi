@@ -7,7 +7,11 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { createPortal, flushSync } from 'react-dom';
 import { Printer, X, Layers } from 'lucide-react';
 import { formatDateDisplay } from '../../utils/dateFormat';
-import { OwnershipFloorGroup, toReportAmount } from '../../utils/reportHelpers';
+import {
+  computeFloorSummaryFromPurposeGroups,
+  OwnershipFloorGroup,
+  toReportAmount,
+} from '../../utils/reportHelpers';
 
 export interface OwnershipPurposePrintGroup {
   purposeKey: string;
@@ -130,20 +134,7 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
 
   if (!isOpen) return null;
 
-  const totalPendingInvoices = effectivePurposeGroups.reduce(
-    (pSum, pGrp) =>
-      pSum +
-      pGrp.floorGroups.reduce(
-        (fSum, grp) =>
-          fSum +
-          grp.rows.reduce(
-            (rowSum, row) => rowSum + Number(row.Pending_Invoice_Count ?? row.Invoice_Count ?? 0),
-            0
-          ),
-        0
-      ),
-    0
-  );
+  const floorSummaryRows = computeFloorSummaryFromPurposeGroups(effectivePurposeGroups);
 
   const uniqueFloorKeys = new Set<string>();
   let totalFloorBlocks = 0;
@@ -160,6 +151,7 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
   const totalVisualRows =
     totalUnits +
     totalFloorBlocks +
+    floorSummaryRows.length +
     effectivePurposeGroups.length * (hasMultiplePurposes ? 2 : 1);
   const isUltraCompact = totalVisualRows > 38;
   const isCompact = !isUltraCompact && totalVisualRows > 20;
@@ -181,9 +173,6 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
     });
     window.print();
   };
-
-  const singlePurposeFloorGroups =
-    effectivePurposeGroups.length === 1 ? effectivePurposeGroups[0].floorGroups : [];
 
   const modalContent = (
     <div
@@ -263,7 +252,7 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
             </div>
 
             {/* Compact Summary Strip */}
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[10px]">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px]">
               <div className="rounded-lg bg-[#F7F4EC] border border-[#E8E1D4] px-2.5 py-1.5 flex items-center justify-between gap-1">
                 <span className="text-gray-600">Purposes</span>
                 <strong className="text-xs font-bold text-[#29352D]">{effectivePurposeGroups.length}</strong>
@@ -276,11 +265,7 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
                 <span className="text-gray-600">Ownerships</span>
                 <strong className="text-xs font-bold text-[#29352D]">{ownershipCount}</strong>
               </div>
-              <div className="rounded-lg bg-[#F7F4EC] border border-[#E8E1D4] px-2.5 py-1.5 flex items-center justify-between gap-1">
-                <span className="text-gray-600">Pending Inv.</span>
-                <strong className="text-xs font-bold text-[#29352D]">{totalPendingInvoices}</strong>
-              </div>
-              <div className="col-span-2 sm:col-span-1 rounded-lg bg-red-50 border border-red-200 px-2.5 py-1.5 flex items-center justify-between gap-1">
+              <div className="rounded-lg bg-red-50 border border-red-200 px-2.5 py-1.5 flex items-center justify-between gap-1">
                 <span className="text-red-800">Total Due</span>
                 <strong className="text-xs font-bold text-red-700">{formatINR(totalOutstanding)}</strong>
               </div>
@@ -312,22 +297,44 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
               </div>
             )}
 
-            {/* When viewing a single Purpose, also show compact Floor-wise Summary Ribbon */}
-            {singlePurposeFloorGroups.length > 0 && (
-              <div className="rounded-lg border border-[#E8E1D4] bg-white px-2.5 py-1 flex flex-wrap items-center gap-1.5 text-[10px]">
-                <span className="font-bold uppercase tracking-wider text-[#536B4D] mr-1">
-                  Floor Summary:
-                </span>
-                {singlePurposeFloorGroups.map((grp) => (
-                  <span
-                    key={grp.floorKey}
-                    className="inline-flex items-center gap-1 rounded border border-[#E8E1D4] bg-[#F7F4EC]/60 px-1.5 py-0.5"
-                  >
-                    <span className="font-bold text-[#29352D]">{grp.floorLabel}:</span>
-                    <span className="font-bold text-red-700">{formatINR(grp.totalOutstanding)}</span>
-                    <span className="text-gray-500">({grp.ownershipCount})</span>
+            {/* Dedicated Floor-wise Summary Section (Aggregated Across Visible Purposes) */}
+            {floorSummaryRows.length > 0 && (
+              <div
+                data-testid="ownership-print-floor-summary"
+                className="rounded-lg border border-[#E8E1D4] bg-[#F7F4EC]/40 p-2 space-y-1.5"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#536B4D]">
+                    Floor-wise Summary / ফ্লোরভিত্তিক বকেয়া সারসংক্ষেপ
                   </span>
-                ))}
+                  <span className="text-[9.5px] text-gray-500">
+                    {floorSummaryRows.length} Floor{floorSummaryRows.length === 1 ? '' : 's'}
+                  </span>
+                </div>
+                <div className="overflow-x-auto rounded border border-[#E8E1D4] bg-white">
+                  <table className={`w-full text-left border-collapse ${tableText}`}>
+                    <thead className="bg-[#EFECE4] text-[#29352D] border-b border-[#E8E1D4]">
+                      <tr>
+                        <th className={`${cellPad} font-bold`}>Floor</th>
+                        <th className={`${cellPad} font-bold text-right whitespace-nowrap`}>Ownerships</th>
+                        <th className={`${cellPad} font-bold text-right whitespace-nowrap`}>Billed</th>
+                        <th className={`${cellPad} font-bold text-right whitespace-nowrap`}>Paid (Allocated)</th>
+                        <th className={`${cellPad} font-bold text-right whitespace-nowrap text-red-700`}>Outstanding</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E8E1D4]/70">
+                      {floorSummaryRows.map((fs) => (
+                        <tr key={fs.floorKey}>
+                          <td className={`${cellPad} font-bold text-[#29352D]`}>{fs.floorLabel}</td>
+                          <td className={`${cellPad} text-right`}>{fs.ownershipCount}</td>
+                          <td className={`${cellPad} text-right`}>{formatINR(fs.totalBilled)}</td>
+                          <td className={`${cellPad} text-right text-emerald-700`}>{formatINR(fs.totalPaid)}</td>
+                          <td className={`${cellPad} text-right font-bold text-red-700`}>{formatINR(fs.totalOutstanding)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
 
@@ -345,7 +352,6 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
                       <th className={`${cellPad} font-bold whitespace-nowrap`}>Flat No.</th>
                       <th className={`${cellPad} font-bold`}>Owner</th>
                       <th className={`${cellPad} font-bold whitespace-nowrap`}>Ownership Period</th>
-                      <th className={`${cellPad} font-bold text-right whitespace-nowrap`}>Pending Inv.</th>
                       <th className={`${cellPad} font-bold text-right whitespace-nowrap`}>Outstanding</th>
                       <th className={`${cellPad} font-bold text-right whitespace-nowrap`}>Due Month</th>
                     </tr>
@@ -355,7 +361,7 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
                       <React.Fragment key={pGrp.purposeKey}>
                         {/* Purpose Section Banner Row */}
                         <tr className="ownership-group-header-row bg-[#536B4D]/15 border-t-2 border-b border-[#536B4D]/50">
-                          <td colSpan={7} className={`${cellPad} font-bold text-[#29352D]`}>
+                          <td colSpan={6} className={`${cellPad} font-bold text-[#29352D]`}>
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-[#29352D]">
                                 Purpose: <span className="text-[#536B4D]">{pGrp.purposeLabel}</span>{' '}
@@ -364,79 +370,72 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
                                 </span>
                               </span>
                               <span className="text-[10px] font-semibold text-[#536B4D]">
-                                Purpose Pending: {pGrp.pendingInvoiceCount} · Purpose Due:{' '}
+                                Purpose Due:{' '}
                                 <span className="font-bold text-red-700">{formatINR(pGrp.totalOutstanding)}</span>
                               </span>
                             </div>
                           </td>
                         </tr>
 
-                        {pGrp.floorGroups.map((grp) => {
-                          const floorPendingCount = grp.rows.reduce(
-                            (sum, r) => sum + Number(r.Pending_Invoice_Count ?? r.Invoice_Count ?? 0),
-                            0
-                          );
-                          return (
-                            <React.Fragment key={`${pGrp.purposeKey}-${grp.floorKey}`}>
-                              {/* Floor Group Header Row */}
-                              <tr className="ownership-group-header-row bg-[#F7F4EC] border-t border-b border-[#536B4D]/30">
-                                <td colSpan={7} className={`${cellPad} font-bold text-[#29352D]`}>
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span>
-                                      {grp.floorLabel}{' '}
-                                      <span className="font-normal text-gray-600">
-                                        ({grp.ownershipCount} ownership{grp.ownershipCount === 1 ? '' : 's'})
-                                      </span>
+                        {pGrp.floorGroups.map((grp) => (
+                          <React.Fragment key={`${pGrp.purposeKey}-${grp.floorKey}`}>
+                            {/* Floor Group Header Row */}
+                            <tr className="ownership-group-header-row bg-[#F7F4EC] border-t border-b border-[#536B4D]/30">
+                              <td colSpan={6} className={`${cellPad} font-bold text-[#29352D]`}>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span>
+                                    {grp.floorLabel}{' '}
+                                    <span className="font-normal text-gray-600">
+                                      ({grp.ownershipCount} ownership{grp.ownershipCount === 1 ? '' : 's'})
                                     </span>
-                                    <span className="text-[10px] font-semibold text-[#536B4D]">
-                                      Floor Pending: {floorPendingCount} · Floor Due:{' '}
-                                      <span className="font-bold text-red-700">{formatINR(grp.totalOutstanding)}</span>
-                                    </span>
-                                  </div>
-                                </td>
-                              </tr>
+                                  </span>
+                                  <span className="text-[10px] font-semibold text-[#536B4D]">
+                                    Floor Due:{' '}
+                                    <span className="font-bold text-red-700">{formatINR(grp.totalOutstanding)}</span>
+                                  </span>
+                                </div>
+                              </td>
+                            </tr>
 
-                              {/* Floor Rows */}
-                              {grp.rows.map((r: any, idx: number) => {
-                                const pendingCount = Number(r.Pending_Invoice_Count ?? r.Invoice_Count ?? 0);
-                                const dueMonths = Number(r.Due_Months || 0);
-                                return (
-                                  <tr
-                                    key={`${pGrp.purposeKey}-${r.Ownership_ID}-${r.PropertyID}-${idx}`}
-                                    className="border-b border-[#E8E1D4]/80 break-inside-avoid"
-                                  >
-                                    <td className={`${cellPad} font-mono text-gray-700 whitespace-nowrap`}>
-                                      {r.Ownership_ID}
-                                    </td>
-                                    <td className={`${cellPad} whitespace-nowrap`}>
-                                      <span className="font-bold text-[#536B4D] print:text-[#29352D]">
-                                        {r.Flat_No || '—'}
-                                      </span>
-                                    </td>
-                                    <td className={`${cellPad} font-medium text-[#29352D]`}>
-                                      {r.Owner_Name || r.OwnerID || '—'}
-                                    </td>
-                                    <td className={`${cellPad} whitespace-nowrap text-gray-600`}>
-                                      {formatDateDisplay(r.Ownership_Start_Date, '—')} to{' '}
-                                      {formatDateDisplay(r.Ownership_End_Date, 'Current')}
-                                    </td>
-                                    <td className={`${cellPad} text-right font-medium`}>{pendingCount}</td>
-                                    <td className={`${cellPad} text-right font-bold text-red-700 whitespace-nowrap`}>
-                                      {formatINR(r.Outstanding)}
-                                    </td>
-                                    <td className={`${cellPad} text-right whitespace-nowrap text-gray-700`}>
-                                      {dueMonths > 0
-                                        ? `${dueMonths} ${dueMonths === 1 ? 'month' : 'months'}`
-                                        : pendingCount > 0
-                                          ? '< 1 month'
-                                          : '—'}
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                            </React.Fragment>
-                          );
-                        })}
+                            {/* Floor Rows */}
+                            {grp.rows.map((r: any, idx: number) => {
+                              const pendingCount = Number(r.Pending_Invoice_Count ?? r.Invoice_Count ?? 0);
+                              const dueMonths = Number(r.Due_Months || 0);
+                              return (
+                                <tr
+                                  key={`${pGrp.purposeKey}-${r.Ownership_ID}-${r.PropertyID}-${idx}`}
+                                  className="border-b border-[#E8E1D4]/80 break-inside-avoid"
+                                >
+                                  <td className={`${cellPad} font-mono text-gray-700 whitespace-nowrap`}>
+                                    {r.Ownership_ID}
+                                  </td>
+                                  <td className={`${cellPad} whitespace-nowrap`}>
+                                    <span className="font-bold text-[#536B4D] print:text-[#29352D]">
+                                      {r.Flat_No || '—'}
+                                    </span>
+                                  </td>
+                                  <td className={`${cellPad} font-medium text-[#29352D]`}>
+                                    {r.Owner_Name || r.OwnerID || '—'}
+                                  </td>
+                                  <td className={`${cellPad} whitespace-nowrap text-gray-600`}>
+                                    {formatDateDisplay(r.Ownership_Start_Date, '—')} to{' '}
+                                    {formatDateDisplay(r.Ownership_End_Date, 'Current')}
+                                  </td>
+                                  <td className={`${cellPad} text-right font-bold text-red-700 whitespace-nowrap`}>
+                                    {formatINR(r.Outstanding)}
+                                  </td>
+                                  <td className={`${cellPad} text-right whitespace-nowrap text-gray-700`}>
+                                    {dueMonths > 0
+                                      ? `${dueMonths} ${dueMonths === 1 ? 'month' : 'months'}`
+                                      : pendingCount > 0
+                                        ? '< 1 month'
+                                        : '—'}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </React.Fragment>
+                        ))}
 
                         {/* Purpose Subtotal Row when multiple purposes exist */}
                         {hasMultiplePurposes && (
@@ -444,7 +443,6 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
                             <td colSpan={4} className={`${cellPad} text-right`}>
                               {pGrp.purposeLabel} Subtotal ({pGrp.ownershipCount} ownership{pGrp.ownershipCount === 1 ? '' : 's'})
                             </td>
-                            <td className={`${cellPad} text-right`}>{pGrp.pendingInvoiceCount}</td>
                             <td className={`${cellPad} text-right text-red-700 whitespace-nowrap`}>
                               {formatINR(pGrp.totalOutstanding)}
                             </td>
@@ -459,7 +457,6 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
                       <td colSpan={4} className={`${cellPad} uppercase tracking-wide`}>
                         Grand Total ({effectivePurposeGroups.length} Purpose{effectivePurposeGroups.length === 1 ? '' : 's'} · {ownershipCount} Ownership{ownershipCount === 1 ? '' : 's'})
                       </td>
-                      <td className={`${cellPad} text-right`}>{totalPendingInvoices}</td>
                       <td className={`${cellPad} text-right text-red-700 whitespace-nowrap`}>
                         {formatINR(totalOutstanding)}
                       </td>

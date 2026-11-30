@@ -80,10 +80,25 @@ function createStaffHarness() {
       ['TXN-3', 'RCT-2026-11B', '20/11/2026', '103', 2200, 'Pending Verification'],
       ['TXN-4', 'RCT-2027-02', '2027-02-10', '104', 2400, 'Confirmed'],
     ],
+    'Expense Register': [
+      ['Expense_ID', 'Voucher_No', 'Payment_Date', 'Expense_Category', 'Payee_Name', 'Particulars', 'Payment_Amount', 'Payment_Mode', 'Bank_Account', 'Expense_Status'],
+      ['EXP-1', 'VCH-2025-11', '2025-11-12', 'Repairs', 'Ramesh Plumber', 'Pump repair', 900, 'Cash', 'BANK-1', 'Paid'],
+      ['EXP-2', 'VCH-2026-11A', '2026-11-15', 'Security', 'Apex Guards', 'November security bill', 4500, 'NEFT', 'BANK-1', 'Paid'],
+      ['EXP-3', 'VCH-2026-11B', '', 'Electricity', 'CESC', 'Pending bill', 2100, 'NEFT', 'BANK-1', 'Pending Approval'],
+    ],
+    'Bill Wise Details': [
+      ['Allocation_ID', 'Transaction_ID', 'InvoiceID', 'Invoice_Number', 'PropertyID', 'Ownership_ID', 'Allocation_Date', 'Invoice_Amount', 'Outstanding_Before', 'Allocated_Amount', 'Outstanding_After'],
+      ['AL-1', 'TXN-1', 'INV-1', 'INV-2025-11', 'P-101', 'OSH-101', '2025-11-15', 1500, 1500, 1500, 0],
+      ['AL-2', 'TXN-2', 'INV-3', 'INV-2026-11A', 'P-102', 'OSH-102', '2026-11-18', 2000, 2000, 2000, 0],
+      ['AL-3', 'TXN-4', 'INV-5', 'INV-2027-02', 'P-104', 'OSH-104', '2027-02-10', 2400, 2400, 2400, 0],
+    ],
     'Role_Permission': [
       ['Permission_ID', 'Role', 'Module_Name', 'Can_View', 'Can_Create', 'Can_Edit', 'Can_Delete', 'Can_Approve', 'Can_Print_Export'],
       ['P1', 'Admin', 'Maintenance & Invoices', true, true, true, true, true, true],
       ['P2', 'Admin', 'Payments', true, true, true, true, true, true],
+      ['P3', 'Admin', 'Expenses', true, true, true, true, true, true],
+      ['P4', 'Admin', 'Bill Wise Details', true, true, true, true, true, true],
+      ['P5', 'Admin', 'Reports', true, true, true, true, true, true],
     ],
   };
 
@@ -195,4 +210,70 @@ test('getModuleData_ filters receipts strictly by Financial Year and Month on Da
   }));
   assert.equal(aug2026.pagination.total, 0);
   assert.deepEqual(aug2026.data, []);
+});
+
+test('getModuleData_ filters expenses by Payment_Date and supports status-only pending query', () => {
+  const { sandbox, session } = createStaffHarness();
+
+  const nov2026 = JSON.parse(sandbox.getModuleData_(session, {
+    module: 'expenses',
+    fyId: 'FY-2026-27',
+    month: 11,
+    page: 1,
+    limit: 50,
+  }));
+  assert.equal(nov2026.pagination.total, 1);
+  assert.equal(nov2026.data[0].Expense_ID, 'EXP-2');
+
+  const pendingOnly = JSON.parse(sandbox.getModuleData_(session, {
+    module: 'expenses',
+    status: 'Pending Approval',
+    page: 1,
+    limit: 50,
+  }));
+  assert.equal(pendingOnly.pagination.total, 1);
+  assert.equal(pendingOnly.data[0].Expense_ID, 'EXP-3');
+});
+
+test('getModuleData_ filters billWiseDetails strictly by Allocation_Date for selected FY and Month', () => {
+  const { sandbox, session } = createStaffHarness();
+
+  const nov2026 = JSON.parse(sandbox.getModuleData_(session, {
+    module: 'billWiseDetails',
+    fyId: 'FY-2026-27',
+    month: 11,
+    page: 1,
+    limit: 50,
+  }));
+  assert.equal(nov2026.pagination.total, 1);
+  assert.equal(nov2026.data[0].Allocation_ID, 'AL-2');
+
+  const feb2027 = JSON.parse(sandbox.getModuleData_(session, {
+    module: 'billWiseDetails',
+    fyId: 'FY-2026-27',
+    month: 2,
+    page: 1,
+    limit: 50,
+  }));
+  assert.equal(feb2027.pagination.total, 1);
+  assert.equal(feb2027.data[0].Allocation_ID, 'AL-3');
+});
+
+test('getReports_ receiptPayment returns enriched Invoice_Period on receipts and Particulars on expenses', () => {
+  const { sandbox, session } = createStaffHarness();
+  const invSheet = sandbox.SpreadsheetApp.openById(session.databaseId).getSheetByName('Invoice_Register');
+  // Append an invoice with explicit Bill_Period_From and Bill_Period_To for INV-3
+  invSheet.appendRow(['INV-3B', 'INV-2026-11A', '2026-11-15', '102', 2000, 'Paid']);
+  const origInv = sandbox.SpreadsheetApp.openById(session.databaseId);
+  // Test expense Particulars presence in receiptPayment response
+  const res = JSON.parse(sandbox.getReports_(session, {
+    reportType: 'receiptPayment',
+    fromDate: '2026-11-01',
+    toDate: '2026-11-30',
+  }));
+  assert.equal(res.status, 'success');
+  assert.equal(res.data.expenses.length, 1);
+  assert.equal(res.data.expenses[0].Particulars, 'November security bill');
+  assert.equal(res.data.receipts.length, 1);
+  assert.ok('Invoice_Period' in res.data.receipts[0]);
 });

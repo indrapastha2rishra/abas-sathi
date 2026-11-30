@@ -11,6 +11,11 @@ import {
   OwnershipOutstandingPrintModal,
   OwnershipPurposePrintGroup,
 } from '../modals/OwnershipOutstandingPrintModal';
+import { MonthlyReceiptPaymentPrintModal } from '../modals/MonthlyReceiptPaymentPrintModal';
+import {
+  buildMonthlyPaymentStatementRows,
+  buildMonthlyReceiptStatementRows,
+} from '../../utils/monthlyReceiptPaymentHelpers';
 import { useApp } from '../../context/AppContext';
 import { formatDateDisplay, formatDateTimeDisplay, formatMonthYearDisplay } from '../../utils/dateFormat';
 import { readFundBalanceCache, writeFundBalanceCache } from '../../utils/localDataCache';
@@ -92,6 +97,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
   const [balanceSheetReport, setBalanceSheetReport] = useState<any>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [showOwnershipPrintModal, setShowOwnershipPrintModal] = useState(false);
+  const [showMonthlyPrintModal, setShowMonthlyPrintModal] = useState(false);
 
   const sessionInfo = useMemo(() => {
     try {
@@ -248,6 +254,21 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
     }
     return Array.isArray(serverReport?.data?.expenses) ? serverReport.data.expenses : [];
   }, [monthlyClientSummary.monthExpenses, expenses.length, serverReport]);
+
+  const monthlyReceiptRows = useMemo(
+    () =>
+      buildMonthlyReceiptStatementRows({
+        receipts: effectiveMonthReceipts,
+        billAllocations,
+        invoices,
+      }),
+    [effectiveMonthReceipts, billAllocations, invoices]
+  );
+
+  const monthlyPaymentRows = useMemo(
+    () => buildMonthlyPaymentStatementRows(effectiveMonthExpenses),
+    [effectiveMonthExpenses]
+  );
 
   const totalMonthInflow = useMemo(
     () =>
@@ -782,8 +803,9 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
               </p>
             </div>
 
-            <div className="flex items-center gap-2 no-print">
+            <div className="flex flex-wrap items-center gap-2 no-print">
               <select
+                aria-label="Report Month"
                 value={selectedMonth}
                 onChange={(e) => setSelectedMonth(e.target.value)}
                 className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-bold text-[#29352D]"
@@ -794,6 +816,15 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                   </option>
                 ))}
               </select>
+
+              <button
+                type="button"
+                onClick={() => setShowMonthlyPrintModal(true)}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#E8E1D4] bg-white text-[#29352D] text-xs font-bold hover:bg-[#F7F4EC] transition-colors cursor-pointer"
+              >
+                <Printer className="h-4 w-4 text-[#536B4D]" />
+                <span>Print/Download PDF</span>
+              </button>
 
               <button
                 onClick={() => {
@@ -807,22 +838,26 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                     ['Net Cash Movement', (totalMonthInflow - totalMonthOutflow).toFixed(2)],
                     ['Closing Balance', closingBank.toFixed(2)],
                     [],
-                    ['Type', 'Date', 'Ref / Voucher', 'Particulars', 'Mode', 'Amount (INR)'],
-                    ...effectiveMonthReceipts.map((r: any) => [
+                    ['Type', 'Date', 'Ref / Voucher', 'Owner / Category', 'Flat / Payee', 'Invoice Period / Particulars', 'Mode', 'Amount (INR)'],
+                    ...monthlyReceiptRows.map((r) => [
                       'Receipt',
-                      formatDateDisplay(r.Date_Of_Received),
-                      String(r.Receipt_Number || r.Transaction_ID || ''),
-                      `Flat ${r.Flat_No || ''} - ${r.Owner_Name || 'Resident'}`,
-                      String(r.Received_Mode || ''),
-                      toReportAmount(r.Received_Amount).toFixed(2),
+                      formatDateDisplay(r.dateOfReceived),
+                      r.receiptNumber,
+                      r.ownerName,
+                      r.flatNo,
+                      r.invoicePeriod,
+                      r.receivedMode,
+                      r.receivedAmount.toFixed(2),
                     ]),
-                    ...effectiveMonthExpenses.map((e: any) => [
+                    ...monthlyPaymentRows.map((p) => [
                       'Payment',
-                      formatDateDisplay(e.Payment_Date),
-                      String(e.Voucher_No || e.Expense_ID || ''),
-                      `${e.Expense_Category || 'Expense'} - ${e.Payee_Name || ''}`,
-                      String(e.Payment_Mode || ''),
-                      toReportAmount(e.Payment_Amount).toFixed(2),
+                      formatDateDisplay(p.paymentDate),
+                      p.voucherNo,
+                      p.expenseCategory,
+                      p.payeeName,
+                      p.particulars,
+                      p.paymentMode,
+                      p.paymentAmount.toFixed(2),
                     ]),
                   ];
                   handleExportCSV(`Receipt_Payment_${formatMonthYearDisplay(selectedMonth)}`, rows);
@@ -842,11 +877,11 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
               <strong className="block text-base text-[#29352D] mt-1">{formatINR(computedOpeningAtMonthStart)}</strong>
             </div>
             <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3.5">
-              <span className="text-emerald-800">Confirmed Receipts ({effectiveMonthReceipts.length})</span>
+              <span className="text-emerald-800">Confirmed Receipts ({monthlyReceiptRows.length})</span>
               <strong className="block text-base text-emerald-900 mt-1">{formatINR(totalMonthInflow)}</strong>
             </div>
             <div className="rounded-xl bg-red-50 border border-red-200 p-3.5">
-              <span className="text-red-800">Paid Expenses ({effectiveMonthExpenses.length})</span>
+              <span className="text-red-800">Paid Expenses ({monthlyPaymentRows.length})</span>
               <strong className="block text-base text-red-900 mt-1">{formatINR(totalMonthOutflow)}</strong>
             </div>
             <div className="rounded-xl bg-[#536B4D]/10 border border-[#536B4D]/30 p-3.5">
@@ -856,7 +891,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
           </div>
 
           {/* Two-Column T-Account Layout */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
             {/* Receipts Column */}
             <div className="rounded-xl border border-[#E8E1D4] overflow-hidden flex flex-col justify-between">
               <div>
@@ -864,30 +899,42 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                   <span>RECEIPTS (INFLOWS)</span>
                   <span>AMOUNT (₹)</span>
                 </div>
-                <div className="p-4 space-y-2 text-xs divide-y divide-[#E8E1D4]">
-                  <div className="flex justify-between font-bold text-[#536B4D] pb-2">
-                    <span>To Opening Bank & Cash Balance:</span>
-                    <span>{formatINR(computedOpeningAtMonthStart)}</span>
-                  </div>
-                  {effectiveMonthReceipts.map((r: any, idx: number) => {
-                    const ownerShort = String(r.Owner_Name || 'Resident').trim().split(/\s+/)[0] || 'Resident';
-                    return (
-                      <div key={r.Transaction_ID || idx} className="flex justify-between items-start gap-2 py-1.5">
-                        <div>
-                          <span className="font-medium block">
-                            Flat {r.Flat_No || r.PropertyID || '—'} — {ownerShort}
-                          </span>
-                          <span className="text-[11px] text-gray-500">
-                            {formatDateDisplay(r.Date_Of_Received, '—')} • {r.Receipt_Number || r.Transaction_ID} • {r.Received_Mode || '—'}
-                          </span>
-                        </div>
-                        <span className="font-semibold whitespace-nowrap">{formatINR(r.Received_Amount)}</span>
-                      </div>
-                    );
-                  })}
-                  {effectiveMonthReceipts.length === 0 && (
-                    <div className="py-3 text-gray-400 italic">No confirmed cash receipts in {formatMonthYearDisplay(selectedMonth)}.</div>
-                  )}
+                <div className="px-4 py-2.5 bg-[#F7F4EC]/70 border-b border-[#E8E1D4] flex justify-between text-xs font-bold text-[#536B4D]">
+                  <span>To Opening Bank & Cash Balance:</span>
+                  <span>{formatINR(computedOpeningAtMonthStart)}</span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-[#F7F4EC] text-[#29352D] border-b border-[#E8E1D4]">
+                      <tr>
+                        <th className="px-3 py-2 font-bold">Owner Name</th>
+                        <th className="px-3 py-2 font-bold whitespace-nowrap">Flat No</th>
+                        <th className="px-3 py-2 font-bold whitespace-nowrap">Date</th>
+                        <th className="px-3 py-2 font-bold">Invoice Period</th>
+                        <th className="px-3 py-2 font-bold whitespace-nowrap">Mode</th>
+                        <th className="px-3 py-2 font-bold text-right whitespace-nowrap">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E8E1D4]">
+                      {monthlyReceiptRows.map((row, idx) => (
+                        <tr key={row.transactionId || idx} className="hover:bg-neutral-50">
+                          <td className="px-3 py-2 font-medium text-[#29352D]">{row.ownerName}</td>
+                          <td className="px-3 py-2 font-bold text-[#536B4D] whitespace-nowrap">{row.flatNo}</td>
+                          <td className="px-3 py-2 whitespace-nowrap text-gray-600">{formatDateDisplay(row.dateOfReceived, '—')}</td>
+                          <td className="px-3 py-2 text-gray-600">{row.invoicePeriod}</td>
+                          <td className="px-3 py-2 whitespace-nowrap font-mono text-[11px]">{row.receivedMode}</td>
+                          <td className="px-3 py-2 text-right font-semibold whitespace-nowrap">{formatINR(row.receivedAmount)}</td>
+                        </tr>
+                      ))}
+                      {monthlyReceiptRows.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="px-3 py-4 text-center text-gray-400 italic">
+                            No confirmed cash receipts in {formatMonthYearDisplay(selectedMonth)}.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
                 </div>
               </div>
               <div className="bg-[#F7F4EC] px-4 py-3 border-t border-[#E8E1D4] flex justify-between items-center text-xs font-bold">
@@ -903,25 +950,42 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                   <span>PAYMENTS (OUTFLOWS)</span>
                   <span>AMOUNT (₹)</span>
                 </div>
-                <div className="p-4 space-y-2 text-xs divide-y divide-[#E8E1D4]">
-                  {effectiveMonthExpenses.map((e: any, idx: number) => (
-                    <div key={e.Expense_ID || idx} className="flex justify-between items-start gap-2 py-1.5">
-                      <div>
-                        <span className="font-semibold block">{e.Expense_Category || 'Expense'}</span>
-                        <span className="text-[11px] text-gray-500">
-                          {formatDateDisplay(e.Payment_Date, '—')} • {e.Payee_Name || '—'} • {e.Voucher_No || e.Expense_ID || ''}
-                        </span>
-                      </div>
-                      <span className="font-semibold whitespace-nowrap">{formatINR(e.Payment_Amount)}</span>
-                    </div>
-                  ))}
-                  {effectiveMonthExpenses.length === 0 && (
-                    <div className="py-3 text-gray-400 italic">No paid expenses disbursed in {formatMonthYearDisplay(selectedMonth)}.</div>
-                  )}
-                  <div className="flex justify-between font-bold text-emerald-800 pt-2">
-                    <span>By Closing Fund Balance (c/d):</span>
-                    <span>{formatINR(closingBank)}</span>
-                  </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-[#F7F4EC] text-[#29352D] border-b border-[#E8E1D4]">
+                      <tr>
+                        <th className="px-3 py-2 font-bold">Expense Category</th>
+                        <th className="px-3 py-2 font-bold whitespace-nowrap">Payment Date</th>
+                        <th className="px-3 py-2 font-bold">Payee Name</th>
+                        <th className="px-3 py-2 font-bold">Particulars</th>
+                        <th className="px-3 py-2 font-bold whitespace-nowrap">Mode</th>
+                        <th className="px-3 py-2 font-bold text-right whitespace-nowrap">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E8E1D4]">
+                      {monthlyPaymentRows.map((row, idx) => (
+                        <tr key={row.expenseId || idx} className="hover:bg-neutral-50">
+                          <td className="px-3 py-2 font-semibold text-[#536B4D]">{row.expenseCategory}</td>
+                          <td className="px-3 py-2 whitespace-nowrap text-gray-600">{formatDateDisplay(row.paymentDate, '—')}</td>
+                          <td className="px-3 py-2 font-medium text-[#29352D]">{row.payeeName}</td>
+                          <td className="px-3 py-2 text-gray-600">{row.particulars}</td>
+                          <td className="px-3 py-2 whitespace-nowrap font-mono text-[11px]">{row.paymentMode}</td>
+                          <td className="px-3 py-2 text-right font-semibold whitespace-nowrap">{formatINR(row.paymentAmount)}</td>
+                        </tr>
+                      ))}
+                      {monthlyPaymentRows.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="px-3 py-4 text-center text-gray-400 italic">
+                            No paid expenses disbursed in {formatMonthYearDisplay(selectedMonth)}.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="px-4 py-2.5 bg-emerald-50/60 border-t border-[#E8E1D4] flex justify-between text-xs font-bold text-emerald-800">
+                  <span>By Closing Fund Balance (c/d):</span>
+                  <span>{formatINR(closingBank)}</span>
                 </div>
               </div>
               <div className="bg-[#F7F4EC] px-4 py-3 border-t border-[#E8E1D4] flex justify-between items-center text-xs font-bold">
@@ -1811,6 +1875,25 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
         societyName={societySettings.societyName || t.apartmentName}
         societyAddress={societySettings.societyAddress}
         societyRegistrationNo={societySettings.societyRegistrationNo}
+      />
+      <MonthlyReceiptPaymentPrintModal
+        isOpen={showMonthlyPrintModal}
+        onClose={() => setShowMonthlyPrintModal(false)}
+        societyName={societySettings.societyName || t.apartmentName}
+        societyAddress={societySettings.societyAddress}
+        societyRegistrationNo={societySettings.societyRegistrationNo}
+        periodLabel={monthPeriodLabel}
+        openingBalance={computedOpeningAtMonthStart}
+        openingSource={openingBankSource}
+        totalReceipts={totalMonthInflow}
+        totalPayments={totalMonthOutflow}
+        closingBalance={closingBank}
+        receiptRows={monthlyReceiptRows}
+        paymentRows={monthlyPaymentRows}
+        printedDate={(() => {
+          const d = new Date();
+          return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        })()}
       />
     </div>
   );

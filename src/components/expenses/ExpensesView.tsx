@@ -3,21 +3,30 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { formatDateDisplay } from '../../utils/dateFormat';
 import { summarizePaidExpenses } from '../../utils/calculations';
 import { toInvoiceAmount } from '../../utils/invoiceOutstanding';
 import {
+  MONTH_OPTIONS,
+  buildFinancialYearOptions,
+  getMonthLabel,
+  resolveDefaultFinancialYearId,
+  resolveDefaultMonth,
+  resolveEffectiveMonthRangeInFY,
+} from '../../utils/registerPeriodFilter';
+import {
   TrendingDown,
   PlusCircle,
   Search,
-  Filter,
   CheckCircle2,
-  Printer,
   Calendar,
   AlertCircle,
-  FileText,
+  RotateCcw,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
 } from 'lucide-react';
 import { ExpenseRegister, PaymentMode } from '../../types/database';
 
@@ -27,9 +36,11 @@ interface Props {
 
 export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
   const {
-    expenses,
     expenseCategories,
     bankAccounts,
+    financialYears,
+    periodDataRevision,
+    fetchModulePeriodPage,
     addExpense,
     approveExpense,
     markExpensePaid,
@@ -62,6 +73,135 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
   };
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
+
+  // Financial Year & Month filtering state for Expense Register
+  const fyOptions = useMemo(() => buildFinancialYearOptions(financialYears), [financialYears]);
+  const defaultFyId = useMemo(() => resolveDefaultFinancialYearId(fyOptions), [fyOptions]);
+  const defaultMonth = useMemo(() => resolveDefaultMonth(), []);
+  const [selectedFyId, setSelectedFyId] = useState<string>(() => resolveDefaultFinancialYearId(buildFinancialYearOptions(financialYears)));
+  const [selectedMonth, setSelectedMonth] = useState<number>(() => resolveDefaultMonth());
+  const [registerPage, setRegisterPage] = useState<number>(1);
+  const registerLimit = 50;
+  const [registerExpenses, setRegisterExpenses] = useState<ExpenseRegister[]>([]);
+  const [registerTotal, setRegisterTotal] = useState<number>(0);
+  const [registerTotalPages, setRegisterTotalPages] = useState<number>(0);
+  const [registerLoading, setRegisterLoading] = useState<boolean>(false);
+  const [registerError, setRegisterError] = useState<string>('');
+  const [pendingExpenses, setPendingExpenses] = useState<ExpenseRegister[]>([]);
+  const [pendingLoading, setPendingLoading] = useState<boolean>(false);
+  const [manualReloadTick, setManualReloadTick] = useState<number>(0);
+  const forceNextFetchRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!fyOptions.some((opt) => opt.fyId === selectedFyId)) {
+      setSelectedFyId(defaultFyId);
+    }
+  }, [fyOptions, selectedFyId, defaultFyId]);
+
+  const activeFyOption = useMemo(
+    () => fyOptions.find((opt) => opt.fyId === selectedFyId) || fyOptions[0],
+    [fyOptions, selectedFyId]
+  );
+
+  const effectivePeriodRange = useMemo(
+    () => resolveEffectiveMonthRangeInFY(activeFyOption?.startDate || '', activeFyOption?.endDate || '', selectedMonth),
+    [activeFyOption?.startDate, activeFyOption?.endDate, selectedMonth]
+  );
+
+  const activeFyIdRef = useRef(activeFyOption?.fyId || '');
+  activeFyIdRef.current = activeFyOption?.fyId || '';
+
+  useEffect(() => {
+    if (activeSubTab !== 'register' || !activeFyOption) return;
+    let cancelled = false;
+    const forceRefresh = forceNextFetchRef.current;
+    forceNextFetchRef.current = false;
+    setRegisterLoading(true);
+    setRegisterError('');
+
+    fetchModulePeriodPage<ExpenseRegister>({
+      module: 'expenses',
+      fyId: activeFyIdRef.current,
+      fromDate: effectivePeriodRange.fromDate,
+      toDate: effectivePeriodRange.toDate,
+      month: selectedMonth,
+      page: registerPage,
+      limit: registerLimit,
+      forceRefresh,
+    })
+      .then((res) => {
+        if (cancelled) return;
+        setRegisterExpenses(Array.isArray(res.data) ? res.data : []);
+        setRegisterTotal(Number(res.pagination?.total || 0));
+        setRegisterTotalPages(Number(res.pagination?.totalPages || 0));
+      })
+      .catch((err: any) => {
+        if (cancelled) return;
+        setRegisterExpenses([]);
+        setRegisterTotal(0);
+        setRegisterTotalPages(0);
+        setRegisterError(err?.message || 'Unable to load expenses for the selected period.');
+      })
+      .finally(() => {
+        if (!cancelled) setRegisterLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeSubTab,
+    effectivePeriodRange.fromDate,
+    effectivePeriodRange.toDate,
+    selectedMonth,
+    registerPage,
+    periodDataRevision,
+    manualReloadTick,
+  ]);
+
+  const canApproveExpenses = hasPermission('Expenses', 'Can_Approve');
+
+  useEffect(() => {
+    if (!canApproveExpenses && activeSubTab !== 'pending') return;
+    let cancelled = false;
+    setPendingLoading(true);
+    fetchModulePeriodPage<ExpenseRegister>({
+      module: 'expenses',
+      status: 'Pending Approval',
+      page: 1,
+      limit: 200,
+    })
+      .then((res) => {
+        if (!cancelled) setPendingExpenses(Array.isArray(res.data) ? res.data : []);
+      })
+      .catch(() => {
+        if (!cancelled) setPendingExpenses([]);
+      })
+      .finally(() => {
+        if (!cancelled) setPendingLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canApproveExpenses, activeSubTab, periodDataRevision, manualReloadTick]);
+
+  const handleFyChange = (nextFyId: string) => {
+    setSelectedFyId(nextFyId);
+    setRegisterPage(1);
+  };
+
+  const handleMonthChange = (nextMonth: number) => {
+    setSelectedMonth(nextMonth);
+    setRegisterPage(1);
+  };
+
+  const handleResetPeriodFilter = () => {
+    setSelectedFyId(defaultFyId);
+    setSelectedMonth(defaultMonth);
+    setSearchTerm('');
+    setCategoryFilter('All');
+    setRegisterPage(1);
+  };
 
   // Form State
   const [category, setCategory] = useState(expenseCategories[0]?.Category_Name || 'Security');
@@ -122,11 +262,15 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
     finally { setSavingExpense(false); }
   };
 
-  const filteredExpenses = expenses.filter((exp) => {
+  const activeSourceExpenses = activeSubTab === 'pending' ? pendingExpenses : registerExpenses;
+
+  const filteredExpenses = activeSourceExpenses.filter((exp) => {
+    const q = searchTerm.trim().toLowerCase();
     const matchesSearch =
-      String(exp.Voucher_No || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-      String(exp.Payee_Name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-      String(exp.Particulars || '').toLowerCase().includes(searchTerm.toLowerCase());
+      !q ||
+      String(exp.Voucher_No || '').toLowerCase().includes(q) ||
+      String(exp.Payee_Name || '').toLowerCase().includes(q) ||
+      String(exp.Particulars || '').toLowerCase().includes(q);
 
     const matchesCat = categoryFilter === 'All' || exp.Expense_Category === categoryFilter;
 
@@ -137,7 +281,8 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
     return matchesSearch && matchesCat;
   });
 
-  const { total: totalPaidExpenses } = summarizePaidExpenses(expenses);
+  const { total: totalPaidExpenses } = summarizePaidExpenses(registerExpenses);
+  const activeTableLoading = activeSubTab === 'pending' ? pendingLoading : registerLoading;
 
   return (
     <div className="space-y-6">
@@ -160,7 +305,7 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
               activeSubTab === 'register' ? 'bg-white text-[#536B4D] shadow-xs' : 'text-[#29352D]/70'
             }`}
           >
-            Expense Register ({expenses.length})
+            {activeSubTab === 'register' ? `Expense Register (${registerTotal})` : 'Expense Register'}
           </button>
           {hasPermission('Expenses','Can_Create') && <button
             onClick={() => handleSelectSubTab('add')}
@@ -179,13 +324,13 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
           >
             Categories Master ({expenseCategories.length})
           </button>}
-          {hasPermission('Expenses','Can_Approve') && <button
+          {canApproveExpenses && <button
             onClick={() => handleSelectSubTab('pending')}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
               activeSubTab === 'pending' ? 'bg-white text-amber-700 shadow-xs' : 'text-[#29352D]/70'
             }`}
           >
-            Pending Approvals ({expenses.filter((e) => e.Expense_Status === 'Pending Approval').length})
+            Pending Approvals ({pendingExpenses.length})
           </button>}
         </div>
       </div>
@@ -193,6 +338,96 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
       {/* SUBTAB 1 & 4: EXPENSE REGISTER */}
       {(activeSubTab === 'register' || activeSubTab === 'pending') && (
         <div className="space-y-4">
+          {/* Financial Year & Month Period Filter Bar */}
+          {activeSubTab === 'register' && (
+            <div className="bg-white p-4 rounded-2xl border border-[#E8E1D4] shadow-2xs space-y-3">
+              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap items-end gap-3 flex-1">
+                  <div className="min-w-[170px]">
+                    <label htmlFor="expense-fy-filter" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
+                      Financial Year
+                    </label>
+                    <div className="relative">
+                      <Calendar className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-[#536B4D]" />
+                      <select
+                        id="expense-fy-filter"
+                        aria-label="Financial Year"
+                        value={activeFyOption?.fyId || ''}
+                        onChange={(e) => handleFyChange(e.target.value)}
+                        className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] pl-8 pr-3 py-2 text-xs font-semibold text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
+                      >
+                        {fyOptions.map((fy) => (
+                          <option key={fy.fyId} value={fy.fyId}>
+                            {fy.label}{fy.isCurrent ? ' (Current)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="min-w-[170px]">
+                    <label htmlFor="expense-month-filter" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
+                      Month
+                    </label>
+                    <select
+                      id="expense-month-filter"
+                      aria-label="Month"
+                      value={selectedMonth}
+                      onChange={(e) => handleMonthChange(Number(e.target.value))}
+                      className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-semibold text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
+                    >
+                      {MONTH_OPTIONS.map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleResetPeriodFilter}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3.5 py-2 text-xs font-semibold text-[#29352D] hover:bg-[#EFE9DC] transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5 text-[#536B4D]" />
+                    <span>Reset Filter</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4] px-3 py-1.5 text-[#29352D] font-medium">
+                    <span className="text-gray-500">Period:</span>
+                    <strong className="text-[#536B4D]">{getMonthLabel(selectedMonth)}</strong>
+                    <span className="text-gray-400">•</span>
+                    <strong>FY {activeFyOption?.label || '—'}</strong>
+                  </span>
+                  {registerLoading && (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#536B4D]">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Loading...</span>
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {registerError && (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>{registerError}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => { forceNextFetchRef.current = true; setManualReloadTick((n) => n + 1); }}
+                    className="font-semibold underline cursor-pointer shrink-0"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Filter & Summary Card */}
           <div className="flex flex-col sm:flex-row gap-3 items-center justify-between bg-white p-4 rounded-2xl border border-[#E8E1D4] shadow-2xs">
             <div className="relative w-full sm:w-80">
@@ -206,8 +441,9 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
               />
             </div>
 
-            <div className="flex items-center gap-3 w-full sm:w-auto">
+            <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
               <select
+                aria-label="Category Filter"
                 value={categoryFilter}
                 onChange={(e) => setCategoryFilter(e.target.value)}
                 className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-medium text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
@@ -221,7 +457,9 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
               </select>
 
               <div className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800 shrink-0">
-                Total Realized: ₹{totalPaidExpenses.toLocaleString('en-IN')}
+                {activeSubTab === 'pending'
+                  ? `Pending Approvals: ${pendingExpenses.length}`
+                  : `Total Realized: ₹${totalPaidExpenses.toLocaleString('en-IN')}`}
               </div>
             </div>
           </div>
@@ -278,7 +516,7 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                           </button>
                         ) : exp.Expense_Status === 'Approved' && hasPermission('Expenses','Can_Edit') ? (
                           <button
-                            onClick={async () => { try { await markExpensePaid(exp.Expense_ID); } catch (error:any) { window.alert(error?.message || 'Expense payment failed.'); } }}
+                            onClick={async () => { try { await markExpensePaid(exp.Expense_ID, exp); } catch (error:any) { window.alert(error?.message || 'Expense payment failed.'); } }}
                             className="px-2.5 py-1 rounded-lg bg-[#536B4D] text-white font-bold text-[11px] hover:bg-[#3F523A] cursor-pointer shadow-2xs"
                           >
                             Mark Paid
@@ -294,16 +532,69 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                       </td>
                     </tr>
                   ))}
-                  {filteredExpenses.length === 0 && (
+                  {activeTableLoading && filteredExpenses.length === 0 && (
+                    <tr>
+                      <td colSpan={9} className="p-8 text-center text-[#536B4D]">
+                        <div className="inline-flex items-center gap-2 font-medium">
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          <span>
+                            {activeSubTab === 'pending'
+                              ? 'Loading pending expense approvals...'
+                              : `Loading expenses for ${getMonthLabel(selectedMonth)} (FY ${activeFyOption?.label || '—'})...`}
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                  {!activeTableLoading && filteredExpenses.length === 0 && (
                     <tr>
                       <td colSpan={9} className="p-8 text-center text-gray-500 italic">
-                        No expenses found for this filter.
+                        {activeSubTab === 'pending'
+                          ? (pendingExpenses.length === 0
+                              ? 'No pending expense approvals.'
+                              : 'No pending approvals matching your search or category filter.')
+                          : (registerExpenses.length === 0
+                              ? 'No records found for the selected period'
+                              : 'No records found for the selected period matching your search or category filter.')}
                       </td>
                     </tr>
                   )}
                 </tbody>
               </table>
             </div>
+            {activeSubTab === 'register' && registerTotal > 0 && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 border-t border-[#E8E1D4] bg-[#F7F4EC] text-xs text-[#29352D]">
+                <span>
+                  Showing {(registerPage - 1) * registerLimit + 1}–{Math.min(registerPage * registerLimit, registerTotal)} of{' '}
+                  <strong>{registerTotal}</strong> records for {getMonthLabel(selectedMonth)} (FY {activeFyOption?.label || '—'})
+                </span>
+                {registerTotalPages > 1 && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={registerPage <= 1 || registerLoading}
+                      onClick={() => setRegisterPage((p) => Math.max(1, p - 1))}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#E8E1D4] bg-white px-2.5 py-1 font-semibold text-[#29352D] hover:bg-neutral-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                      <span>Prev</span>
+                    </button>
+                    <span className="font-semibold">
+                      Page {registerPage} of {registerTotalPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={registerPage >= registerTotalPages || registerLoading}
+                      onClick={() => setRegisterPage((p) => Math.min(registerTotalPages, p + 1))}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#E8E1D4] bg-white px-2.5 py-1 font-semibold text-[#29352D] hover:bg-neutral-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <span>Next</span>
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

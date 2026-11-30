@@ -33,7 +33,8 @@ import {
   canUseWhatsAppMessaging,
   resolveOwnerContactForRecord,
 } from '../../utils/whatsappHelpers';
-import { PaymentMode, FundInflowRegister } from '../../types/database';
+import { generateReceiptPdfFile } from '../../utils/pdfDocumentGenerator';
+import { BillWiseDetails, PaymentMode, FundInflowRegister } from '../../types/database';
 import { formatDateDisplay } from '../../utils/dateFormat';
 import {
   computeInvoiceOutstandingBills,
@@ -221,6 +222,105 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
     setReceiptSearch('');
     setReceiptStatusFilter('All');
     setRegisterPage(1);
+  };
+
+  // Financial Year & Month filtering state for Staff Bill-wise Details Register
+  const isStaffAllocationRegister = activeRole !== 'Resident' && subTab === 'allocation';
+  const [allocFyId, setAllocFyId] = useState<string>(() => resolveDefaultFinancialYearId(buildFinancialYearOptions(financialYears)));
+  const [allocMonth, setAllocMonth] = useState<number>(() => resolveDefaultMonth());
+  const [allocPage, setAllocPage] = useState<number>(1);
+  const allocLimit = 50;
+  const [allocRows, setAllocRows] = useState<BillWiseDetails[]>([]);
+  const [allocTotal, setAllocTotal] = useState<number>(0);
+  const [allocTotalPages, setAllocTotalPages] = useState<number>(0);
+  const [allocLoading, setAllocLoading] = useState<boolean>(false);
+  const [allocError, setAllocError] = useState<string>('');
+  const [allocSearch, setAllocSearch] = useState<string>('');
+  const [allocReloadTick, setAllocReloadTick] = useState<number>(0);
+  const forceNextAllocFetchRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!fyOptions.some((opt) => opt.fyId === allocFyId)) {
+      setAllocFyId(defaultFyId);
+    }
+  }, [fyOptions, allocFyId, defaultFyId]);
+
+  const activeAllocFyOption = useMemo(
+    () => fyOptions.find((opt) => opt.fyId === allocFyId) || fyOptions[0],
+    [fyOptions, allocFyId]
+  );
+
+  const effectiveAllocPeriodRange = useMemo(
+    () => resolveEffectiveMonthRangeInFY(activeAllocFyOption?.startDate || '', activeAllocFyOption?.endDate || '', allocMonth),
+    [activeAllocFyOption?.startDate, activeAllocFyOption?.endDate, allocMonth]
+  );
+
+  const activeAllocFyIdRef = useRef(activeAllocFyOption?.fyId || '');
+  activeAllocFyIdRef.current = activeAllocFyOption?.fyId || '';
+
+  useEffect(() => {
+    if (!isStaffAllocationRegister || !activeAllocFyOption) return;
+    let cancelled = false;
+    const forceRefresh = forceNextAllocFetchRef.current;
+    forceNextAllocFetchRef.current = false;
+    setAllocLoading(true);
+    setAllocError('');
+
+    fetchModulePeriodPage<BillWiseDetails>({
+      module: 'billWiseDetails',
+      fyId: activeAllocFyIdRef.current,
+      fromDate: effectiveAllocPeriodRange.fromDate,
+      toDate: effectiveAllocPeriodRange.toDate,
+      month: allocMonth,
+      page: allocPage,
+      limit: allocLimit,
+      forceRefresh,
+    })
+      .then((res) => {
+        if (cancelled) return;
+        setAllocRows(Array.isArray(res.data) ? res.data : []);
+        setAllocTotal(Number(res.pagination?.total || 0));
+        setAllocTotalPages(Number(res.pagination?.totalPages || 0));
+      })
+      .catch((err: any) => {
+        if (cancelled) return;
+        setAllocRows([]);
+        setAllocTotal(0);
+        setAllocTotalPages(0);
+        setAllocError(err?.message || 'Unable to load bill-wise allocations for the selected period.');
+      })
+      .finally(() => {
+        if (!cancelled) setAllocLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isStaffAllocationRegister,
+    effectiveAllocPeriodRange.fromDate,
+    effectiveAllocPeriodRange.toDate,
+    allocMonth,
+    allocPage,
+    periodDataRevision,
+    allocReloadTick,
+  ]);
+
+  const handleAllocFyChange = (nextFyId: string) => {
+    setAllocFyId(nextFyId);
+    setAllocPage(1);
+  };
+
+  const handleAllocMonthChange = (nextMonth: number) => {
+    setAllocMonth(nextMonth);
+    setAllocPage(1);
+  };
+
+  const handleResetAllocPeriodFilter = () => {
+    setAllocFyId(defaultFyId);
+    setAllocMonth(defaultMonth);
+    setAllocSearch('');
+    setAllocPage(1);
   };
 
   // Resident data is scoped to the authenticated flat/ownership in the UI; backend authorization enforces the same scope.
@@ -563,7 +663,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                     : 'text-[#29352D]/70 hover:text-[#29352D]'
                 }`}
               >
-                Bill Allocations ({billAllocations.length})
+                {isStaffAllocationRegister ? `Bill Allocations (${allocTotal})` : 'Bill Allocations'}
               </button>}
               <button
                 onClick={() => handleSelectSubTab('advances')}
@@ -1358,62 +1458,224 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
 
       {/* SUBTAB 3: BILL-WISE ALLOCATION REGISTER */}
       {subTab === 'allocation' && (() => {
-        const allocationsForView = activeRole === 'Resident' ? residentScopedAllocations : billAllocations;
+        const baseAllocations = activeRole === 'Resident' ? residentScopedAllocations : allocRows;
+        const aq = allocSearch.trim().toLowerCase();
+        const allocationsForView = baseAllocations.filter((a) => {
+          if (!aq) return true;
+          return (
+            String(a.Allocation_ID || '').toLowerCase().includes(aq) ||
+            String(a.Invoice_Number || '').toLowerCase().includes(aq) ||
+            String(a.PropertyID || '').toLowerCase().includes(aq) ||
+            String(a.Transaction_ID || '').toLowerCase().includes(aq)
+          );
+        });
         return (
-        <div className="rounded-2xl border border-[#E8E1D4] bg-white overflow-hidden shadow-2xs">
-          <div className="p-4 border-b border-[#E8E1D4] bg-[#F7F4EC]">
-            <h3 className="font-bold text-[#29352D] text-sm">
-              {activeRole === 'Resident' ? 'My Payment Allocations (Bill-wise)' : 'Bill-wise Details Register (Sheet G)'}
-            </h3>
-            <p className="text-xs text-gray-500">
-              {activeRole === 'Resident'
-                ? 'Confirmed invoice-wise payment allocations and remaining balances for your flat'
-                : 'Audit trail showing how payments are matched and applied to individual invoices'}
-            </p>
-          </div>
+        <div className="space-y-4">
+          {isStaffAllocationRegister && (
+            <div className="bg-white p-4 rounded-2xl border border-[#E8E1D4] shadow-2xs space-y-3">
+              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap items-end gap-3 flex-1">
+                  <div className="min-w-[170px]">
+                    <label htmlFor="alloc-fy-filter" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
+                      Financial Year
+                    </label>
+                    <div className="relative">
+                      <Calendar className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-[#536B4D]" />
+                      <select
+                        id="alloc-fy-filter"
+                        aria-label="Financial Year"
+                        value={activeAllocFyOption?.fyId || ''}
+                        onChange={(e) => handleAllocFyChange(e.target.value)}
+                        className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] pl-8 pr-3 py-2 text-xs font-semibold text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
+                      >
+                        {fyOptions.map((fy) => (
+                          <option key={fy.fyId} value={fy.fyId}>
+                            {fy.label}{fy.isCurrent ? ' (Current)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[#536B4D] text-white">
-                <tr>
-                  <th className="px-4 py-3 font-semibold">Allocation ID</th>
-                  <th className="px-4 py-3 font-semibold">Invoice No</th>
-                  <th className="px-4 py-3 font-semibold">Property ID</th>
-                  <th className="px-4 py-3 font-semibold">Allocation Date</th>
-                  <th className="px-4 py-3 font-semibold text-right">Invoice Amt</th>
-                  <th className="px-4 py-3 font-semibold text-right">O/S Before</th>
-                  <th className="px-4 py-3 font-semibold text-right text-emerald-200">Allocated Amount</th>
-                  <th className="px-4 py-3 font-semibold text-right">O/S After</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E8E1D4]">
-                {allocationsForView.map((a) => (
-                  <tr key={a.Allocation_ID} className="hover:bg-neutral-50 transition-colors">
-                    <td className="px-4 py-3 font-mono text-gray-500">{a.Allocation_ID}</td>
-                    <td className="px-4 py-3 font-bold text-[#29352D]">{a.Invoice_Number}</td>
-                    <td className="px-4 py-3 font-mono text-[#536B4D]">{a.PropertyID}</td>
-                    <td className="px-4 py-3 text-gray-600">{formatDateDisplay(a.Allocation_Date, '—')}</td>
-                    <td className="px-4 py-3 text-right">₹{fmtAmt(a.Invoice_Amount)}</td>
-                    <td className="px-4 py-3 text-right text-gray-500">₹{fmtAmt(a.Outstanding_Before)}</td>
-                    <td className="px-4 py-3 text-right font-bold text-emerald-700">
-                      +₹{fmtAmt(a.Allocated_Amount)}
-                    </td>
-                    <td className="px-4 py-3 text-right font-bold text-[#29352D]">
-                      ₹{fmtAmt(a.Outstanding_After)}
-                    </td>
-                  </tr>
-                ))}
-                {allocationsForView.length === 0 && (
+                  <div className="min-w-[170px]">
+                    <label htmlFor="alloc-month-filter" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
+                      Month
+                    </label>
+                    <select
+                      id="alloc-month-filter"
+                      aria-label="Month"
+                      value={allocMonth}
+                      onChange={(e) => handleAllocMonthChange(Number(e.target.value))}
+                      className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-semibold text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
+                    >
+                      {MONTH_OPTIONS.map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleResetAllocPeriodFilter}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3.5 py-2 text-xs font-semibold text-[#29352D] hover:bg-[#EFE9DC] transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5 text-[#536B4D]" />
+                    <span>Reset Filter</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4] px-3 py-1.5 text-[#29352D] font-medium">
+                    <span className="text-gray-500">Period:</span>
+                    <strong className="text-[#536B4D]">{getMonthLabel(allocMonth)}</strong>
+                    <span className="text-gray-400">•</span>
+                    <strong>FY {activeAllocFyOption?.label || '—'}</strong>
+                  </span>
+                  {allocLoading && (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#536B4D]">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Loading...</span>
+                    </span>
+                  )}
+                </div>
+              </div>
+              {allocError && (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>{allocError}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => { forceNextAllocFetchRef.current = true; setAllocReloadTick((n) => n + 1); }}
+                    className="font-semibold underline cursor-pointer shrink-0"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="rounded-2xl border border-[#E8E1D4] bg-white overflow-hidden shadow-2xs">
+            <div className="p-4 border-b border-[#E8E1D4] bg-[#F7F4EC] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="font-bold text-[#29352D] text-sm">
+                  {activeRole === 'Resident' ? 'My Payment Allocations (Bill-wise)' : 'Bill-wise Details Register (Sheet G)'}
+                </h3>
+                <p className="text-xs text-gray-500">
+                  {activeRole === 'Resident'
+                    ? 'Confirmed invoice-wise payment allocations and remaining balances for your flat'
+                    : 'Audit trail showing how payments are matched and applied to individual invoices'}
+                </p>
+              </div>
+              {isStaffAllocationRegister && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-gray-400" />
+                    <input
+                      type="text"
+                      placeholder="Search allocation, invoice, flat..."
+                      value={allocSearch}
+                      onChange={(e) => setAllocSearch(e.target.value)}
+                      className="rounded-xl border border-[#E8E1D4] bg-white pl-8 pr-3 py-1.5 text-xs text-[#29352D]"
+                    />
+                  </div>
+                  <span className="text-xs text-gray-500 font-medium">{allocTotal} Total Allocations</span>
+                </div>
+              )}
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#536B4D] text-white">
                   <tr>
-                    <td colSpan={8} className="px-4 py-8 text-center text-gray-500 italic">
-                      {activeRole === 'Resident'
-                        ? 'No payment records found.'
-                        : 'No bill-wise allocations recorded yet.'}
-                    </td>
+                    <th className="px-4 py-3 font-semibold">Allocation ID</th>
+                    <th className="px-4 py-3 font-semibold">Invoice No</th>
+                    <th className="px-4 py-3 font-semibold">Property ID</th>
+                    <th className="px-4 py-3 font-semibold">Allocation Date</th>
+                    <th className="px-4 py-3 font-semibold text-right">Invoice Amt</th>
+                    <th className="px-4 py-3 font-semibold text-right">O/S Before</th>
+                    <th className="px-4 py-3 font-semibold text-right text-emerald-200">Allocated Amount</th>
+                    <th className="px-4 py-3 font-semibold text-right">O/S After</th>
                   </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E8E1D4]">
+                  {allocationsForView.map((a) => (
+                    <tr key={a.Allocation_ID} className="hover:bg-neutral-50 transition-colors">
+                      <td className="px-4 py-3 font-mono text-gray-500">{a.Allocation_ID}</td>
+                      <td className="px-4 py-3 font-bold text-[#29352D]">{a.Invoice_Number}</td>
+                      <td className="px-4 py-3 font-mono text-[#536B4D]">{a.PropertyID}</td>
+                      <td className="px-4 py-3 text-gray-600">{formatDateDisplay(a.Allocation_Date, '—')}</td>
+                      <td className="px-4 py-3 text-right">₹{fmtAmt(a.Invoice_Amount)}</td>
+                      <td className="px-4 py-3 text-right text-gray-500">₹{fmtAmt(a.Outstanding_Before)}</td>
+                      <td className="px-4 py-3 text-right font-bold text-emerald-700">
+                        +₹{fmtAmt(a.Allocated_Amount)}
+                      </td>
+                      <td className="px-4 py-3 text-right font-bold text-[#29352D]">
+                        ₹{fmtAmt(a.Outstanding_After)}
+                      </td>
+                    </tr>
+                  ))}
+                  {isStaffAllocationRegister && allocLoading && allocationsForView.length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="px-4 py-8 text-center text-[#536B4D]">
+                        <div className="inline-flex items-center gap-2 font-medium">
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          <span>Loading bill-wise allocations for {getMonthLabel(allocMonth)} (FY {activeAllocFyOption?.label || '—'})...</span>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                  {!(isStaffAllocationRegister && allocLoading) && allocationsForView.length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="px-4 py-8 text-center text-gray-500 italic">
+                        {isStaffAllocationRegister
+                          ? (allocRows.length === 0
+                              ? 'No records found for the selected period'
+                              : 'No records found for the selected period matching your search.')
+                          : 'No payment records found.'}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            {isStaffAllocationRegister && allocTotal > 0 && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 border-t border-[#E8E1D4] bg-[#F7F4EC] text-xs text-[#29352D]">
+                <span>
+                  Showing {(allocPage - 1) * allocLimit + 1}–{Math.min(allocPage * allocLimit, allocTotal)} of{' '}
+                  <strong>{allocTotal}</strong> records for {getMonthLabel(allocMonth)} (FY {activeAllocFyOption?.label || '—'})
+                </span>
+                {allocTotalPages > 1 && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={allocPage <= 1 || allocLoading}
+                      onClick={() => setAllocPage((p) => Math.max(1, p - 1))}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#E8E1D4] bg-white px-2.5 py-1 font-semibold text-[#29352D] hover:bg-neutral-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                      <span>Prev</span>
+                    </button>
+                    <span className="font-semibold">
+                      Page {allocPage} of {allocTotalPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={allocPage >= allocTotalPages || allocLoading}
+                      onClick={() => setAllocPage((p) => Math.min(allocTotalPages, p + 1))}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#E8E1D4] bg-white px-2.5 py-1 font-semibold text-[#29352D] hover:bg-neutral-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <span>Next</span>
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 )}
-              </tbody>
-            </table>
+              </div>
+            )}
           </div>
         </div>
         );
@@ -1502,6 +1764,15 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
               societyName: societySettings.societyName || t.apartmentName,
               ownerName: contact.ownerName,
             })}
+            createPdf={() =>
+              generateReceiptPdfFile({
+                receipt: whatsappReceipt.rec,
+                allocations: whatsappReceipt.allocs,
+                societyName: societySettings.societyName || t.apartmentName,
+                societyAddress: societySettings.societyAddress,
+                societyRegistrationNo: societySettings.societyRegistrationNo,
+              })
+            }
           />
         );
       })()}

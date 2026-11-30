@@ -464,6 +464,69 @@ export function groupOwnershipOutstandingByPurpose<T extends Record<string, any>
     }));
 }
 
+export interface FloorSummaryRow {
+  floorKey: string;
+  floorLabel: string;
+  floorRank: number;
+  ownershipCount: number;
+  totalBilled: number;
+  totalPaid: number;
+  totalOutstanding: number;
+}
+
+export function computeFloorSummaryFromPurposeGroups(
+  purposeGroups: Array<{ floorGroups: Array<{ floorKey: string; floorLabel: string; floorRank: number; rows: any[] }> }> = []
+): FloorSummaryRow[] {
+  const byFloor = new Map<
+    string,
+    {
+      floorKey: string;
+      floorLabel: string;
+      floorRank: number;
+      ownershipKeys: Set<string>;
+      totalBilled: number;
+      totalPaid: number;
+      totalOutstanding: number;
+    }
+  >();
+
+  (purposeGroups || []).forEach((pGrp) => {
+    (pGrp.floorGroups || []).forEach((fGrp) => {
+      let entry = byFloor.get(fGrp.floorKey);
+      if (!entry) {
+        entry = {
+          floorKey: fGrp.floorKey,
+          floorLabel: fGrp.floorLabel,
+          floorRank: fGrp.floorRank,
+          ownershipKeys: new Set<string>(),
+          totalBilled: 0,
+          totalPaid: 0,
+          totalOutstanding: 0,
+        };
+        byFloor.set(fGrp.floorKey, entry);
+      }
+      (fGrp.rows || []).forEach((row: any, idx: number) => {
+        const ownKey = String(row.Ownership_ID || '').trim().toUpperCase() ||
+          `UNLINKED:${String(row.PropertyID || '').trim().toUpperCase()}:${String(row.OwnerID || row.Owner_Name || idx).trim().toUpperCase()}`;
+        entry!.ownershipKeys.add(ownKey);
+        entry!.totalBilled = roundMoney(entry!.totalBilled + toReportAmount(row.Total_Billed));
+        entry!.totalPaid = roundMoney(entry!.totalPaid + toReportAmount(row.Total_Paid));
+        entry!.totalOutstanding = roundMoney(entry!.totalOutstanding + toReportAmount(row.Outstanding));
+      });
+    });
+  });
+
+  return Array.from(byFloor.values())
+    .map(({ ownershipKeys, ...rest }) => ({
+      ...rest,
+      ownershipCount: ownershipKeys.size,
+    }))
+    .sort((a, b) => {
+      if (a.floorRank !== b.floorRank) return a.floorRank - b.floorRank;
+      return a.floorLabel.localeCompare(b.floorLabel, undefined, { numeric: true, sensitivity: 'base' });
+    });
+}
+
 export function computeOwnershipOutstandingClient(params: {
   invoices: InvoiceRegister[];
   receipts: FundInflowRegister[];

@@ -19,6 +19,7 @@ import {
   canUseWhatsAppMessaging,
   resolveOwnerContactForRecord,
 } from '../../utils/whatsappHelpers';
+import { generateInvoicePdfFile } from '../../utils/pdfDocumentGenerator';
 
 function mergeByKey<T>(primary: T[], secondary: T[], keyFn: (item: T) => string): T[] {
   const map = new Map<string, T>();
@@ -518,6 +519,19 @@ export const InvoicePrintModal: React.FC = () => {
               outstandingAmount: historicalAmounts.outstanding,
               totalOutstandingAsOnBillingDate: outstandingBillsAsOn.totalOutstanding,
             })}
+            createPdf={() =>
+              generateInvoicePdfFile({
+                invoice: previewInvoice,
+                societyName,
+                societyAddress,
+                societyRegistrationNo,
+                matchedProperty,
+                matchedRate,
+                historicalAmounts,
+                lastPayment,
+                outstandingBillsAsOn,
+              })
+            }
           />
         );
       })()}

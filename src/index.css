@@ -69,22 +69,28 @@
   body:has(.invoice-print-overlay) .invoice-print-overlay * { visibility: visible !important; }
   body:has(.invoice-print-overlay) .invoice-print-overlay { width: 100% !important; }
 
-  /* When the Ownership-wise Outstanding PDF modal is open via portal, hide #root completely so Page 1 starts cleanly at the top. */
+  /* When the Ownership-wise Outstanding or Monthly Statement PDF modal is open via portal, hide #root completely so Page 1 starts cleanly at the top. */
   html:has(.ownership-pdf-modal-overlay),
-  body:has(.ownership-pdf-modal-overlay) {
+  body:has(.ownership-pdf-modal-overlay),
+  html:has(.monthly-statement-print-overlay),
+  body:has(.monthly-statement-print-overlay) {
     height: auto !important;
     min-height: 0 !important;
     margin: 0 !important;
     padding: 0 !important;
   }
 
-  body:has(.ownership-pdf-modal-overlay) #root {
+  body:has(.ownership-pdf-modal-overlay) #root,
+  body:has(.monthly-statement-print-overlay) #root {
     display: none !important;
   }
 
   .ownership-pdf-modal-overlay,
   .ownership-pdf-modal-overlay > div,
-  .ownership-pdf-modal-scroll {
+  .ownership-pdf-modal-scroll,
+  .monthly-statement-print-overlay,
+  .monthly-statement-print-overlay > div,
+  .monthly-statement-print-scroll {
     position: static !important;
     inset: auto !important;
     display: block !important;
@@ -102,7 +108,8 @@
     animation: none !important;
   }
 
-  .ownership-onepage-sheet {
+  .ownership-onepage-sheet,
+  .monthly-statement-sheet {
     page: ownership-onepage;
     display: block !important;
     width: 100% !important;
@@ -121,26 +128,31 @@
     border-radius: 0 !important;
   }
 
-  .ownership-outstanding-print-table {
+  .ownership-outstanding-print-table,
+  .monthly-statement-table {
     width: 100% !important;
     border-collapse: collapse !important;
     break-inside: auto !important;
     page-break-inside: auto !important;
   }
 
-  .ownership-outstanding-print-table thead {
+  .ownership-outstanding-print-table thead,
+  .monthly-statement-table thead {
     display: table-header-group !important;
   }
 
-  .ownership-outstanding-print-table tbody {
+  .ownership-outstanding-print-table tbody,
+  .monthly-statement-table tbody {
     display: table-row-group !important;
   }
 
-  .ownership-outstanding-print-table tfoot {
+  .ownership-outstanding-print-table tfoot,
+  .monthly-statement-table tfoot {
     display: table-row-group !important;
   }
 
-  .ownership-outstanding-print-table tr {
+  .ownership-outstanding-print-table tr,
+  .monthly-statement-table tr {
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }
