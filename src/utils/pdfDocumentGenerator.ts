@@ -501,19 +501,19 @@ export function generateInvoicePdfFile(params: {
     doc.setTextColor(100, 110, 104);
     doc.text('No Payment Recorded', margin + 3, y + 9.8);
   }
-  y += lpBoxH + 4.5;
+  y += lpBoxH + 3.5;
 
   // Outstanding Bills as on [Billing Date] (always rendered to match View & Print Mode)
-  if (y + 18 > pageH - 16) {
+  if (y + 16 > pageH - 16) {
     doc.addPage();
     y = 14;
   }
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.8);
+  doc.setFontSize(7.4);
   doc.setTextColor(83, 107, 77);
   doc.text(`OUTSTANDING BILLS AS ON ${sanitizePdfText(billingDateStr)}`, margin, y);
-  y += 2.8;
+  y += 2;
 
   const oRows = outstandingBillsAsOn?.rows ?? [];
   if (oRows.length > 0) {
@@ -528,73 +528,73 @@ export function generateInvoicePdfFile(params: {
     const drawOutstandingHeader = () => {
       doc.setFillColor(247, 244, 236);
       doc.setDrawColor(232, 225, 212);
-      doc.rect(margin, y, contentW, 6.2, 'FD');
+      doc.rect(margin, y, contentW, 5.2, 'FD');
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(6.8);
+      doc.setFontSize(6.6);
       doc.setTextColor(41, 53, 45);
-      doc.text('Invoice Number', colInvX, y + 4.2);
-      doc.text('Billing Date', colDateX, y + 4.2);
-      doc.text('Billing Period', colPeriodX, y + 4.2);
-      doc.text('Purpose', colPurposeX, y + 4.2);
-      doc.text('Invoice Amount', colAmtR, y + 4.2, { align: 'right' });
-      doc.text('Paid Amount', colPaidR, y + 4.2, { align: 'right' });
+      doc.text('Invoice Number', colInvX, y + 3.6);
+      doc.text('Billing Date', colDateX, y + 3.6);
+      doc.text('Billing Period', colPeriodX, y + 3.6);
+      doc.text('Purpose', colPurposeX, y + 3.6);
+      doc.text('Invoice Amount', colAmtR, y + 3.6, { align: 'right' });
+      doc.text('Paid Amount', colPaidR, y + 3.6, { align: 'right' });
       doc.setTextColor(201, 121, 88);
-      doc.text('Outstanding Amount', colOutR, y + 4.2, { align: 'right' });
-      y += 6.2;
+      doc.text('Outstanding Amount', colOutR, y + 3.6, { align: 'right' });
+      y += 5.2;
     };
     drawOutstandingHeader();
 
     oRows.forEach((row) => {
-      if (y + 6 > pageH - 18) {
+      if (y + 4.8 > pageH - 16) {
         doc.addPage();
         y = 14;
         drawOutstandingHeader();
       }
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(6.8);
+      doc.setFontSize(6.6);
       doc.setTextColor(41, 53, 45);
       doc.setDrawColor(232, 225, 212);
-      doc.rect(margin, y, contentW, 5.5, 'S');
-      doc.text(sanitizePdfText(row.invoiceNumber), colInvX, y + 3.9, { maxWidth: 27 });
+      doc.rect(margin, y, contentW, 4.4, 'S');
+      doc.text(sanitizePdfText(row.invoiceNumber), colInvX, y + 3.1, { maxWidth: 27 });
       doc.setFont('helvetica', 'normal');
-      doc.text(sanitizePdfText(formatDateDisplay(row.billingDate, '-')), colDateX, y + 3.9);
+      doc.text(sanitizePdfText(formatDateDisplay(row.billingDate, '-')), colDateX, y + 3.1);
       const rowPeriod = `${formatDateDisplay(row.billingPeriodFrom, '-')} to ${formatDateDisplay(row.billingPeriodTo, '-')}`;
-      doc.text(sanitizePdfText(rowPeriod), colPeriodX, y + 3.9, { maxWidth: 37 });
-      doc.text(sanitizePdfText(row.purpose, '-'), colPurposeX, y + 3.9, { maxWidth: 28 });
-      doc.text(fmtPdfINR(row.invoiceAmount), colAmtR, y + 3.9, { align: 'right' });
+      doc.text(sanitizePdfText(rowPeriod), colPeriodX, y + 3.1, { maxWidth: 37 });
+      doc.text(sanitizePdfText(row.purpose, '-'), colPurposeX, y + 3.1, { maxWidth: 28 });
+      doc.text(fmtPdfINR(row.invoiceAmount), colAmtR, y + 3.1, { align: 'right' });
       doc.setTextColor(4, 120, 87);
-      doc.text(fmtPdfINR(row.paidAmount), colPaidR, y + 3.9, { align: 'right' });
+      doc.text(fmtPdfINR(row.paidAmount), colPaidR, y + 3.1, { align: 'right' });
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(201, 121, 88);
-      doc.text(fmtPdfINR(row.outstandingAmount), colOutR, y + 3.9, { align: 'right' });
-      y += 5.5;
+      doc.text(fmtPdfINR(row.outstandingAmount), colOutR, y + 3.1, { align: 'right' });
+      y += 4.4;
     });
 
-    if (y + 8 > pageH - 16) {
+    if (y + 6 > pageH - 16) {
       doc.addPage();
       y = 14;
     }
     doc.setFillColor(247, 244, 236);
     doc.setDrawColor(232, 225, 212);
-    doc.rect(margin, y, contentW, 6.2, 'FD');
+    doc.rect(margin, y, contentW, 5, 'FD');
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.2);
+    doc.setFontSize(6.9);
     doc.setTextColor(41, 53, 45);
-    doc.text('Total Outstanding', colPaidR, y + 4.3, { align: 'right' });
+    doc.text('Total Outstanding', colPaidR, y + 3.5, { align: 'right' });
     doc.setTextColor(201, 121, 88);
-    doc.text(fmtPdfINR(outstandingBillsAsOn?.totalOutstanding ?? 0), colOutR, y + 4.3, {
+    doc.text(fmtPdfINR(outstandingBillsAsOn?.totalOutstanding ?? 0), colOutR, y + 3.5, {
       align: 'right',
     });
-    y += 10;
+    y += 8;
   } else {
     doc.setFillColor(247, 244, 236);
     doc.setDrawColor(232, 225, 212);
-    doc.roundedRect(margin, y, contentW, 8.5, 2, 2, 'FD');
+    doc.roundedRect(margin, y, contentW, 7, 2, 2, 'FD');
     doc.setFont('helvetica', 'italic');
-    doc.setFontSize(7.8);
+    doc.setFontSize(7.4);
     doc.setTextColor(100, 110, 104);
-    doc.text('No Outstanding Bills', margin + 3, y + 5.5);
-    y += 12;
+    doc.text('No Outstanding Bills', margin + 3, y + 4.6);
+    y += 10;
   }
 
   // Footer Signature

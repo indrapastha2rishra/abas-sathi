@@ -226,44 +226,44 @@ export const InvoicePrintModal: React.FC = () => {
     >
       <div className="relative w-full max-w-4xl max-h-[92vh] flex flex-col rounded-2xl bg-[#F7F4EC] shadow-2xl overflow-hidden border border-[#E8E1D4] animate-in fade-in zoom-in-95 duration-200 print:block print:h-auto print:max-h-none print:bg-white print:shadow-none print:border-none print:overflow-visible">
         {/* Modal Controls Header */}
-        <div className="invoice-print-controls shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[#E8E1D4] bg-[#F7F4EC] px-5 py-3.5">
-          <div className="flex items-center gap-2 min-w-0">
+        <div className="invoice-print-controls shrink-0 flex items-center justify-between gap-2 border-b border-[#E8E1D4] bg-[#F7F4EC] px-4 sm:px-5 py-3">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
             <span className="h-3 w-3 rounded-full bg-[#536B4D] shrink-0"></span>
             <span className="font-semibold text-[#29352D] text-sm md:text-base truncate">
               {t.actionPrint} - {previewInvoice.Invoice_Number}
             </span>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="ml-auto flex items-center justify-end gap-1.5 sm:gap-2 shrink-0">
             {canUseWhatsAppMessaging(activeRole) && previewInvoice.Invoice_Status !== 'Cancelled' && (
               <button
                 type="button"
                 onClick={() => setShowWhatsAppModal(true)}
-                className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs md:text-sm font-medium text-white shadow-xs hover:bg-emerald-700 transition-colors cursor-pointer"
+                className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-2.5 sm:px-3 py-2 text-xs md:text-sm font-medium text-white shadow-xs hover:bg-emerald-700 transition-colors cursor-pointer whitespace-nowrap"
               >
-                <MessageCircle className="h-4 w-4" />
-                <span>WhatsApp</span>
+                <MessageCircle className="h-4 w-4 shrink-0" />
+                <span className="hidden sm:inline">WhatsApp</span>
               </button>
             )}
             <button
               type="button"
               onClick={handleDownloadPdf}
-              className="flex items-center gap-1.5 rounded-lg border border-[#536B4D] bg-white px-3 py-2 text-xs md:text-sm font-medium text-[#536B4D] shadow-xs hover:bg-[#536B4D]/10 transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 rounded-lg border border-[#536B4D] bg-white px-2.5 sm:px-3 py-2 text-xs md:text-sm font-medium text-[#536B4D] shadow-xs hover:bg-[#536B4D]/10 transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Download className="h-4 w-4" />
-              <span>Download PDF</span>
+              <Download className="h-4 w-4 shrink-0" />
+              <span className="hidden sm:inline">Download PDF</span>
             </button>
             <button
               type="button"
               onClick={handlePrint}
-              className="flex items-center gap-1.5 rounded-lg bg-[#536B4D] px-3.5 py-2 text-xs md:text-sm font-medium text-white shadow-xs hover:bg-[#3F523A] transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 rounded-lg bg-[#536B4D] px-2.5 sm:px-3.5 py-2 text-xs md:text-sm font-medium text-white shadow-xs hover:bg-[#3F523A] transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Printer className="h-4 w-4" />
-              <span>{t.actionPrint}</span>
+              <Printer className="h-4 w-4 shrink-0" />
+              <span className="hidden sm:inline">{t.actionPrint}</span>
             </button>
             <button
               type="button"
               onClick={() => setPreviewInvoice(null)}
-              className="rounded-lg p-2 text-[#29352D]/70 hover:bg-[#E8E1D4] hover:text-[#29352D] transition-colors cursor-pointer"
+              className="rounded-lg p-2 text-[#29352D]/70 hover:bg-[#E8E1D4] hover:text-[#29352D] transition-colors cursor-pointer shrink-0"
               aria-label="Close"
             >
               <X className="h-5 w-5" />
@@ -492,43 +492,43 @@ export const InvoicePrintModal: React.FC = () => {
           </div>
 
           {/* Outstanding Bills as on [Billing Date] (natural multi-page continuation with repeating thead) */}
-          <div data-testid="invoice-outstanding-as-on-section" className="my-3">
-            <h4 className="text-[11px] font-bold uppercase tracking-wider text-[#536B4D] mb-1.5">
+          <div data-testid="invoice-outstanding-as-on-section" className="my-2">
+            <h4 className="text-[10px] font-bold uppercase tracking-wider text-[#536B4D] mb-1">
               Outstanding Bills as on {billingDateFormatted}
             </h4>
             {outstandingBillsAsOn.rows.length > 0 ? (
               <div className="overflow-x-auto border border-[#E8E1D4] rounded-xl print:overflow-visible">
-                <table className="w-full text-left text-[11px] leading-snug">
+                <table className="w-full text-left text-[10px] leading-tight">
                   <thead className="bg-[#F7F4EC] text-[#29352D] border-b border-[#E8E1D4]">
                     <tr>
-                      <th className="px-2 py-1.5 font-bold">Invoice Number</th>
-                      <th className="px-2 py-1.5 font-bold whitespace-nowrap">Billing Date</th>
-                      <th className="px-2 py-1.5 font-bold">Billing Period</th>
-                      <th className="px-2 py-1.5 font-bold">Purpose</th>
-                      <th className="px-2 py-1.5 font-bold text-right whitespace-nowrap">Invoice Amount</th>
-                      <th className="px-2 py-1.5 font-bold text-right whitespace-nowrap">Paid Amount</th>
-                      <th className="px-2 py-1.5 font-bold text-right whitespace-nowrap text-[#C97958]">Outstanding Amount</th>
+                      <th className="px-1.5 py-1 font-bold">Invoice Number</th>
+                      <th className="px-1.5 py-1 font-bold whitespace-nowrap">Billing Date</th>
+                      <th className="px-1.5 py-1 font-bold">Billing Period</th>
+                      <th className="px-1.5 py-1 font-bold">Purpose</th>
+                      <th className="px-1.5 py-1 font-bold text-right whitespace-nowrap">Invoice Amount</th>
+                      <th className="px-1.5 py-1 font-bold text-right whitespace-nowrap">Paid Amount</th>
+                      <th className="px-1.5 py-1 font-bold text-right whitespace-nowrap text-[#C97958]">Outstanding Amount</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E8E1D4]">
                     {outstandingBillsAsOn.rows.map((row, idx) => (
                       <tr key={`${row.invoiceId || row.invoiceNumber || 'inv'}-${idx}`}>
-                        <td className="px-2 py-1.5 font-semibold text-[#29352D] whitespace-nowrap">{row.invoiceNumber}</td>
-                        <td className="px-2 py-1.5 whitespace-nowrap">{formatDateDisplay(row.billingDate, '—')}</td>
-                        <td className="px-2 py-1.5">
+                        <td className="px-1.5 py-0.5 font-semibold text-[#29352D] whitespace-nowrap">{row.invoiceNumber}</td>
+                        <td className="px-1.5 py-0.5 whitespace-nowrap">{formatDateDisplay(row.billingDate, '—')}</td>
+                        <td className="px-1.5 py-0.5 whitespace-nowrap">
                           {formatDateDisplay(row.billingPeriodFrom, '—')} to {formatDateDisplay(row.billingPeriodTo, '—')}
                         </td>
-                        <td className="px-2 py-1.5">{row.purpose || '—'}</td>
-                        <td className="px-2 py-1.5 text-right whitespace-nowrap">₹{row.invoiceAmount.toFixed(2)}</td>
-                        <td className="px-2 py-1.5 text-right whitespace-nowrap text-emerald-700">₹{row.paidAmount.toFixed(2)}</td>
-                        <td className="px-2 py-1.5 text-right whitespace-nowrap font-bold text-[#C97958]">₹{row.outstandingAmount.toFixed(2)}</td>
+                        <td className="px-1.5 py-0.5">{row.purpose || '—'}</td>
+                        <td className="px-1.5 py-0.5 text-right whitespace-nowrap">₹{row.invoiceAmount.toFixed(2)}</td>
+                        <td className="px-1.5 py-0.5 text-right whitespace-nowrap text-emerald-700">₹{row.paidAmount.toFixed(2)}</td>
+                        <td className="px-1.5 py-0.5 text-right whitespace-nowrap font-bold text-[#C97958]">₹{row.outstandingAmount.toFixed(2)}</td>
                       </tr>
                     ))}
                   </tbody>
                   <tfoot className="bg-[#F7F4EC] border-t border-[#E8E1D4] font-bold text-[#29352D]">
                     <tr>
-                      <td colSpan={6} className="px-2 py-1.5 text-right">Total Outstanding</td>
-                      <td className="px-2 py-1.5 text-right whitespace-nowrap text-[#C97958]">
+                      <td colSpan={6} className="px-1.5 py-1 text-right">Total Outstanding</td>
+                      <td className="px-1.5 py-1 text-right whitespace-nowrap text-[#C97958]">
                         ₹{outstandingBillsAsOn.totalOutstanding.toFixed(2)}
                       </td>
                     </tr>
@@ -536,7 +536,7 @@ export const InvoicePrintModal: React.FC = () => {
                 </table>
               </div>
             ) : (
-              <p className="text-xs text-[#29352D]/70 italic p-2.5 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4]">
+              <p className="text-[11px] text-[#29352D]/70 italic px-2.5 py-1.5 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4]">
                 No Outstanding Bills
               </p>
             )}

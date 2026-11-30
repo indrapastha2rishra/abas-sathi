@@ -479,20 +479,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       'approveExpense','markExpensePaid','cancelExpense',
       'postOpeningBalances','finalizeYearEndClosing'
     ]);
+    const readActions = new Set(['getModuleData','getMyPermissions','getDashboardData','getRoleDashboardData','getDashboardSummary','getReports','getFundBalanceSummary','getYearEndClosingPreview','listReportSnapshots']);
+    const heavyReadActions = new Set(['getDashboardSummary','getRoleDashboardData','getDashboardData','getReports','getFundBalanceSummary','getYearEndClosingPreview']);
+    const requestTimeoutMs = action === 'uploadPrivateFile' ? 60000 : heavyReadActions.has(action) ? 45000 : 30000;
     try {
       let result: T;
       try {
-        result = await authRequest<T>(request, { timeoutMs: action === 'uploadPrivateFile' ? 60000 : 25000 });
+        result = await authRequest<T>(request, { timeoutMs: requestTimeoutMs });
       } catch (error) {
-        if (!(error instanceof BackendRequestError) || !error.retryable || !idempotentActions.has(action)) throw error;
+        if (!(error instanceof BackendRequestError) || !error.retryable || (!idempotentActions.has(action) && !readActions.has(action))) throw error;
         await new Promise(resolve => window.setTimeout(resolve, 350));
-        result = await authRequest<T>(request);
+        result = await authRequest<T>(request, { timeoutMs: requestTimeoutMs });
       }
       pendingRequestIds.current.delete(fingerprint);
       const apiElapsed = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - apiStartedAt);
       console.info('ABAS SATHI API timing', { action, elapsedMs: apiElapsed, role: saved.user?.role || 'unknown' });
       // Invalidate snapshots only after writes; reads must not evict warm module caches.
-      const readActions = new Set(['getModuleData','getMyPermissions','getDashboardData','getRoleDashboardData','getDashboardSummary','getReports','getFundBalanceSummary','getYearEndClosingPreview','listReportSnapshots']);
       if (!readActions.has(action)) {
         const affected = typeof requestPayload.module === 'string' ? requestPayload.module : '';
         const scopeKey = buildScopeKey(saved.societyCode, saved.user?.userId, saved.user?.role, isResidentMode);
@@ -933,28 +935,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
               }
             }
           } catch {}
-          const summaryPromise = hasFreshSummary
-            ? Promise.resolve()
-            : dashDataPromise.then(() =>
-                apiCall<any>('getDashboardSummary', { viewAsResident: isResidentMode })
-                  .then((result) => {
-                    try { sessionStorage.setItem(summaryCacheKey, JSON.stringify({ at: Date.now(), summary: result.summary || {}, society: result.society || {} })); } catch {}
-                    if (result.society && !cancelled) {
-                      const nextSoc: SocietySettings = {
-                        societyCode: String(result.society.societyCode || session.societyCode || '').trim(),
-                        societyName: String(result.society.societyName || session.societyName || '').trim(),
-                        societyAddress: String(result.society.societyAddress || session.societyAddress || '').trim(),
-                        societyRegistrationNo: String(result.society.societyRegistrationNo || session.societyRegistrationNo || '').trim(),
-                      };
-                      setSocietySettings(nextSoc);
-                      syncSocietyToSession(nextSoc);
-                    }
-                    console.info('ABAS SATHI dashboard summary timing', { role: activeRole, status: result.status || 'unknown' });
-                  })
-                  .catch((err) => {
-                    console.error('ABAS SATHI module load error', { module: 'Dashboard Summary', role: activeRole, error: String(err || 'Unknown error') });
-                  })
-              );
 
           const [permsSettled] = await Promise.allSettled([permsPromise, dashDataPromise]);
           if (!cancelled && capturedDashError) {
@@ -962,6 +942,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
           }
 
           // Silently pre-warm commonly visited secondary master modules and any permitted calculation modules missing from backend cache.
+          let prefetchPromise: Promise<unknown> = Promise.resolve();
           if (!cancelled) {
             const effectivePerms =
               permsSettled.status === 'fulfilled' && Array.isArray(permsSettled.value)
@@ -987,7 +968,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
               return !c || Date.now() - c.at >= readCacheTtlMs;
             });
             if (missingPrefetch.length > 0) {
-              void Promise.allSettled(
+              prefetchPromise = Promise.allSettled(
                 missingPrefetch.map((mod) =>
                   loadOne(mod)
                     .then((rows) => applyModuleRows(mod, rows))
@@ -996,7 +977,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
               );
             }
           }
-          void summaryPromise;
+
+          if (!hasFreshSummary && dashLoadedOk && !cancelled) {
+            void prefetchPromise.then(() => {
+              if (cancelled) return;
+              return apiCall<any>('getDashboardSummary', { viewAsResident: isResidentMode })
+                .then((result) => {
+                  try { sessionStorage.setItem(summaryCacheKey, JSON.stringify({ at: Date.now(), summary: result.summary || {}, society: result.society || {} })); } catch {}
+                  if (result.society && !cancelled) {
+                    const nextSoc: SocietySettings = {
+                      societyCode: String(result.society.societyCode || session.societyCode || '').trim(),
+                      societyName: String(result.society.societyName || session.societyName || '').trim(),
+                      societyAddress: String(result.society.societyAddress || session.societyAddress || '').trim(),
+                      societyRegistrationNo: String(result.society.societyRegistrationNo || session.societyRegistrationNo || '').trim(),
+                    };
+                    setSocietySettings(nextSoc);
+                    syncSocietyToSession(nextSoc);
+                  }
+                  console.info('ABAS SATHI dashboard summary timing', { role: activeRole, status: result.status || 'unknown' });
+                })
+                .catch((err) => {
+                  console.warn('ABAS SATHI dashboard summary background refresh skipped', { role: activeRole, error: String(err || 'Unknown error') });
+                });
+            });
+          }
         } else {
           // Progressive per-module loading: each screen updates as soon as each module resolves.
           let capturedTabError = '';
