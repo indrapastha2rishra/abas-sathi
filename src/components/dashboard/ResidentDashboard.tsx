@@ -6,6 +6,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { formatDateDisplay } from '../../utils/dateFormat';
 import { summarizeResidentPortalData } from '../../utils/residentPortalHelpers';
+import { linkPaymentHistoryWithAllocations } from '../../utils/paymentHistoryLinker';
 import { useApp } from '../../context/AppContext';
 import {
   Home,
@@ -116,9 +117,22 @@ export const ResidentDashboard: React.FC = () => {
     hasPermission('Gallery', 'Can_View') ||
     hasPermission('Resident Portal', 'Can_View');
 
+  const linkedPaymentHistory = useMemo(
+    () =>
+      linkPaymentHistoryWithAllocations({
+        receipts: summary.sortedReceipts,
+        billAllocations: summary.myAllocations,
+        invoices: summary.billMetrics,
+        properties: residentProperty ? [residentProperty] : [],
+        owners,
+        ownerships,
+      }),
+    [summary.sortedReceipts, summary.myAllocations, summary.billMetrics, residentProperty, owners, ownerships]
+  );
+
   const nextDueDate = summary.nextDueDate ? formatDateDisplay(summary.nextDueDate, 'None Pending') : 'None Pending';
   const recentBills = summary.billMetrics.slice(0, 4);
-  const recentReceipts = summary.sortedReceipts.slice(0, 4);
+  const recentReceipts = linkedPaymentHistory.entries.slice(0, 4);
   const recentRequests = summary.sortedRequests.slice(0, 2);
   const myProperty = residentProperty;
 
@@ -572,61 +586,69 @@ export const ResidentDashboard: React.FC = () => {
             </div>
 
             <div className="space-y-3">
-              {recentReceipts.map((rec) => {
-                const statusLower = String(rec.Receipt_Status || '').trim().toLowerCase();
-                const isConfirmed = statusLower === 'confirmed';
-                const isRejected = statusLower === 'rejected' || statusLower === 'cancelled' || statusLower === 'bounced';
-                const linkedAllocs = summary.myAllocations.filter(
-                  (a) => String(a.Transaction_ID || '').trim() === String(rec.Transaction_ID || '').trim()
-                );
+              {recentReceipts.map((entry) => {
+                const rec = entry.receipt;
                 return (
                   <div
-                    key={rec.Transaction_ID}
+                    key={entry.transactionId || entry.receiptNumber}
                     className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-[#E8E1D4] hover:bg-neutral-50 transition-colors text-xs"
                   >
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-bold text-[#29352D]">{rec.Receipt_Number || rec.Transaction_ID}</span>
+                        <span className="font-bold text-[#29352D]">{entry.receiptNumber || entry.transactionId}</span>
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                            isConfirmed
+                            entry.isConfirmed
                               ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                              : isRejected
+                              : entry.isRejected
                               ? 'bg-red-50 text-red-800 border-red-200'
                               : 'bg-amber-50 text-amber-800 border-amber-200'
                           }`}
                         >
-                          {rec.Receipt_Status}
+                          {entry.status}
                         </span>
                       </div>
                       <p className="text-[11px] text-gray-500 mt-0.5">
-                        Date: {formatDateDisplay(rec.Date_Of_Received, '—')} • via {rec.Received_Mode}
-                        {rec.Received_Reference ? ` • ${rec.Received_Reference}` : ''}
+                        Date: {formatDateDisplay(entry.dateOfReceived, '—')} • via {entry.receivedMode}
+                        {entry.receivedReference ? ` • ${entry.receivedReference}` : ''}
                       </p>
-                      {isConfirmed && linkedAllocs.length > 0 && (
-                        <div className="mt-1 flex flex-wrap gap-1">
-                          {linkedAllocs.map((a) => (
-                            <span key={a.Allocation_ID} className="rounded-md bg-white border border-[#E8E1D4] px-1.5 py-0.5 text-[10px] text-[#536B4D]">
-                              {a.Invoice_Number}: ₹{Number(a.Allocated_Amount || 0).toFixed(2)}
+                      {entry.isConfirmed && entry.linkedAllocations.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {entry.linkedAllocations.map((a) => (
+                            <span
+                              key={a.allocationId || `${a.transactionId}-${a.invoiceId}`}
+                              className="rounded-md bg-white border border-[#E8E1D4] px-1.5 py-0.5 text-[10px] text-[#536B4D]"
+                            >
+                              {a.invoiceNumber}: ₹{a.allocatedAmount.toFixed(2)}
                             </span>
                           ))}
+                          {entry.unallocatedAmount > 0 && (
+                            <span className="rounded-md bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] text-amber-800">
+                              Advance: {money(entry.unallocatedAmount)}
+                            </span>
+                          )}
                         </div>
+                      )}
+                      {entry.isConfirmed && entry.linkedAllocations.length === 0 && entry.unallocatedAmount > 0 && (
+                        <p className="text-[10px] text-amber-700 mt-1">
+                          Unallocated Advance: {money(entry.unallocatedAmount)}
+                        </p>
                       )}
                     </div>
                     <div className="text-right shrink-0">
-                      <span className={`font-bold text-sm ${isRejected ? 'text-red-700' : 'text-emerald-800'}`}>
-                        {money(Number(rec.Received_Amount || 0))}
+                      <span className={`font-bold text-sm ${entry.isRejected ? 'text-red-700' : 'text-emerald-800'}`}>
+                        {money(entry.receivedAmount)}
                       </span>
                       <div className="mt-1">
-                        {isConfirmed && rec.Receipt_Number ? (
+                        {entry.isConfirmed && entry.receiptNumber ? (
                           <button
                             onClick={() => setPreviewReceipt(rec)}
                             className="text-[11px] font-semibold text-[#536B4D] hover:underline cursor-pointer"
                           >
                             View Receipt
                           </button>
-                        ) : isRejected ? (
-                          <span className="text-[11px] text-red-700">{rec.Receipt_Status}</span>
+                        ) : entry.isRejected ? (
+                          <span className="text-[11px] text-red-700">{entry.status}</span>
                         ) : (
                           <span className="text-[11px] text-amber-700">Awaiting verification</span>
                         )}

@@ -108,9 +108,21 @@ const normalizeModuleRows = (rows: any[]) => (Array.isArray(rows) ? rows : []).m
       Total_Area: 'Super_Built_up_Area', Super_Built_up_Area: 'Super_Built_up_Area',
       Occupancy_Status: 'Occupancy_Status', Property_Status: 'Property_Status',
       Owner_Name: 'Owner_Name', Email_ID: 'Email_ID', Mobile_No: 'Mobile_No',
-      Invoice_ID: 'InvoiceID', Invoice_No: 'Invoice_Number', Property_ID: 'PropertyID', Owner_ID: 'OwnerID', Rate_ID: 'RateID',
-      OwnershipID: 'Ownership_ID', TransactionID: 'Transaction_ID',
-      Allocated_Amt: 'Allocated_Amount', Allocation_Amount: 'Allocated_Amount',
+      Invoice_ID: 'InvoiceID', Invoice_No: 'Invoice_Number', InvoiceNo: 'Invoice_Number', Bill_No: 'Invoice_Number',
+      Property_ID: 'PropertyID', Owner_ID: 'OwnerID', Rate_ID: 'RateID',
+      OwnershipID: 'Ownership_ID', TransactionID: 'Transaction_ID', Txn_ID: 'Transaction_ID', Receipt_Transaction_ID: 'Transaction_ID',
+      Receipt_No: 'Receipt_Number', ReceiptNo: 'Receipt_Number',
+      Date_of_Received: 'Date_Of_Received', Date_Of_Receipt: 'Date_Of_Received', Receipt_Date: 'Date_Of_Received', Received_Date: 'Date_Of_Received',
+      Amount_Received: 'Received_Amount', Receipt_Amount: 'Received_Amount', Receipt_Mode: 'Received_Mode',
+      UTR_Ref: 'Received_Reference', Reference_No: 'Received_Reference',
+      Unallocated_Amt: 'Unallocated_Amount', Advance_Balance: 'Unallocated_Amount',
+      AllocationID: 'Allocation_ID', Alloc_ID: 'Allocation_ID',
+      Invoice_Amt: 'Invoice_Amount', Bill_Amount: 'Invoice_Amount',
+      Allocated_Amt: 'Allocated_Amount', Allocation_Amount: 'Allocated_Amount', Allocation_Amt: 'Allocated_Amount',
+      AllocationDate: 'Allocation_Date', Allocated_Date: 'Allocation_Date',
+      OS_Before: 'Outstanding_Before', O_S_Before: 'Outstanding_Before',
+      OS_After: 'Outstanding_After', O_S_After: 'Outstanding_After',
+      Prev_Paid: 'Previously_Paid',
       Net_Charge: 'Net_Charge_Amount', Net_Amount: 'Net_Charge_Amount',
     };
     normalized = aliases[normalized] || normalized;
@@ -626,13 +638,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       invoices_outstanding: ['invoices','properties','owners','ownershipHistory','rates','billWiseDetails','receipts'],
       payments_record: ['receipts','invoices','properties','owners','ownershipHistory','bankAccounts','billWiseDetails'],
       payments_receipts: activeRole === 'Resident'
-        ? ['receipts','invoices','properties','owners','ownershipHistory','billWiseDetails']
-        : ['financialYears','properties','owners','ownershipHistory','billWiseDetails','invoices'],
+        ? ['financialYears','receipts','invoices','properties','owners','ownershipHistory','billWiseDetails']
+        : ['financialYears','properties','owners','ownershipHistory','billWiseDetails','invoices','receipts'],
       payments_allocation: activeRole === 'Resident'
-        ? ['receipts','invoices','billWiseDetails','properties','owners','ownershipHistory']
-        : ['financialYears','properties','owners','ownershipHistory','invoices'],
-      payments_advances: ['receipts','invoices','billWiseDetails','properties'], resident_flat: ['properties','owners','ownershipHistory','propertyUtilityDetails','tenants'],
-      resident_bills: ['financialYears','properties','owners','ownershipHistory','receipts','billWiseDetails'], resident_pay: ['invoices','properties','owners','ownershipHistory','receipts','billWiseDetails'], resident_history: ['properties','owners','ownershipHistory','receipts','billWiseDetails','invoices'],
+        ? ['financialYears','receipts','invoices','billWiseDetails','properties','owners','ownershipHistory']
+        : ['financialYears','properties','owners','ownershipHistory','invoices','receipts','billWiseDetails'],
+      payments_advances: ['receipts','invoices','billWiseDetails','properties','owners','ownershipHistory'], resident_flat: ['properties','owners','ownershipHistory','propertyUtilityDetails','tenants'],
+      resident_bills: ['financialYears','properties','owners','ownershipHistory','receipts','billWiseDetails'], resident_pay: ['invoices','properties','owners','ownershipHistory','receipts','billWiseDetails'], resident_history: ['financialYears','properties','owners','ownershipHistory','receipts','billWiseDetails','invoices'],
       resident_requests: ['activityRequests','properties','ownershipHistory'], requests_all: ['activityRequests','properties'], requests_pending: ['activityRequests','properties'],
       expenses_add: ['expenseCategories','bankAccounts'], expenses_register: ['financialYears','expenseCategories','bankAccounts'],
       expenses_categories: ['expenseCategories','expenses','bankAccounts'],
@@ -645,7 +657,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       reports_balancesheet: ['invoices','receipts','expenses','bankAccounts','accountHeads','financialYears'],
       reports_year_end: ['financialYears','bankAccounts'],
       financial_rv: ['accountHeads','financialYears'], financial_pv: ['accountHeads','financialYears'], financial_jv: ['accountHeads','financialYears'], financial_cv: ['accountHeads','financialYears'],
-      resident_notices: ['properties','ownershipHistory','tenants','notices','gallery','galleryPhotos'], resident_reports: ['properties','owners','ownershipHistory','tenants','propertyUtilityDetails','invoices','receipts','billWiseDetails','activityRequests','notices','gallery','galleryPhotos'], settings_maintenance: ['preventiveMaintenance','properties'], settings_audit: ['auditLogs']
+      resident_notices: ['properties','ownershipHistory','tenants','notices','gallery','galleryPhotos'], resident_reports: ['financialYears','properties','owners','ownershipHistory','tenants','propertyUtilityDetails','invoices','receipts','billWiseDetails','activityRequests','notices','gallery','galleryPhotos'], settings_maintenance: ['preventiveMaintenance','properties'], settings_audit: ['auditLogs']
     };
     const isForcedRefresh = forceRefreshRef.current;
     forceRefreshRef.current = false;
@@ -1618,7 +1630,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     const result: any = await apiCall('confirmPayment', { transactionId: receipt.Transaction_ID, allocations });
     const allocated = toInvoiceAmount(result.data?.allocated || 0), unallocated = toInvoiceAmount(result.data?.unallocated || 0);
     const allocMap = new Map(allocations.map(x => [x.invoiceId, x.amount]));
-    const confirmedReceipt: FundInflowRegister = { ...receipt, Receipt_Status: 'Confirmed', Unallocated_Amount: unallocated, Receipt_Number: result.data?.receiptNo || '', Bank_Account: result.data?.bankAccount || receipt.Bank_Account };
+    const confirmedReceipt: FundInflowRegister = { ...receipt, Receipt_Status: 'Confirmed', Unallocated_Amount: unallocated, Receipt_Number: result.data?.receiptNo || receipt.Receipt_Number || '', Bank_Account: result.data?.bankAccount || receipt.Bank_Account };
     setReceipts(prev => prev.some(r => r.Transaction_ID === receipt.Transaction_ID) ? prev.map(r => r.Transaction_ID === receipt.Transaction_ID ? confirmedReceipt : r) : [confirmedReceipt, ...prev]);
     setInvoices(prev => prev.map(inv => {
       const amount = toInvoiceAmount(allocMap.get(inv.InvoiceID) || 0); if (!amount) return inv;
@@ -1627,7 +1639,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       const outstanding = Math.max(0, roundMoney(net - nextPaid));
       return { ...inv, Paid_Amount: nextPaid, Outstanding_Amount: outstanding, Invoice_Status: outstanding <= 0 ? 'Paid' : 'Partially Paid' };
     }));
-    setBillAllocations(prev => [...(result.data?.allocationRows || []), ...prev]);
+    const newAllocRows = normalizeModuleRows(Array.isArray(result.data?.allocationRows) ? result.data.allocationRows : []) as BillWiseDetails[];
+    if (newAllocRows.length > 0) {
+      setBillAllocations(prev => {
+        const seen = new Set(newAllocRows.map((a) => String(a.Allocation_ID || '').trim()).filter(Boolean));
+        return [...newAllocRows, ...prev.filter((a) => !seen.has(String(a.Allocation_ID || '').trim()))];
+      });
+    }
     setBankAccounts(prev => prev.map(b => b.BankAccount_ID === receipt.Bank_Account ? { ...b, Current_Balance: roundMoney(toInvoiceAmount(b.Current_Balance) + toInvoiceAmount(receipt.Received_Amount)) } : b));
     void allocated;
     return confirmedReceipt;

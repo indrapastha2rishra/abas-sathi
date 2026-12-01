@@ -70,11 +70,15 @@ export const ReceiptPrintModal: React.FC = () => {
 
   const allocations = useMemo(() => {
     if (!previewReceipt) return [];
+    const targetTxn = String(previewReceipt.Transaction_ID || '').trim().toUpperCase();
+    const residentPid = String(residentProperty?.PropertyID || '').trim().toUpperCase();
     return billAllocations.filter(
       (a) =>
         !isExcludedAllocationStatus(a as any) &&
-        String(a.Transaction_ID || '').trim().toUpperCase() === String(previewReceipt.Transaction_ID || '').trim().toUpperCase() &&
-        (activeRole !== 'Resident' || String(a.PropertyID || '').trim().toUpperCase() === String(residentProperty?.PropertyID || '').trim().toUpperCase())
+        String(a.Transaction_ID || '').trim().toUpperCase() === targetTxn &&
+        (activeRole !== 'Resident' ||
+          !a.PropertyID ||
+          String(a.PropertyID || '').trim().toUpperCase() === residentPid)
     );
   }, [previewReceipt, billAllocations, activeRole, residentProperty?.PropertyID]);
 

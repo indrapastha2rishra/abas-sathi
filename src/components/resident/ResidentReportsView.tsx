@@ -11,6 +11,10 @@ import {
   summarizeResidentPortalData,
   toResidentStatementCsv,
 } from '../../utils/residentPortalHelpers';
+import {
+  linkBillAllocationsWithReceipts,
+  linkPaymentHistoryWithAllocations,
+} from '../../utils/paymentHistoryLinker';
 import { BarChart3, Download, Printer, RefreshCw, FileText, CreditCard, Home, Wrench, Bell } from 'lucide-react';
 
 const money = (n: number) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
@@ -85,6 +89,32 @@ export const ResidentReportsView: React.FC = () => {
         toDate: toDate || undefined,
       }),
     [summary.billMetrics, summary.sortedReceipts, fromDate, toDate]
+  );
+
+  const linkedHistory = useMemo(
+    () =>
+      linkPaymentHistoryWithAllocations({
+        receipts: summary.sortedReceipts,
+        billAllocations: summary.myAllocations,
+        invoices: summary.billMetrics,
+        properties: residentProperty ? [residentProperty] : [],
+        owners,
+        ownerships,
+      }),
+    [summary.sortedReceipts, summary.myAllocations, summary.billMetrics, residentProperty, owners, ownerships]
+  );
+
+  const linkedBillAllocations = useMemo(
+    () =>
+      linkBillAllocationsWithReceipts({
+        receipts: summary.sortedReceipts,
+        billAllocations: summary.myAllocations,
+        invoices: summary.billMetrics,
+        properties: residentProperty ? [residentProperty] : [],
+        owners,
+        ownerships,
+      }),
+    [summary.sortedReceipts, summary.myAllocations, summary.billMetrics, residentProperty, owners, ownerships]
   );
 
   const handleExportCsv = () => {
@@ -335,32 +365,58 @@ export const ResidentReportsView: React.FC = () => {
           </section>
 
           <section className="rounded-2xl border border-[#E8E1D4] bg-white p-5 shadow-2xs space-y-3">
-            <h2 className="font-bold text-sm text-[#29352D]">Bill-wise Allocation Details</h2>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <h2 className="font-bold text-sm text-[#29352D]">Bill-wise Allocation Details</h2>
+              <span className="text-[11px] text-gray-500">
+                Linked from Bill Wise Details & Fund Inflow Register ({linkedBillAllocations.length})
+              </span>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead className="bg-[#F7F4EC] text-[#29352D]">
                   <tr>
                     <th className="px-3 py-2">Allocation ID</th>
+                    <th className="px-3 py-2">Receipt / Txn</th>
                     <th className="px-3 py-2">Invoice No</th>
                     <th className="px-3 py-2">Date</th>
                     <th className="px-3 py-2 text-right">Invoice Amt</th>
                     <th className="px-3 py-2 text-right">Allocated</th>
                     <th className="px-3 py-2 text-right">Balance After</th>
+                    <th className="px-3 py-2 text-right no-print">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E8E1D4]">
-                  {summary.myAllocations.map((a) => (
-                    <tr key={a.Allocation_ID}>
-                      <td className="px-3 py-2 font-mono text-gray-500">{a.Allocation_ID}</td>
-                      <td className="px-3 py-2 font-semibold">{a.Invoice_Number}</td>
-                      <td className="px-3 py-2 text-gray-500">{formatDateDisplay(a.Allocation_Date, '—')}</td>
-                      <td className="px-3 py-2 text-right">{money(Number(a.Invoice_Amount || 0))}</td>
-                      <td className="px-3 py-2 text-right text-emerald-700 font-bold">{money(Number(a.Allocated_Amount || 0))}</td>
-                      <td className="px-3 py-2 text-right">{money(Number(a.Outstanding_After || 0))}</td>
+                  {linkedBillAllocations.map((a) => (
+                    <tr key={a.allocationId || `${a.transactionId}-${a.invoiceId}`}>
+                      <td className="px-3 py-2 font-mono text-gray-500">{a.allocationId}</td>
+                      <td className="px-3 py-2 font-mono text-[#536B4D]">
+                        {a.receiptNumber || a.transactionId || '—'}
+                      </td>
+                      <td className="px-3 py-2 font-semibold">
+                        <div>{a.invoiceNumber}</div>
+                        {a.invoicePurpose && <div className="text-[10px] font-normal text-gray-500">{a.invoicePurpose}</div>}
+                      </td>
+                      <td className="px-3 py-2 text-gray-500">{formatDateDisplay(a.allocationDate, '—')}</td>
+                      <td className="px-3 py-2 text-right">{money(a.invoiceAmount)}</td>
+                      <td className="px-3 py-2 text-right text-emerald-700 font-bold">{money(a.allocatedAmount)}</td>
+                      <td className="px-3 py-2 text-right">{money(a.outstandingAfter)}</td>
+                      <td className="px-3 py-2 text-right no-print">
+                        {a.receipt && a.receiptNumber ? (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewReceipt(a.receipt!)}
+                            className="font-semibold text-[#536B4D] hover:underline cursor-pointer"
+                          >
+                            View Receipt
+                          </button>
+                        ) : (
+                          <span className="text-gray-400">—</span>
+                        )}
+                      </td>
                     </tr>
                   ))}
-                  {summary.myAllocations.length === 0 && (
-                    <tr><td colSpan={6} className="px-3 py-4 text-center text-gray-500 italic">No bill-wise allocations on record.</td></tr>
+                  {linkedBillAllocations.length === 0 && (
+                    <tr><td colSpan={8} className="px-3 py-4 text-center text-gray-500 italic">No bill-wise allocations on record.</td></tr>
                   )}
                 </tbody>
               </table>
@@ -372,7 +428,14 @@ export const ResidentReportsView: React.FC = () => {
       {/* Section 3: Payment History */}
       {section === 'payments' && (
         <section className="rounded-2xl border border-[#E8E1D4] bg-white p-5 shadow-2xs space-y-3">
-          <h2 className="font-bold text-sm text-[#29352D]">My Payment History</h2>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="font-bold text-sm text-[#29352D]">My Payment History</h2>
+              <p className="text-xs text-gray-500">
+                Reconciled across Fund Inflow Register & Bill Wise Details ({linkedHistory.summary.totalReceiptsCount} receipt(s), {linkedHistory.summary.linkedAllocationsCount} bill adjustment(s))
+              </p>
+            </div>
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead className="bg-[#536B4D] text-white">
@@ -380,25 +443,62 @@ export const ResidentReportsView: React.FC = () => {
                   <th className="px-3 py-2.5">Receipt / Txn</th>
                   <th className="px-3 py-2.5">Date</th>
                   <th className="px-3 py-2.5">Mode & Reference</th>
-                  <th className="px-3 py-2.5 text-right">Amount</th>
+                  <th className="px-3 py-2.5 text-right">Received</th>
+                  <th className="px-3 py-2.5 text-right">Allocated</th>
                   <th className="px-3 py-2.5 text-right">Unallocated</th>
+                  <th className="px-3 py-2.5">Adjusted Bills (Bill Wise Details)</th>
                   <th className="px-3 py-2.5 text-center">Status</th>
-                  <th className="px-3 py-2.5 text-right">Action</th>
+                  <th className="px-3 py-2.5 text-right no-print">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E8E1D4]">
-                {summary.sortedReceipts.map((r) => {
-                  const isConfirmed = String(r.Receipt_Status || '').trim().toLowerCase() === 'confirmed';
+                {linkedHistory.entries.map((entry) => {
+                  const r = entry.receipt;
                   return (
-                    <tr key={r.Transaction_ID}>
-                      <td className="px-3 py-2.5 font-bold">{r.Receipt_Number || r.Transaction_ID}</td>
-                      <td className="px-3 py-2.5 text-gray-500">{formatDateDisplay(r.Date_Of_Received, '—')}</td>
-                      <td className="px-3 py-2.5 font-mono">{r.Received_Mode} · {r.Received_Reference || '—'}</td>
-                      <td className="px-3 py-2.5 text-right font-semibold">{money(Number(r.Received_Amount || 0))}</td>
-                      <td className="px-3 py-2.5 text-right text-amber-700">{money(Number(r.Unallocated_Amount || 0))}</td>
-                      <td className="px-3 py-2.5 text-center">{r.Receipt_Status}</td>
-                      <td className="px-3 py-2.5 text-right">
-                        {isConfirmed && r.Receipt_Number ? (
+                    <tr key={entry.transactionId || entry.receiptNumber} className="align-top hover:bg-neutral-50/70">
+                      <td className="px-3 py-2.5">
+                        <div className="font-bold text-[#29352D]">{entry.receiptNumber || entry.transactionId}</div>
+                        {entry.receiptNumber && entry.transactionId && (
+                          <div className="text-[10px] font-mono text-gray-500">{entry.transactionId}</div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-gray-500 whitespace-nowrap">{formatDateDisplay(entry.dateOfReceived, '—')}</td>
+                      <td className="px-3 py-2.5 font-mono text-[11px]">
+                        {entry.receivedMode || '—'} · {entry.receivedReference || '—'}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-semibold">{money(entry.receivedAmount)}</td>
+                      <td className="px-3 py-2.5 text-right font-bold text-emerald-700">{money(entry.allocatedAmount)}</td>
+                      <td className="px-3 py-2.5 text-right font-medium text-amber-700">{money(entry.unallocatedAmount)}</td>
+                      <td className="px-3 py-2.5">
+                        {entry.linkedAllocations.length > 0 ? (
+                          <div className="space-y-1">
+                            {entry.linkedAllocations.map((alloc) => (
+                              <div
+                                key={alloc.allocationId || `${alloc.transactionId}-${alloc.invoiceId}`}
+                                className="rounded-md border border-[#E8E1D4] bg-[#F7F4EC]/70 px-2 py-1 text-[11px]"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-semibold text-[#29352D]">{alloc.invoiceNumber}</span>
+                                  <span className="font-bold text-emerald-700">{money(alloc.allocatedAmount)}</span>
+                                </div>
+                                <div className="text-[10px] text-gray-500 flex flex-wrap gap-x-2">
+                                  <span>{alloc.allocationId}</span>
+                                  {alloc.invoicePurpose && <span>· {alloc.invoicePurpose}</span>}
+                                  <span>· {formatDateDisplay(alloc.allocationDate, '—')}</span>
+                                  <span>· Bal After: {money(alloc.outstandingAfter)}</span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        ) : entry.isConfirmed && entry.unallocatedAmount > 0 ? (
+                          <span className="text-[11px] text-amber-700 font-medium">Unallocated Advance</span>
+                        ) : (
+                          <span className="text-[11px] text-gray-400">—</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-center">{entry.status}</td>
+                      <td className="px-3 py-2.5 text-right no-print">
+                        {entry.isConfirmed && entry.receiptNumber ? (
                           <button
                             type="button"
                             onClick={() => setPreviewReceipt(r)}
@@ -413,10 +513,23 @@ export const ResidentReportsView: React.FC = () => {
                     </tr>
                   );
                 })}
-                {summary.sortedReceipts.length === 0 && (
-                  <tr><td colSpan={7} className="px-3 py-6 text-center text-gray-500 italic">No payment records found.</td></tr>
+                {linkedHistory.entries.length === 0 && (
+                  <tr><td colSpan={9} className="px-3 py-6 text-center text-gray-500 italic">No payment records found.</td></tr>
                 )}
               </tbody>
+              {linkedHistory.entries.length > 0 && (
+                <tfoot className="bg-[#F7F4EC] border-t border-[#E8E1D4] font-bold text-[#29352D]">
+                  <tr>
+                    <td colSpan={3} className="px-3 py-2.5">Confirmed Totals</td>
+                    <td className="px-3 py-2.5 text-right">{money(linkedHistory.summary.confirmedReceivedTotal)}</td>
+                    <td className="px-3 py-2.5 text-right text-emerald-700">{money(linkedHistory.summary.allocatedTotal)}</td>
+                    <td className="px-3 py-2.5 text-right text-amber-700">{money(linkedHistory.summary.unallocatedTotal)}</td>
+                    <td colSpan={3} className="px-3 py-2.5 text-[11px] font-normal text-gray-600">
+                      {linkedHistory.summary.confirmedCount} confirmed · {linkedHistory.summary.pendingCount} pending
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
             </table>
           </div>
         </section>

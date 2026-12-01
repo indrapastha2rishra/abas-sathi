@@ -198,7 +198,7 @@ function getModuleData_(session, body) {
   if (search) records = records.filter(row => Object.keys(row).some(k => String(row[k] == null ? "" : row[k]).toLowerCase().includes(search)));
   const statusField = {properties:"Property_Status",rates:"Status",invoices:"Invoice_Status",receipts:"Receipt_Status",expenses:"Expense_Status",activityRequests:"Request_Status",notices:"Notice_Status",preventiveMaintenance:"Maintenance_Status",tenants:"Status",gallery:"Status",bankAccounts:"Status",expenseCategories:"Status",propertyUtilityDetails:"Status",financialYears:"FY_Status",ratePropertyMapping:"Status"}[key] || "Status";
   const dateField = {invoices:"Billing_Date",receipts:"Date_Of_Received",expenses:"Payment_Date",billWiseDetails:"Allocation_Date",activityRequests:"Request_Date",notices:"Publish_Date",preventiveMaintenance:"Next_Service_Date",auditLogs:"Action_DateTime",gallery:"Event_Date",rates:"Effective_From",ownershipHistory:"Ownership_Start_Date",ratePropertyMapping:"Effective_From",propertyUtilityDetails:"Effective_From",financialYears:"Start_Date"}[key] || "Created_At";
-  if (body.status != null && body.status !== "") records = records.filter(r => String(r[statusField] || "") === String(body.status));
+  if (body.status != null && body.status !== "") records = records.filter(r => String((key === "billWiseDetails" ? rowField_(r, ["Allocation_Status", "Status"]) : r[statusField]) || "") === String(body.status));
   if (body.propertyId != null && body.propertyId !== "") records = records.filter(r => String(rowField_(r,["PropertyID","Property_ID","Property ID"]) || "") === String(body.propertyId));
   if (body.ownerId != null && body.ownerId !== "") records = records.filter(r => String(rowField_(r,["OwnerID","Owner_ID","Owner ID"]) || "") === String(body.ownerId));
   let effectiveFrom = body.fromDate ? fundDateKey_(body.fromDate) : "";
@@ -215,9 +215,10 @@ function getModuleData_(session, body) {
       }
     }
   }
-  if (effectiveFrom) records = records.filter(r => { const k = fundDateKey_(r[dateField]); return k && k >= effectiveFrom; });
-  if (effectiveTo) records = records.filter(r => { const k = fundDateKey_(r[dateField]); return k && k <= effectiveTo; });
-  if (targetMonth >= 1 && targetMonth <= 12) records = records.filter(r => { const k = fundDateKey_(r[dateField]); return k && k.length >= 7 && Number(k.slice(5, 7)) === targetMonth; });
+  const dateOfRecord_ = r => (key === "billWiseDetails" || key === "receipts") ? (r[dateField] || r.Created_At) : r[dateField];
+  if (effectiveFrom) records = records.filter(r => { const k = fundDateKey_(dateOfRecord_(r)); return k && k >= effectiveFrom; });
+  if (effectiveTo) records = records.filter(r => { const k = fundDateKey_(dateOfRecord_(r)); return k && k <= effectiveTo; });
+  if (targetMonth >= 1 && targetMonth <= 12) records = records.filter(r => { const k = fundDateKey_(dateOfRecord_(r)); return k && k.length >= 7 && Number(k.slice(5, 7)) === targetMonth; });
   const total = records.length;
   const start = (page - 1) * limit;
   let pageRows = records.slice(start,start+limit);
@@ -1803,6 +1804,62 @@ function validateResidentOwnershipMapping_(session, ss) {
   return currentRows;
 }
 
+function isExcludedAllocationRow_(row) {
+  const st = String(rowField_(row, ["Allocation_Status", "Status"]) || "").trim().toUpperCase();
+  return ["CANCELLED", "CANCELED", "REJECTED", "VOID", "REVERSED"].includes(st);
+}
+
+function residentScopedBillAllocations_(ss, propertyId, currentIds, allBillRows) {
+  const norm = v => String(v == null ? "" : v).trim().toUpperCase();
+  const targetPid = norm(propertyId);
+  const ownershipSet = new Set((currentIds || []).map(norm).filter(Boolean));
+
+  const recSheet = ss.getSheetByName("Fund Inflow Register");
+  const invSheet = ss.getSheetByName("Invoice_Register") || ss.getSheetByName("Invoice Register");
+  const scopedTxnIds = new Set();
+  const scopedReceiptNos = new Set();
+  if (recSheet) {
+    findRowsByHeaderValue_(recSheet, "PropertyID", propertyId).forEach(r => {
+      const rOwn = norm(rowField_(r, ["Ownership_ID", "OwnershipID", "Ownership ID"]));
+      if (!ownershipSet.has(rOwn)) return;
+      const txnId = norm(rowField_(r, ["Transaction_ID", "TransactionID", "Txn_ID"]));
+      const recNo = norm(rowField_(r, ["Receipt_Number", "Receipt_No", "ReceiptNo"]));
+      if (txnId) scopedTxnIds.add(txnId);
+      if (recNo) scopedReceiptNos.add(recNo);
+    });
+  }
+
+  const scopedInvIds = new Set();
+  const scopedInvNums = new Set();
+  if (invSheet) {
+    findRowsByHeaderValue_(invSheet, "PropertyID", propertyId).forEach(r => {
+      const rOwn = norm(rowField_(r, ["Ownership_ID", "OwnershipID", "Ownership ID"]));
+      if (!ownershipSet.has(rOwn)) return;
+      const invId = norm(rowField_(r, ["InvoiceID", "Invoice_ID"]));
+      const invNum = norm(rowField_(r, ["Invoice_Number", "Invoice_No"]));
+      if (invId) scopedInvIds.add(invId);
+      if (invNum) scopedInvNums.add(invNum);
+    });
+  }
+
+  return (allBillRows || []).filter(r => {
+    if (isExcludedAllocationRow_(r)) return false;
+    const rPid = norm(rowField_(r, ["PropertyID", "Property_ID", "Property ID"]));
+    const rOwn = norm(rowField_(r, ["Ownership_ID", "OwnershipID", "Ownership ID"]));
+    if (rPid && rPid !== targetPid) return false;
+    if (rOwn && !ownershipSet.has(rOwn)) return false;
+    if (rPid === targetPid && ownershipSet.has(rOwn)) return true;
+    const rTxn = norm(rowField_(r, ["Transaction_ID", "TransactionID", "Txn_ID"]));
+    const rInvId = norm(rowField_(r, ["InvoiceID", "Invoice_ID"]));
+    const rInvNum = norm(rowField_(r, ["Invoice_Number", "Invoice_No"]));
+    return (
+      (rTxn && (scopedTxnIds.has(rTxn) || scopedReceiptNos.has(rTxn))) ||
+      (rInvId && scopedInvIds.has(rInvId)) ||
+      (rInvNum && scopedInvNums.has(rInvNum))
+    );
+  });
+}
+
 function residentModuleRecords_(session,key,ss,sheet){
   const norm=v=>String(v==null?"":v).trim().toUpperCase();
   const propertyId=String(session.propertyId||"").trim(),ownershipId=String(session.ownershipId||"").trim();
@@ -1810,12 +1867,15 @@ function residentModuleRecords_(session,key,ss,sheet){
   if(!sheet)return [];
   const currentIds=Array.from(new Set(currentRows.map(r=>String(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"])||"").trim()).filter(Boolean)));
   const currentOwnerIds=Array.from(new Set(currentRows.map(r=>String(rowField_(r,["OwnerID","Owner_ID","Owner ID"])||"").trim()).filter(Boolean)));
-  if(["properties","propertyUtilityDetails","invoices","receipts","billWiseDetails","ownershipHistory","tenants","activityRequests"].includes(key)){
+  if (key === "billWiseDetails") {
+    return residentScopedBillAllocations_(ss, propertyId, currentIds, sheetObjects_(sheet));
+  }
+  if(["properties","propertyUtilityDetails","invoices","receipts","ownershipHistory","tenants","activityRequests"].includes(key)){
     let rows=findRowsByHeaderValue_(sheet,"PropertyID",propertyId);
     if(key==="ownershipHistory")return rows.filter(r=>{const st=norm(rowField_(r,["Ownership_Status","Ownership Status"]));const rOwn=norm(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"]));return (st==="CURRENT"||st==="ACTIVE")&&currentIds.some(id=>norm(id)===rOwn);});
     if(key==="tenants")return rows.filter(r=>String(r.Status||"").trim().toLowerCase()==="active");
     if(key==="activityRequests")return rows.filter(r=>{const rOwn=norm(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"]));const rReq=norm(rowField_(r,["Requested_By","Requested By"]));return (!rOwn||currentIds.some(id=>norm(id)===rOwn))||(rReq===norm(session.userId));});
-    if(["invoices","receipts","billWiseDetails"].includes(key))return rows.filter(r=>{const rOwn=norm(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"]));return currentIds.some(id=>norm(id)===rOwn);});
+    if(["invoices","receipts"].includes(key))return rows.filter(r=>{const rOwn=norm(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"]));return currentIds.some(id=>norm(id)===rOwn);});
     return rows;
   }
   if(key==="owners")return currentOwnerIds.flatMap(id=>findRowsByHeaderValue_(sheet,"OwnerID",id));
@@ -1842,7 +1902,8 @@ function scopeRecords_(session,key,records,ss) {
   const currentOwnerships = validateResidentOwnershipMapping_(session, ss);
   const currentOwnershipIds = currentOwnerships.map(r=>norm(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"])));
   if (["properties","propertyUtilityDetails"].includes(key)) return records.filter(r=>norm(rowField_(r,["PropertyID","Property_ID","Property ID"]))===norm(propertyId));
-  if (["invoices","receipts","billWiseDetails"].includes(key)) return records.filter(r=>norm(rowField_(r,["PropertyID","Property_ID","Property ID"]))===norm(propertyId)&&currentOwnershipIds.includes(norm(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"]))));
+  if (key === "billWiseDetails") return residentScopedBillAllocations_(ss, propertyId, currentOwnershipIds, records);
+  if (["invoices","receipts"].includes(key)) return records.filter(r=>norm(rowField_(r,["PropertyID","Property_ID","Property ID"]))===norm(propertyId)&&currentOwnershipIds.includes(norm(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"]))));
   if (key === "ownershipHistory") return records.filter(r=>norm(rowField_(r,["PropertyID","Property_ID","Property ID"]))===norm(propertyId)&&["CURRENT","ACTIVE"].includes(norm(rowField_(r,["Ownership_Status","Ownership Status"]))));
   if (key === "owners") {
     const ids = currentOwnerships.map(r=>norm(rowField_(r,["OwnerID","Owner_ID","Owner ID"])));
@@ -2923,20 +2984,34 @@ function submitPayment_(session,body){
 }
 function confirmPayment_(session,body){requirePermission_(session,"Payments","Can_Approve");return settlePayment_(session,body,false);}
 function rejectPayment_(session,body){requireRole_(session,FINANCE_ROLES.paymentVerify);requirePermission_(session,"Payments","Can_Approve");const reason=cleanText_(body.reason,300);if(!reason)throw new Error("Rejection reason is required.");const lock=LockService.getScriptLock();lock.waitLock(15000);try{const {ss,sh}=societySheet_(session,"Fund Inflow Register"),ledger=operationLedger_(ss),op=requireOperationId_(body),prior=findOperation_(ledger,op);if(prior&&prior.status==="DONE")return json_({status:"success",duplicate:true});if(prior)throw new Error("A previous payment rejection is incomplete; reconcile it before retrying.");const priorTxn=findOperationByActionRecord_(ledger,"rejectPayment",body.transactionId);if(priorTxn){if(priorTxn.status==="DONE")return json_({status:"success",duplicate:true});throw new Error("A previous rejection for this payment is incomplete; reconcile it before retrying.");}const f=rowById_(sh,"Transaction_ID",body.transactionId);if(!f)throw new Error("Payment not found.");const rec=objectFromRow_(f.headers,f.values);if(rec.Receipt_Status!=="Pending Verification")throw new Error("Only pending payments can be rejected.");writeOperation_(ledger,op,"rejectPayment",body.transactionId,"STARTED",{});updateByHeaders_(sh,f.row,{Receipt_Status:"Rejected",Remarks:String(rec.Remarks||"")+" | Rejected: "+reason},["Transaction_ID","Receipt_Number"]);writeOperation_(ledger,op,"rejectPayment",body.transactionId,"DONE",{transactionId:body.transactionId});bumpDashboardCacheVersion_(session.societyCode);auditEvent_(session,"CANCEL","Fund Inflow Register",body.transactionId,reason,rec,{Receipt_Status:"Rejected"});return json_({status:"success"});}finally{lock.releaseLock();}}
-function settlePayment_(session,body,unused){requireRole_(session,FINANCE_ROLES.paymentVerify);const op=requireOperationId_(body),lock=LockService.getScriptLock();lock.waitLock(20000);try{const {ss,sh}=societySheet_(session,"Fund Inflow Register"),ledger=operationLedger_(ss),prior=findOperation_(ledger,op);if(prior&&prior.status==="DONE")return json_({status:"success",duplicate:true,data:JSON.parse(prior.result)});if(prior)throw new Error("A previous payment confirmation is incomplete; reconcile it before retrying.");const priorTxn=findOperationByActionRecord_(ledger,"confirmPayment",body.transactionId);if(priorTxn){if(priorTxn.status==="DONE")return json_({status:"success",duplicate:true,data:JSON.parse(priorTxn.result)});throw new Error("A previous confirmation for this payment is incomplete; reconcile it before retrying.");}const found=rowById_(sh,"Transaction_ID",body.transactionId);if(!found)throw new Error("Payment not found.");const receipt=objectFromRow_(found.headers,found.values);if(receipt.Receipt_Status!=="Pending Verification")throw new Error("Only pending payments can be confirmed.");const allocations=Array.isArray(body.allocations)?body.allocations:[];let remaining=Number(receipt.Received_Amount),totalAllocated=0;const invSh=societySheet_(session,"Invoice_Register").sh,billSh=societySheet_(session,"Bill Wise Details").sh;const invoiceRows=sheetObjects_(invSh);const toWrite=[],seenInvoiceIds={};
-    allocations.forEach(a=>{if(seenInvoiceIds[String(a.invoiceId)])throw new Error("Duplicate invoice allocation was supplied.");seenInvoiceIds[String(a.invoiceId)]=true;const inv=invoiceRows.find(x=>String(x.InvoiceID)===String(a.invoiceId));if(!inv)throw new Error("Invoice not found: "+a.invoiceId);if(String(inv.PropertyID)!==String(receipt.PropertyID))throw new Error("Payment can only be allocated to invoices for the same property.");if(String(inv.Ownership_ID)!==String(receipt.Ownership_ID))throw new Error("Invoice ownership period does not match payment ownership.");const out=Math.max(0,Number(inv.Outstanding_Amount||0)),amt=Number(a.amount);if(!isFinite(amt)||amt<=0||amt>out||amt>remaining)throw new Error("Invalid allocation amount.");const after=out-amt;toWrite.push({invoice:inv,amount:amt,before:out,after});remaining-=amt;totalAllocated+=amt;});
-    const bankSh=societySheet_(session,"Bank Account Master").sh;let bankId=String(receipt.Bank_Account||"");let bf=bankId?rowById_(bankSh,"BankAccount_ID",bankId):null;if(!bf){const activeBanks=sheetObjects_(bankSh).filter(b=>String(b.Status||"Active")==="Active");const defaultBank=activeBanks.find(b=>String(b.Is_Default||"").toLowerCase()==="true"||String(b.Is_Default||"")==="1")||activeBanks[0];if(defaultBank){bankId=String(defaultBank.BankAccount_ID);bf=rowById_(bankSh,"BankAccount_ID",bankId);}}if(!bf)throw new Error("No active bank account is configured; payment confirmation was not completed.");const receiptNo=nextReceiptNumber_(sh);
-    writeOperation_(ledger,op,"confirmPayment",body.transactionId,"STARTED",{});
+function settlePayment_(session,body,allowConfirmedAdvance){requireRole_(session,FINANCE_ROLES.paymentVerify);const norm=v=>String(v==null?"":v).trim().toUpperCase();const op=requireOperationId_(body),lock=LockService.getScriptLock();lock.waitLock(20000);try{const {ss,sh}=societySheet_(session,"Fund Inflow Register"),ledger=operationLedger_(ss),prior=findOperation_(ledger,op);if(prior&&prior.status==="DONE")return json_({status:"success",duplicate:true,data:JSON.parse(prior.result)});if(prior)throw new Error("A previous payment confirmation is incomplete; reconcile it before retrying.");const actionKey=allowConfirmedAdvance?"allocatePayment":"confirmPayment";if(!allowConfirmedAdvance){const priorTxn=findOperationByActionRecord_(ledger,"confirmPayment",body.transactionId);if(priorTxn){if(priorTxn.status==="DONE")return json_({status:"success",duplicate:true,data:JSON.parse(priorTxn.result)});throw new Error("A previous confirmation for this payment is incomplete; reconcile it before retrying.");}}const found=rowById_(sh,"Transaction_ID",body.transactionId);if(!found)throw new Error("Payment not found.");const receipt=objectFromRow_(found.headers,found.values);const status=String(receipt.Receipt_Status||"").trim();const isPending=status==="Pending Verification";const isConfirmedAdvance=Boolean(allowConfirmedAdvance)&&status==="Confirmed";if(!isPending&&!isConfirmedAdvance)throw new Error(allowConfirmedAdvance?"Only pending or confirmed advance payments can be allocated.":"Only pending payments can be confirmed.");const allocations=Array.isArray(body.allocations)?body.allocations:[];if(isConfirmedAdvance&&!allocations.length)throw new Error("Select at least one invoice to allocate advance balance.");let remaining=isConfirmedAdvance?Math.max(0,Number(receipt.Unallocated_Amount||0)):Number(receipt.Received_Amount),totalAllocated=0;if(isConfirmedAdvance&&remaining<=0)throw new Error("No unallocated advance balance remains on this receipt.");const invSh=societySheet_(session,"Invoice_Register").sh,billSh=societySheet_(session,"Bill Wise Details").sh;const invoiceRows=sheetObjects_(invSh);const toWrite=[],seenInvoiceIds={};
+    allocations.forEach(a=>{if(seenInvoiceIds[norm(a.invoiceId)])throw new Error("Duplicate invoice allocation was supplied.");seenInvoiceIds[norm(a.invoiceId)]=true;const inv=invoiceRows.find(x=>norm(x.InvoiceID)===norm(a.invoiceId));if(!inv)throw new Error("Invoice not found: "+a.invoiceId);if(norm(inv.PropertyID)!==norm(receipt.PropertyID))throw new Error("Payment can only be allocated to invoices for the same property.");if(norm(inv.Ownership_ID)!==norm(receipt.Ownership_ID))throw new Error("Invoice ownership period does not match payment ownership.");const out=Math.max(0,Number(inv.Outstanding_Amount||0)),amt=Number(a.amount);if(!isFinite(amt)||amt<=0||amt>out||amt>remaining)throw new Error("Invalid allocation amount.");const after=out-amt;toWrite.push({invoice:inv,amount:amt,before:out,after});remaining-=amt;totalAllocated+=amt;});
+    let bankId=String(receipt.Bank_Account||""),receiptNo=String(receipt.Receipt_Number||""),bf=null,bankRec=null;
+    if(isPending){
+      const bankSh=societySheet_(session,"Bank Account Master").sh;bf=bankId?rowById_(bankSh,"BankAccount_ID",bankId):null;if(!bf){const activeBanks=sheetObjects_(bankSh).filter(b=>String(b.Status||"Active")==="Active");const defaultBank=activeBanks.find(b=>String(b.Is_Default||"").toLowerCase()==="true"||String(b.Is_Default||"")==="1")||activeBanks[0];if(defaultBank){bankId=String(defaultBank.BankAccount_ID);bf=rowById_(bankSh,"BankAccount_ID",bankId);}}if(!bf)throw new Error("No active bank account is configured; payment confirmation was not completed.");receiptNo=nextReceiptNumber_(sh);bankRec=objectFromRow_(bf.headers,bf.values);
+    }
+    writeOperation_(ledger,op,actionKey,body.transactionId,"STARTED",{});
     const writtenAllocations=[];toWrite.forEach(x=>{const f=rowById_(invSh,"InvoiceID",x.invoice.InvoiceID);updateByHeaders_(invSh,f.row,{Paid_Amount:Number(x.invoice.Paid_Amount||0)+x.amount,Outstanding_Amount:x.after,Invoice_Status:x.after<=0?"Paid":"Partially Paid"},["InvoiceID","Invoice_Number"]);const allocation={Allocation_ID:"ALC-"+randomHex_(7),Transaction_ID:receipt.Transaction_ID,InvoiceID:x.invoice.InvoiceID,PropertyID:receipt.PropertyID,Ownership_ID:receipt.Ownership_ID,OwnerID:receipt.OwnerID,Invoice_Number:x.invoice.Invoice_Number,Invoice_Amount:x.invoice.Net_Charge_Amount,Previously_Paid:x.invoice.Paid_Amount,Outstanding_Before:x.before,Allocated_Amount:x.amount,Outstanding_After:x.after,Allocation_Date:new Date(),Created_By:session.userId,Created_At:new Date()};appendByHeaders_(billSh,allocation);writtenAllocations.push(allocation);});
-    updateByHeaders_(bankSh,bf.row,{Current_Balance:Number(objectFromRow_(bf.headers,bf.values).Current_Balance||0)+Number(receipt.Received_Amount)},["BankAccount_ID","Account_Number"]);updateByHeaders_(sh,found.row,{Receipt_Status:"Confirmed",Unallocated_Amount:remaining,Bank_Account:bankId,Receipt_Number:receiptNo},["Transaction_ID"]);
-    const bankRec=objectFromRow_(bf.headers,bf.values);
-    const journalEntries=[{accountName:"Bank: "+String(bankRec.Bank_Name||bankRec.Account_Name||bankId),accountType:"Asset",debit:Number(receipt.Received_Amount),credit:0,propertyId:receipt.PropertyID,ownershipId:receipt.Ownership_ID,narration:"Receipt "+receiptNo}];
-    if(totalAllocated>0)journalEntries.push({accountName:"Accounts Receivable",accountType:"Asset",debit:0,credit:totalAllocated,propertyId:receipt.PropertyID,ownershipId:receipt.Ownership_ID,narration:"Allocation for receipt "+receiptNo});
-    if(remaining>0)journalEntries.push({accountName:"Resident Advances",accountType:"Liability",debit:0,credit:remaining,propertyId:receipt.PropertyID,ownershipId:receipt.Ownership_ID,narration:"Unallocated advance "+receiptNo});
-    postJournalEntry_(ss,"Receipt",receipt.Transaction_ID,new Date(),journalEntries,session);
-    const result={transactionId:receipt.Transaction_ID,receiptNo,bankAccount:bankId,allocated:totalAllocated,unallocated:remaining,allocationRows:writtenAllocations};writeOperation_(ledger,op,"confirmPayment",receipt.Transaction_ID,"DONE",result);clearFundBalanceCache_(session.societyCode);bumpDashboardCacheVersion_(session.societyCode);auditEvent_(session,"ALLOCATE","Fund Inflow Register",receipt.Transaction_ID,"Allocated="+totalAllocated+", advance="+remaining,receipt,{Receipt_Status:"Confirmed",Receipt_Number:receiptNo,Unallocated_Amount:remaining,Bank_Account:bankId});return json_({status:"success",data:result});
+    if(isPending){
+      const bankSh=societySheet_(session,"Bank Account Master").sh;
+      updateByHeaders_(bankSh,bf.row,{Current_Balance:Number(bankRec.Current_Balance||0)+Number(receipt.Received_Amount)},["BankAccount_ID","Account_Number"]);
+      updateByHeaders_(sh,found.row,{Receipt_Status:"Confirmed",Unallocated_Amount:remaining,Bank_Account:bankId,Receipt_Number:receiptNo},["Transaction_ID"]);
+      const journalEntries=[{accountName:"Bank: "+String(bankRec.Bank_Name||bankRec.Account_Name||bankId),accountType:"Asset",debit:Number(receipt.Received_Amount),credit:0,propertyId:receipt.PropertyID,ownershipId:receipt.Ownership_ID,narration:"Receipt "+receiptNo}];
+      if(totalAllocated>0)journalEntries.push({accountName:"Accounts Receivable",accountType:"Asset",debit:0,credit:totalAllocated,propertyId:receipt.PropertyID,ownershipId:receipt.Ownership_ID,narration:"Allocation for receipt "+receiptNo});
+      if(remaining>0)journalEntries.push({accountName:"Resident Advances",accountType:"Liability",debit:0,credit:remaining,propertyId:receipt.PropertyID,ownershipId:receipt.Ownership_ID,narration:"Unallocated advance "+receiptNo});
+      postJournalEntry_(ss,"Receipt",receipt.Transaction_ID,new Date(),journalEntries,session);
+    } else {
+      updateByHeaders_(sh,found.row,{Unallocated_Amount:remaining},["Transaction_ID","Receipt_Number"]);
+      if(totalAllocated>0){
+        postJournalEntry_(ss,"ReceiptAllocation",receipt.Transaction_ID+"-"+op.slice(-6),new Date(),[
+          {accountName:"Resident Advances",accountType:"Liability",debit:totalAllocated,credit:0,propertyId:receipt.PropertyID,ownershipId:receipt.Ownership_ID,narration:"Advance allocation for receipt "+(receiptNo||receipt.Transaction_ID)},
+          {accountName:"Accounts Receivable",accountType:"Asset",debit:0,credit:totalAllocated,propertyId:receipt.PropertyID,ownershipId:receipt.Ownership_ID,narration:"Advance allocation for receipt "+(receiptNo||receipt.Transaction_ID)}
+        ],session);
+      }
+    }
+    const result={transactionId:receipt.Transaction_ID,receiptNo,bankAccount:bankId,allocated:totalAllocated,unallocated:remaining,allocationRows:writtenAllocations};writeOperation_(ledger,op,actionKey,receipt.Transaction_ID,"DONE",result);clearFundBalanceCache_(session.societyCode);bumpDashboardCacheVersion_(session.societyCode);auditEvent_(session,"ALLOCATE","Fund Inflow Register",receipt.Transaction_ID,"Allocated="+totalAllocated+", advance="+remaining,receipt,{Receipt_Status:"Confirmed",Receipt_Number:receiptNo,Unallocated_Amount:remaining,Bank_Account:bankId});return json_({status:"success",data:result});
   }finally{lock.releaseLock();}}
-function allocatePayment_(session,body){requirePermission_(session,"Bill Wise Details","Can_Edit");return settlePayment_(session,body,false);}
+function allocatePayment_(session,body){requirePermission_(session,"Bill Wise Details","Can_Edit");return settlePayment_(session,body,true);}
 function createExpense_(session,body){requireRole_(session,FINANCE_ROLES.expenseCreate);requirePermission_(session,"Expenses","Can_Create");const op=requireOperationId_(body),r=body.record||{},amount=Number(r.Payment_Amount);if(!isFinite(amount)||amount<=0)throw new Error("Expense amount must be greater than zero.");if(!cleanText_(r.Expense_Category,100)||!cleanText_(r.Payee_Name,120)||!cleanText_(r.Particulars,300))throw new Error("Expense category, payee and particulars are required.");if(["UPI","NEFT","IMPS","Cheque","Cash","Card"].indexOf(String(r.Payment_Mode))<0)throw new Error("Invalid expense payment mode.");const lock=LockService.getScriptLock();lock.waitLock(15000);try{const bankSh=societySheet_(session,"Bank Account Master").sh;if(!sheetObjects_(bankSh).some(b=>String(b.BankAccount_ID)===String(r.Bank_Account)&&String(b.Status||"Active")==="Active"))throw new Error("Select an active society bank account.");const {ss,sh}=societySheet_(session,"Expense Register"),ledger=operationLedger_(ss),prior=findOperation_(ledger,op);if(prior&&prior.status==="DONE")return json_({status:"success",duplicate:true,data:JSON.parse(prior.result)});if(prior)throw new Error("A previous expense creation is incomplete; reconcile it before retrying.");const existingExpense=sheetObjects_(sh).find(x=>String(x.Payment_Reference||"")===String(r.Payment_Reference||"")&&String(x.Payee_Name||"").toLowerCase()===String(r.Payee_Name||"").toLowerCase()&&Number(x.Payment_Amount||0)===amount&&String(x.Expense_Status||"")!=="Cancelled"&&String(r.Payment_Reference||"")!=="N/A");if(existingExpense)throw new Error("An expense with the same payee, payment reference and amount already exists.");writeOperation_(ledger,op,"createExpense","","STARTED",{});const id="EXP-"+randomHex_(8).toUpperCase(),voucher="VOU-"+new Date().getFullYear()+"-"+String(Math.max(1,sh.getLastRow())).padStart(6,"0");const rec=Object.assign({},r,{Expense_ID:id,Voucher_No:voucher,Expense_Status:"Pending Approval",Created_By:session.userId,Created_At:new Date(),Approved_By:"",Approved_At:"",Cancelled_By:"",Cancelled_At:"",Cancellation_Reason:""});appendByHeaders_(sh,rec);writeOperation_(ledger,op,"createExpense",id,"DONE",{expenseId:id,voucherNo:voucher});auditEvent_(session,"CREATE","Expense Register",id,"Voucher="+voucher,"",rec);return json_({status:"success",data:{expenseId:id,voucherNo:voucher,expense:rec}});}finally{lock.releaseLock();}}
 function approveExpense_(session,body){requireRole_(session,FINANCE_ROLES.expenseApprove);requirePermission_(session,"Expenses","Can_Approve");return updateExpenseStatus_(session,body,"Approved");}
 function markExpensePaid_(session,body){requireRole_(session,FINANCE_ROLES.expensePay);requirePermission_(session,"Expenses","Can_Edit");return updateExpenseStatus_(session,body,"Paid");}

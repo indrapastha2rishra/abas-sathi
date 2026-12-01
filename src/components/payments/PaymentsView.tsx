@@ -25,6 +25,8 @@ import {
   RotateCcw,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
   Loader2,
 } from 'lucide-react';
 import { WhatsAppShareModal } from '../modals/WhatsAppShareModal';
@@ -41,6 +43,7 @@ import {
   isConfirmedReceipt,
   isExcludedAllocationStatus,
   isExcludedInvoiceStatus,
+  roundMoney,
   toInvoiceAmount,
 } from '../../utils/invoiceOutstanding';
 import {
@@ -50,6 +53,12 @@ import {
   sortResidentReceiptsNewestFirst,
   summarizeReceipts,
 } from '../../utils/residentPortalHelpers';
+import {
+  filterLinkedBillAllocations,
+  filterLinkedPaymentHistory,
+  linkBillAllocationsWithReceipts,
+  linkPaymentHistoryWithAllocations,
+} from '../../utils/paymentHistoryLinker';
 import {
   MONTH_OPTIONS,
   buildFinancialYearOptions,
@@ -390,6 +399,10 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
   const [residentSubmitError, setResidentSubmitError] = useState('');
   const [receiptSearch, setReceiptSearch] = useState('');
   const [receiptStatusFilter, setReceiptStatusFilter] = useState('All');
+  const [residentFyId, setResidentFyId] = useState<string>('ALL');
+  const [residentMonth, setResidentMonth] = useState<number>(0);
+  const [expandedTxnIds, setExpandedTxnIds] = useState<Record<string, boolean>>({});
+  const [actionError, setActionError] = useState('');
   const [proofDownloadError, setProofDownloadError] = useState('');
   const invoiceSelectionInitialized = useRef(false);
   useEffect(() => {
@@ -467,6 +480,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
     const numericAmount = toAmt(recordAmount);
     if (!recordPropertyId || numericAmount <= 0 || recordingPayment) return;
     setRecordingPayment(true);
+    setActionError('');
     try {
       const created = await submitResidentPayment({
         propertyId: recordPropertyId,
@@ -483,7 +497,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
       setRecordInvoiceIds([]);
       setRecordAmount('');
     } catch (error: any) {
-      window.alert(error?.message || 'Payment could not be recorded.');
+      setActionError(error?.message || 'Payment could not be recorded.');
     } finally {
       setRecordingPayment(false);
     }
@@ -569,26 +583,68 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
   const [confirmingReceipt, setConfirmingReceipt] = useState<FundInflowRegister | null>(null);
 
   const handleConfirmReceipt = async (receipt: FundInflowRegister) => {
+    setActionError('');
     try {
       const confirmed = await confirmAndAllocatePayment(receipt.Transaction_ID, undefined, receipt);
       setConfirmingReceipt(null);
       setRegisterReceipts((prev) => prev.map((r) => (r.Transaction_ID === confirmed.Transaction_ID ? confirmed : r)));
+      if (isStaffReceiptRegister) {
+        forceNextFetchRef.current = true;
+        setManualReloadTick((n) => n + 1);
+      }
       setPreviewReceipt(confirmed);
+    } catch (error: any) {
+      setActionError(error?.message || 'Payment confirmation failed.');
     }
-    catch (error:any) { window.alert(error?.message || 'Payment confirmation failed.'); }
+  };
+
+  const handleSyncAllPaymentSheets = async () => {
+    setActionError('');
+    await refreshActiveData();
+    if (isStaffReceiptRegister) {
+      forceNextFetchRef.current = true;
+      setManualReloadTick((n) => n + 1);
+    }
+    if (isStaffAllocationRegister) {
+      forceNextAllocFetchRef.current = true;
+      setAllocReloadTick((n) => n + 1);
+    }
+  };
+
+  const toggleExpandedReceipt = (txnId: string) => {
+    setExpandedTxnIds((prev) => ({ ...prev, [txnId]: !prev[txnId] }));
   };
 
   return (
     <div className="space-y-6">
+      {actionError && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800 flex items-center justify-between gap-3"
+        >
+          <span className="flex items-center gap-2 font-semibold">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{actionError}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setActionError('')}
+            className="font-bold underline cursor-pointer shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Title & Navigation */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#E8E1D4] pb-4">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-[#29352D] flex items-center gap-2">
             <CreditCard className="h-5 w-5 text-[#536B4D]" />
-            {activeRole === 'Resident' && initialSubTab === 'receipts' ? 'My Receipts / আমার রসিদ' : `${t.navPayments} / পেমেন্ট ও মানি রসিদ`}
+            {activeRole === 'Resident' && initialSubTab === 'receipts' ? 'Payment History & Receipts / আমার রসিদ' : `${t.navPayments} / পেমেন্ট ও মানি রসিদ`}
           </h1>
           <p className="text-xs text-gray-500">
-            Society UPI payments, fund inflow tracking, and safe bill-wise allocation
+            Linked live with Fund Inflow Register &amp; Bill Wise Details sheets
           </p>
         </div>
 
@@ -1073,23 +1129,33 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
         </div>
       )}
 
-      {/* SUBTAB 2: RECEIPT REGISTER */}
+      {/* SUBTAB 2: RECEIPT REGISTER / PAYMENT HISTORY */}
       {subTab === 'receipts' && (() => {
-        const sourceStaffReceipts = isStaffReceiptRegister ? registerReceipts : residentScopedReceipts;
-        const filteredReceipts = (activeRole === 'Resident' ? residentScopedReceipts : sourceStaffReceipts).filter((rec) => {
-          const q = receiptSearch.trim().toLowerCase();
-          const matchesQuery = !q ||
-            String(rec.Receipt_Number || '').toLowerCase().includes(q) ||
-            String(rec.Transaction_ID || '').toLowerCase().includes(q) ||
-            String(rec.Flat_No || '').toLowerCase().includes(q) ||
-            String(rec.Owner_Name || '').toLowerCase().includes(q) ||
-            String(rec.Received_Reference || '').toLowerCase().includes(q) ||
-            String(rec.Received_Mode || '').toLowerCase().includes(q);
-          const matchesStatus = receiptStatusFilter === 'All' || String(rec.Receipt_Status || '').trim() === receiptStatusFilter;
-          return matchesQuery && matchesStatus;
+        const sourceReceipts = isStaffReceiptRegister ? registerReceipts : residentScopedReceipts;
+        const sourceAllocations = residentScopedAllocations;
+        const { entries: linkedEntries, summary: linkedSummary } = linkPaymentHistoryWithAllocations({
+          receipts: sourceReceipts,
+          billAllocations: sourceAllocations,
+          invoices: activeRole === 'Resident' ? residentScopedInvoicesRaw : invoices,
+          properties,
+          owners,
+          ownerships,
         });
-        const confirmedSum = residentReceiptSummary.confirmedReceivedTotal;
-        const advanceSum = residentReceiptSummary.advanceCreditTotal;
+        const residentFyOpt =
+          activeRole === 'Resident' && residentFyId !== 'ALL'
+            ? fyOptions.find((f) => f.fyId === residentFyId)
+            : undefined;
+        const filteredEntries = filterLinkedPaymentHistory(linkedEntries, {
+          search: receiptSearch,
+          status: receiptStatusFilter,
+          fyFromDate: residentFyOpt?.startDate || '',
+          fyToDate: residentFyOpt?.endDate || '',
+          month: activeRole === 'Resident' ? residentMonth : 0,
+        });
+        const confirmedSum = linkedSummary.confirmedReceivedTotal;
+        const allocatedSum = linkedSummary.allocatedTotal;
+        const advanceSum = linkedSummary.unallocatedTotal;
+        const colSpanCount = 11;
         return (
           <div className="space-y-4">
             {activeRole === 'Resident' && dataLoadError && (
@@ -1100,7 +1166,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                 <span className="font-semibold">{dataLoadError}</span>
                 <button
                   type="button"
-                  onClick={() => void refreshActiveData()}
+                  onClick={() => void handleSyncAllPaymentSheets()}
                   disabled={isRefreshingData}
                   className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-800 cursor-pointer shrink-0"
                 >
@@ -1119,16 +1185,19 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                 <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4">
                   <p className="text-xs text-gray-500">Confirmed Payments</p>
                   <p className="mt-1 text-lg font-bold text-emerald-700">₹{confirmedSum.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</p>
+                  <p className="text-[10px] text-gray-400 mt-0.5">Fund Inflow Register ({linkedSummary.confirmedCount})</p>
                 </div>
                 <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4">
-                  <p className="text-xs text-gray-500">Pending Verification</p>
-                  <p className="mt-1 text-lg font-bold text-amber-700">
-                    {pendingResidentReceipts.length} (₹{pendingResidentAmount.toLocaleString('en-IN', { maximumFractionDigits: 2 })})
+                  <p className="text-xs text-gray-500">Bill-wise Allocated</p>
+                  <p className="mt-1 text-lg font-bold text-[#536B4D]">₹{allocatedSum.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</p>
+                  <p className="text-[10px] text-gray-400 mt-0.5">Bill Wise Details ({linkedSummary.linkedAllocationsCount} bills)</p>
+                </div>
+                <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4">
+                  <p className="text-xs text-gray-500">Advance / Pending</p>
+                  <p className="mt-1 text-lg font-bold text-amber-700">₹{advanceSum.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</p>
+                  <p className="text-[10px] text-gray-400 mt-0.5">
+                    Pending: {pendingResidentReceipts.length} (₹{pendingResidentAmount.toLocaleString('en-IN', { maximumFractionDigits: 2 })})
                   </p>
-                </div>
-                <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4">
-                  <p className="text-xs text-gray-500">Advance Credit</p>
-                  <p className="mt-1 text-lg font-bold text-[#536B4D]">₹{advanceSum.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</p>
                 </div>
                 <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4 flex items-center justify-between gap-2">
                   <div>
@@ -1137,7 +1206,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                   </div>
                   <button
                     type="button"
-                    onClick={() => void refreshActiveData()}
+                    onClick={() => void handleSyncAllPaymentSheets()}
                     disabled={isRefreshingData}
                     className="inline-flex items-center gap-1 rounded-xl border border-[#E8E1D4] px-2.5 py-1.5 text-xs font-semibold text-[#536B4D] hover:bg-[#F7F4EC] cursor-pointer"
                   >
@@ -1145,6 +1214,69 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                     <span>Sync</span>
                   </button>
                 </div>
+              </div>
+            )}
+
+            {activeRole === 'Resident' && (
+              <div className="bg-white p-3.5 rounded-2xl border border-[#E8E1D4] shadow-2xs flex flex-wrap items-end justify-between gap-3">
+                <div className="flex flex-wrap items-end gap-3">
+                  <div className="min-w-[160px]">
+                    <label htmlFor="resident-history-fy" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
+                      Financial Year
+                    </label>
+                    <select
+                      id="resident-history-fy"
+                      aria-label="Financial Year"
+                      value={residentFyId}
+                      onChange={(e) => setResidentFyId(e.target.value)}
+                      className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-1.5 text-xs font-semibold text-[#29352D]"
+                    >
+                      <option value="ALL">All Financial Years</option>
+                      {fyOptions.map((fy) => (
+                        <option key={fy.fyId} value={fy.fyId}>
+                          {fy.label}{fy.isCurrent ? ' (Current)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="min-w-[150px]">
+                    <label htmlFor="resident-history-month" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
+                      Month
+                    </label>
+                    <select
+                      id="resident-history-month"
+                      aria-label="Month"
+                      value={residentMonth}
+                      onChange={(e) => setResidentMonth(Number(e.target.value))}
+                      className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-1.5 text-xs font-semibold text-[#29352D]"
+                    >
+                      <option value={0}>All Months</option>
+                      {MONTH_OPTIONS.map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {(residentFyId !== 'ALL' || residentMonth !== 0 || receiptSearch || receiptStatusFilter !== 'All') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setResidentFyId('ALL');
+                        setResidentMonth(0);
+                        setReceiptSearch('');
+                        setReceiptStatusFilter('All');
+                      }}
+                      className="inline-flex items-center gap-1 rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-1.5 text-xs font-semibold text-[#29352D] hover:bg-[#EFE9DC] cursor-pointer"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 text-[#536B4D]" />
+                      <span>Reset</span>
+                    </button>
+                  )}
+                </div>
+                <span className="text-[11px] text-gray-500">
+                  Showing <strong>{filteredEntries.length}</strong> of <strong>{linkedEntries.length}</strong> payment(s)
+                </span>
               </div>
             )}
 
@@ -1208,6 +1340,16 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                       <RotateCcw className="h-3.5 w-3.5 text-[#536B4D]" />
                       <span>Reset Filter</span>
                     </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleSyncAllPaymentSheets()}
+                      disabled={isRefreshingData || registerLoading}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E8E1D4] bg-white px-3.5 py-2 text-xs font-semibold text-[#536B4D] hover:bg-[#F7F4EC] transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingData || registerLoading ? 'animate-spin' : ''}`} />
+                      <span>Sync Sheets</span>
+                    </button>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2 text-xs">
@@ -1247,14 +1389,18 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
               <div className="p-4 border-b border-[#E8E1D4] bg-[#F7F4EC] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h3 className="font-bold text-[#29352D] text-sm">{activeRole === 'Resident' ? 'My Payment History & Receipts / আমার রসিদ' : 'Fund Inflow Register / প্রাপ্তি রেজিস্টার'}</h3>
-                  <p className="text-xs text-gray-500">{activeRole === 'Resident' ? 'Your submitted payments, official receipts, and bill-wise adjustments' : 'Official Society Receipts and Inflow Log'}</p>
+                  <p className="text-xs text-gray-500">
+                    {activeRole === 'Resident'
+                      ? 'Linked with Fund Inflow Register and Bill Wise Details sheets'
+                      : 'Official Society Receipts linked with Bill Wise Details adjustments'}
+                  </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="relative">
                     <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-gray-400" />
                     <input
                       type="text"
-                      placeholder={activeRole === 'Resident' ? 'Search receipt or UTR...' : 'Search receipt, flat, owner...'}
+                      placeholder={activeRole === 'Resident' ? 'Search receipt, UTR, or invoice...' : 'Search receipt, flat, owner, invoice...'}
                       value={receiptSearch}
                       onChange={(e) => setReceiptSearch(e.target.value)}
                       className="rounded-xl border border-[#E8E1D4] bg-white pl-8 pr-3 py-1.5 text-xs text-[#29352D]"
@@ -1269,6 +1415,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                     <option value="All">All Statuses</option>
                     <option value="Confirmed">Confirmed</option>
                     <option value="Pending Verification">Pending Verification</option>
+                    <option value="Unallocated Advance">Unallocated Advance</option>
                     <option value="Rejected">Rejected</option>
                   </select>
                   {activeRole !== 'Resident' && (
@@ -1285,66 +1432,114 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                       <th className="px-4 py-3 font-semibold">Date</th>
                       <th className="px-4 py-3 font-semibold">Flat No</th>
                       <th className="px-4 py-3 font-semibold">Payer Name</th>
-                      <th className="px-4 py-3 font-semibold">Mode & Ref</th>
+                      <th className="px-4 py-3 font-semibold">Mode &amp; Ref</th>
                       <th className="px-4 py-3 font-semibold text-right">Received (₹)</th>
+                      <th className="px-4 py-3 font-semibold text-right">Allocated (₹)</th>
                       <th className="px-4 py-3 font-semibold text-right">Unallocated (₹)</th>
+                      <th className="px-4 py-3 font-semibold">Adjusted Bills (Bill Wise Details)</th>
                       <th className="px-4 py-3 font-semibold text-center">Status</th>
                       <th className="px-4 py-3 font-semibold text-right">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E8E1D4]">
-                    {filteredReceipts.map((rec) => {
-                      const statusLower = String(rec.Receipt_Status || (rec as any).Status || '').trim().toLowerCase();
-                      const isConfirmed = isConfirmedReceipt(rec as any);
-                      const isPending = statusLower === 'pending verification';
-                      const isRejected = statusLower === 'rejected' || statusLower === 'cancelled' || statusLower === 'bounced';
-                      const allocs = residentScopedAllocations.filter(
-                        (a) => String(a.Transaction_ID || '').trim().toUpperCase() === String(rec.Transaction_ID || '').trim().toUpperCase()
-                      );
+                    {filteredEntries.map((entry) => {
+                      const rec = entry.receipt;
+                      const allocs = entry.linkedAllocations;
+                      const rawAllocs = allocs.map((item) => item.allocation);
+                      const isExpanded =
+                        expandedTxnIds[entry.transactionId] !== undefined
+                          ? expandedTxnIds[entry.transactionId]
+                          : activeRole === 'Resident' && allocs.length > 0;
                       return (
-                        <React.Fragment key={rec.Transaction_ID}>
+                        <React.Fragment key={entry.transactionId || entry.receiptNumber}>
                           <tr className="hover:bg-neutral-50 transition-colors">
-                            <td className="px-4 py-3 font-bold text-[#29352D]">{rec.Receipt_Number || rec.Transaction_ID}</td>
-                            <td className="px-4 py-3 text-gray-500">{formatDateDisplay(rec.Date_Of_Received, '—')}</td>
-                            <td className="px-4 py-3 font-bold text-[#536B4D]">{rec.Flat_No}</td>
-                            <td className="px-4 py-3 font-medium">{rec.Owner_Name}</td>
+                            <td className="px-4 py-3 font-bold text-[#29352D]">
+                              <div>{entry.receiptNumber || entry.transactionId}</div>
+                              {entry.receiptNumber && entry.transactionId && (
+                                <div className="font-mono text-[10px] font-normal text-gray-400">{entry.transactionId}</div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-gray-500">{formatDateDisplay(entry.dateOfReceived, '—')}</td>
+                            <td className="px-4 py-3 font-bold text-[#536B4D]">{entry.flatNo || '—'}</td>
+                            <td className="px-4 py-3 font-medium">{entry.ownerName || '—'}</td>
                             <td className="px-4 py-3 font-mono text-[11px] text-gray-600">
-                              {rec.Received_Mode} • {rec.Received_Reference || '—'}
+                              {entry.receivedMode || '—'} • {entry.receivedReference || '—'}
                             </td>
                             <td className="px-4 py-3 text-right font-bold text-[#29352D]">
-                              ₹{fmtAmt(rec.Received_Amount)}
+                              ₹{fmtAmt(entry.receivedAmount)}
+                            </td>
+                            <td className="px-4 py-3 text-right font-semibold text-emerald-700">
+                              ₹{fmtAmt(entry.allocatedAmount)}
                             </td>
                             <td className="px-4 py-3 text-right font-semibold text-amber-700">
-                              ₹{fmtAmt(rec.Unallocated_Amount)}
+                              ₹{fmtAmt(entry.unallocatedAmount)}
+                            </td>
+                            <td className="px-4 py-3">
+                              {allocs.length > 0 ? (
+                                <div className="flex flex-wrap items-center gap-1">
+                                  {allocs.slice(0, 2).map((a) => (
+                                    <span
+                                      key={a.allocationId || `${a.transactionId}-${a.invoiceNumber}`}
+                                      className="inline-flex items-center rounded-md border border-[#E8E1D4] bg-[#F7F4EC] px-1.5 py-0.5 text-[10px] font-semibold text-[#29352D]"
+                                    >
+                                      {a.invoiceNumber}
+                                    </span>
+                                  ))}
+                                  {allocs.length > 2 && (
+                                    <span className="text-[10px] font-semibold text-gray-500">+{allocs.length - 2} more</span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleExpandedReceipt(entry.transactionId)}
+                                    className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#536B4D] hover:underline cursor-pointer ml-1"
+                                  >
+                                    {isExpanded ? (
+                                      <>
+                                        <ChevronUp className="h-3 w-3" />
+                                        <span>Hide</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <ChevronDown className="h-3 w-3" />
+                                        <span>Details ({allocs.length})</span>
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
+                              ) : entry.isConfirmed ? (
+                                <span className="text-[11px] text-amber-700 font-medium">Advance Credit</span>
+                              ) : (
+                                <span className="text-[11px] text-gray-400">—</span>
+                              )}
                             </td>
                             <td className="px-4 py-3 text-center">
                               <span
                                 className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                                  isConfirmed
+                                  entry.isConfirmed
                                     ? 'bg-emerald-100 text-emerald-800'
-                                    : isRejected
+                                    : entry.isRejected
                                     ? 'bg-red-100 text-red-800'
                                     : 'bg-amber-100 text-amber-800'
                                 }`}
                               >
-                                {rec.Receipt_Status}
+                                {entry.status}
                               </span>
                             </td>
                             <td className="px-4 py-3 text-right space-x-2">
-                              {isPending && activeRole !== 'Resident' && hasPermission('Payments','Can_Approve') ? (
+                              {entry.isPending && activeRole !== 'Resident' && hasPermission('Payments','Can_Approve') ? (
                                 <button
                                   onClick={() => setConfirmingReceipt(rec)}
                                   className="px-2.5 py-1 rounded-lg bg-emerald-700 text-white font-bold text-[11px] hover:bg-emerald-800 shadow-2xs cursor-pointer"
                                 >
                                   Verify & Allocate
                                 </button>
-                              ) : isConfirmed ? (
+                              ) : entry.isConfirmed ? (
                                 <>
                                   <button onClick={() => setPreviewReceipt(rec)} className="text-xs font-semibold text-[#536B4D] hover:underline cursor-pointer">View Receipt</button>
                                   {canUseWhatsAppMessaging(activeRole) && (
                                     <button
                                       type="button"
-                                      onClick={() => setWhatsappReceipt({ rec, allocs })}
+                                      onClick={() => setWhatsappReceipt({ rec, allocs: rawAllocs })}
                                       title="Send Money Receipt via WhatsApp"
                                       className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline cursor-pointer"
                                     >
@@ -1353,8 +1548,8 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                                     </button>
                                   )}
                                 </>
-                              ) : isRejected ? (
-                                <span className="text-[10px] text-red-700 font-semibold">{rec.Receipt_Status}</span>
+                              ) : entry.isRejected ? (
+                                <span className="text-[10px] text-red-700 font-semibold">{entry.status}</span>
                               ) : (
                                 <span className="text-[10px] text-amber-700">Awaiting verification</span>
                               )}
@@ -1370,18 +1565,39 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                               )}
                             </td>
                           </tr>
-                          {activeRole === 'Resident' && allocs.length > 0 && (
+                          {isExpanded && allocs.length > 0 && (
                             <tr className="bg-[#F7F4EC]/70">
-                              <td colSpan={9} className="px-4 py-3">
-                                <div className="font-semibold text-[#536B4D] mb-1">Bill-wise Allocation / বিল অনুযায়ী সমন্বয়</div>
+                              <td colSpan={colSpanCount} className="px-4 py-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                                  <div className="font-semibold text-[#536B4D]">
+                                    Bill-wise Allocation (Bill Wise Details) / বিল অনুযায়ী সমন্বয়
+                                  </div>
+                                  <div className="text-[11px] text-gray-600">
+                                    Total Allocated: <strong className="text-emerald-700">₹{fmtAmt(entry.allocatedAmount)}</strong>
+                                    {' · '}
+                                    Remaining Advance: <strong className="text-amber-700">₹{fmtAmt(entry.unallocatedAmount)}</strong>
+                                  </div>
+                                </div>
                                 <div className="flex flex-wrap gap-2">
                                   {allocs.map((a) => (
-                                    <span key={a.Allocation_ID} className="rounded-lg border border-[#E8E1D4] bg-white px-3 py-2 text-[11px]">
-                                      <strong className="block text-[#29352D]">{a.Invoice_Number}</strong>
-                                      <span className="block text-gray-500">Invoice: ₹{toAmt(a.Invoice_Amount).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}</span>
-                                      <span className="block text-emerald-700">Allocated: ₹{toAmt(a.Allocated_Amount).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}</span>
-                                      <span className="block text-amber-700">Balance After: ₹{toAmt(a.Outstanding_After).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}</span>
-                                    </span>
+                                    <div key={a.allocationId || `${a.transactionId}-${a.invoiceNumber}`} className="rounded-lg border border-[#E8E1D4] bg-white px-3 py-2 text-[11px] min-w-[200px]">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <strong className="text-[#29352D]">{a.invoiceNumber}</strong>
+                                        <span className="font-mono text-[10px] text-gray-400">{a.allocationId}</span>
+                                      </div>
+                                      {a.invoicePurpose && (
+                                        <span className="block text-gray-600">{a.invoicePurpose}</span>
+                                      )}
+                                      <span className="block text-gray-500">
+                                        Date: {formatDateDisplay(a.allocationDate, '—')} · Invoice: ₹{a.invoiceAmount.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}
+                                      </span>
+                                      <span className="block text-emerald-700 font-semibold">
+                                        Allocated: ₹{a.allocatedAmount.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}
+                                      </span>
+                                      <span className="block text-amber-700">
+                                        Balance After: ₹{a.outstandingAfter.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}
+                                      </span>
+                                    </div>
                                   ))}
                                 </div>
                               </td>
@@ -1390,9 +1606,9 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                         </React.Fragment>
                       );
                     })}
-                    {isStaffReceiptRegister && registerLoading && filteredReceipts.length === 0 && (
+                    {isStaffReceiptRegister && registerLoading && filteredEntries.length === 0 && (
                       <tr>
-                        <td colSpan={9} className="px-4 py-8 text-center text-[#536B4D]">
+                        <td colSpan={colSpanCount} className="px-4 py-8 text-center text-[#536B4D]">
                           <div className="inline-flex items-center gap-2 font-medium">
                             <Loader2 className="h-4 w-4 animate-spin" />
                             <span>Loading receipts for {getMonthLabel(selectedMonth)} (FY {activeFyOption?.label || '—'})...</span>
@@ -1400,9 +1616,9 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                         </td>
                       </tr>
                     )}
-                    {!(isStaffReceiptRegister && registerLoading) && filteredReceipts.length === 0 && (
+                    {!(isStaffReceiptRegister && registerLoading) && filteredEntries.length === 0 && (
                       <tr>
-                        <td colSpan={9} className="px-4 py-8 text-center text-gray-500 italic">
+                        <td colSpan={colSpanCount} className="px-4 py-8 text-center text-gray-500 italic">
                           {isStaffReceiptRegister
                             ? (registerReceipts.length === 0
                                 ? 'No records found for the selected period'
@@ -1459,16 +1675,23 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
       {/* SUBTAB 3: BILL-WISE ALLOCATION REGISTER */}
       {subTab === 'allocation' && (() => {
         const baseAllocations = activeRole === 'Resident' ? residentScopedAllocations : allocRows;
-        const aq = allocSearch.trim().toLowerCase();
-        const allocationsForView = baseAllocations.filter((a) => {
-          if (!aq) return true;
-          return (
-            String(a.Allocation_ID || '').toLowerCase().includes(aq) ||
-            String(a.Invoice_Number || '').toLowerCase().includes(aq) ||
-            String(a.PropertyID || '').toLowerCase().includes(aq) ||
-            String(a.Transaction_ID || '').toLowerCase().includes(aq)
-          );
+        const linkedReceiptsPool = activeRole === 'Resident'
+          ? residentScopedReceipts
+          : [...receipts, ...registerReceipts];
+        const linkedAllocations = linkBillAllocationsWithReceipts({
+          receipts: linkedReceiptsPool,
+          billAllocations: baseAllocations,
+          invoices: activeRole === 'Resident' ? residentScopedInvoicesRaw : invoices,
+          properties,
+          owners,
+          ownerships,
         });
+        const allocationsForView = filterLinkedBillAllocations(linkedAllocations, {
+          search: allocSearch,
+        });
+        const totalAllocatedView = roundMoney(
+          allocationsForView.reduce((sum, item) => sum + item.allocatedAmount, 0)
+        );
         return (
         <div className="space-y-4">
           {isStaffAllocationRegister && (
@@ -1524,6 +1747,16 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                     <RotateCcw className="h-3.5 w-3.5 text-[#536B4D]" />
                     <span>Reset Filter</span>
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleSyncAllPaymentSheets()}
+                    disabled={isRefreshingData || allocLoading}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E8E1D4] bg-white px-3.5 py-2 text-xs font-semibold text-[#536B4D] hover:bg-[#F7F4EC] transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingData || allocLoading ? 'animate-spin' : ''}`} />
+                    <span>Sync Sheets</span>
+                  </button>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2 text-xs">
@@ -1567,25 +1800,36 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                 </h3>
                 <p className="text-xs text-gray-500">
                   {activeRole === 'Resident'
-                    ? 'Confirmed invoice-wise payment allocations and remaining balances for your flat'
-                    : 'Audit trail showing how payments are matched and applied to individual invoices'}
+                    ? 'Bill Wise Details linked directly to your Fund Inflow Register receipts and invoices'
+                    : 'Bill Wise Details linked to Fund Inflow Register receipts and individual invoices'}
                 </p>
               </div>
-              {isStaffAllocationRegister && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative">
-                    <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-gray-400" />
-                    <input
-                      type="text"
-                      placeholder="Search allocation, invoice, flat..."
-                      value={allocSearch}
-                      onChange={(e) => setAllocSearch(e.target.value)}
-                      className="rounded-xl border border-[#E8E1D4] bg-white pl-8 pr-3 py-1.5 text-xs text-[#29352D]"
-                    />
-                  </div>
-                  <span className="text-xs text-gray-500 font-medium">{allocTotal} Total Allocations</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-gray-400" />
+                  <input
+                    type="text"
+                    placeholder="Search allocation, receipt, invoice, flat..."
+                    value={allocSearch}
+                    onChange={(e) => setAllocSearch(e.target.value)}
+                    className="rounded-xl border border-[#E8E1D4] bg-white pl-8 pr-3 py-1.5 text-xs text-[#29352D]"
+                  />
                 </div>
-              )}
+                {activeRole === 'Resident' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleSyncAllPaymentSheets()}
+                    disabled={isRefreshingData}
+                    className="inline-flex items-center gap-1 rounded-xl border border-[#E8E1D4] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#536B4D] hover:bg-[#F7F4EC] cursor-pointer"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingData ? 'animate-spin' : ''}`} />
+                    <span>Sync</span>
+                  </button>
+                )}
+                <span className="text-xs text-gray-500 font-medium">
+                  {isStaffAllocationRegister ? `${allocTotal} Total Allocations` : `${allocationsForView.length} Allocations`}
+                </span>
+              </div>
             </div>
 
             <div className="overflow-x-auto">
@@ -1593,35 +1837,73 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                 <thead className="bg-[#536B4D] text-white">
                   <tr>
                     <th className="px-4 py-3 font-semibold">Allocation ID</th>
+                    <th className="px-4 py-3 font-semibold">Receipt / Txn (Fund Inflow)</th>
                     <th className="px-4 py-3 font-semibold">Invoice No</th>
-                    <th className="px-4 py-3 font-semibold">Property ID</th>
+                    <th className="px-4 py-3 font-semibold">Flat / Owner</th>
                     <th className="px-4 py-3 font-semibold">Allocation Date</th>
                     <th className="px-4 py-3 font-semibold text-right">Invoice Amt</th>
                     <th className="px-4 py-3 font-semibold text-right">O/S Before</th>
                     <th className="px-4 py-3 font-semibold text-right text-emerald-200">Allocated Amount</th>
                     <th className="px-4 py-3 font-semibold text-right">O/S After</th>
+                    <th className="px-4 py-3 font-semibold text-right">Receipt</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E8E1D4]">
-                  {allocationsForView.map((a) => (
-                    <tr key={a.Allocation_ID} className="hover:bg-neutral-50 transition-colors">
-                      <td className="px-4 py-3 font-mono text-gray-500">{a.Allocation_ID}</td>
-                      <td className="px-4 py-3 font-bold text-[#29352D]">{a.Invoice_Number}</td>
-                      <td className="px-4 py-3 font-mono text-[#536B4D]">{a.PropertyID}</td>
-                      <td className="px-4 py-3 text-gray-600">{formatDateDisplay(a.Allocation_Date, '—')}</td>
-                      <td className="px-4 py-3 text-right">₹{fmtAmt(a.Invoice_Amount)}</td>
-                      <td className="px-4 py-3 text-right text-gray-500">₹{fmtAmt(a.Outstanding_Before)}</td>
-                      <td className="px-4 py-3 text-right font-bold text-emerald-700">
-                        +₹{fmtAmt(a.Allocated_Amount)}
-                      </td>
-                      <td className="px-4 py-3 text-right font-bold text-[#29352D]">
-                        ₹{fmtAmt(a.Outstanding_After)}
-                      </td>
-                    </tr>
-                  ))}
+                  {allocationsForView.map((item) => {
+                    const canPreview = Boolean(item.receipt && isConfirmedReceipt(item.receipt as any) && item.receipt.Receipt_Number);
+                    return (
+                      <tr key={item.allocationId || `${item.transactionId}-${item.invoiceId}`} className="hover:bg-neutral-50 transition-colors">
+                        <td className="px-4 py-3 font-mono text-gray-500">{item.allocationId || '—'}</td>
+                        <td className="px-4 py-3">
+                          <div className="font-bold text-[#29352D]">{item.receiptNumber || item.transactionId || '—'}</div>
+                          <div className="text-[10px] text-gray-500">
+                            {item.receiptDate ? formatDateDisplay(item.receiptDate, '—') : '—'}
+                            {item.receiptMode ? ` · ${item.receiptMode}` : ''}
+                            {item.receiptStatus ? ` · ${item.receiptStatus}` : ''}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="font-bold text-[#29352D]">{item.invoiceNumber || '—'}</div>
+                          {item.invoicePurpose && (
+                            <div className="text-[10px] text-gray-500">{item.invoicePurpose}</div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="font-semibold text-[#536B4D]">
+                            {item.flatNo ? `Flat ${item.flatNo}` : item.propertyId || '—'}
+                          </div>
+                          {item.ownerName && (
+                            <div className="text-[10px] text-gray-500">{item.ownerName}</div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-gray-600">{formatDateDisplay(item.allocationDate, '—')}</td>
+                        <td className="px-4 py-3 text-right">₹{fmtAmt(item.invoiceAmount)}</td>
+                        <td className="px-4 py-3 text-right text-gray-500">₹{fmtAmt(item.outstandingBefore)}</td>
+                        <td className="px-4 py-3 text-right font-bold text-emerald-700">
+                          +₹{fmtAmt(item.allocatedAmount)}
+                        </td>
+                        <td className="px-4 py-3 text-right font-bold text-[#29352D]">
+                          ₹{fmtAmt(item.outstandingAfter)}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          {canPreview && item.receipt ? (
+                            <button
+                              type="button"
+                              onClick={() => setPreviewReceipt(item.receipt)}
+                              className="font-semibold text-[#536B4D] hover:underline cursor-pointer"
+                            >
+                              View Receipt
+                            </button>
+                          ) : (
+                            <span className="text-gray-400">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                   {isStaffAllocationRegister && allocLoading && allocationsForView.length === 0 && (
                     <tr>
-                      <td colSpan={8} className="px-4 py-8 text-center text-[#536B4D]">
+                      <td colSpan={10} className="px-4 py-8 text-center text-[#536B4D]">
                         <div className="inline-flex items-center gap-2 font-medium">
                           <Loader2 className="h-4 w-4 animate-spin" />
                           <span>Loading bill-wise allocations for {getMonthLabel(allocMonth)} (FY {activeAllocFyOption?.label || '—'})...</span>
@@ -1631,16 +1913,25 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                   )}
                   {!(isStaffAllocationRegister && allocLoading) && allocationsForView.length === 0 && (
                     <tr>
-                      <td colSpan={8} className="px-4 py-8 text-center text-gray-500 italic">
+                      <td colSpan={10} className="px-4 py-8 text-center text-gray-500 italic">
                         {isStaffAllocationRegister
                           ? (allocRows.length === 0
                               ? 'No records found for the selected period'
                               : 'No records found for the selected period matching your search.')
-                          : 'No payment records found.'}
+                          : 'No payment allocation records found.'}
                       </td>
                     </tr>
                   )}
                 </tbody>
+                {allocationsForView.length > 0 && (
+                  <tfoot className="bg-[#F7F4EC] border-t border-[#E8E1D4] text-xs font-bold text-[#29352D]">
+                    <tr>
+                      <td colSpan={7} className="px-4 py-2.5 text-right">Total Allocated (Displayed):</td>
+                      <td className="px-4 py-2.5 text-right text-emerald-700">₹{fmtAmt(totalAllocatedView)}</td>
+                      <td colSpan={2} className="px-4 py-2.5"></td>
+                    </tr>
+                  </tfoot>
+                )}
               </table>
             </div>
             {isStaffAllocationRegister && allocTotal > 0 && (
