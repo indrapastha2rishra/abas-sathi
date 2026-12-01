@@ -4,7 +4,7 @@ import {
   Eye, EyeOff, Zap, UserRound, Trash2, Mail, KeyRound, CheckCircle2
 } from 'lucide-react';
 import { authRequest, backendUrl, BackendRequestError } from '../../utils/authClient';
-import { isStrongPassword, normalizeAuthRole } from '../../utils/authValidation';
+import { formatFriendlyLoginError, isStrongPassword, normalizeAuthRole } from '../../utils/authValidation';
 
 type Props = { onLogin: (session: any) => void };
 type Mode = 'login' | 'forgot' | 'reset';
@@ -28,53 +28,7 @@ function readRememberedLogin(): RememberedLogin | null {
 }
 
 function friendlyLoginError(error: unknown, language: Language): string {
-  const bn = language === 'bn';
-  if (error instanceof BackendRequestError) {
-    if (error.code === 'AUTH_ERROR' || error.code === 'VALIDATION_ERROR') {
-      return bn
-        ? 'লগইন করা যায়নি। আপনার সোসাইটি কোড, লগইন আইডি ও পাসওয়ার্ড যাচাই করুন অথবা সোসাইটি অ্যাডমিনের সঙ্গে যোগাযোগ করুন।'
-        : 'Unable to sign in. Check your Society Code, Login ID, and Password, or contact your society administrator.';
-    }
-    if (error.code === 'PERMISSION_DENIED') {
-      return bn
-        ? 'এই অ্যাকাউন্টের জন্য প্রবেশাধিকার নেই। অনুগ্রহ করে সোসাইটি অ্যাডমিনের সঙ্গে যোগাযোগ করুন।'
-        : 'Access denied for this account. Please contact your society administrator.';
-    }
-    if (error.code === 'RATE_LIMITED') {
-      return bn
-        ? 'অনেকবার চেষ্টা করা হয়েছে। ১৫ মিনিট পরে আবার চেষ্টা করুন।'
-        : 'Too many sign-in attempts. Please wait 15 minutes and try again.';
-    }
-    if (error.code === 'TIMEOUT') {
-      return bn
-        ? 'সার্ভার থেকে উত্তর আসতে বেশি সময় লাগছে। কিছুক্ষণ অপেক্ষা করে আবার লগইন করার চেষ্টা করুন।'
-        : 'The server took too long to respond. Please wait a moment and try signing in again.';
-    }
-    if (error.code === 'INVALID_RESPONSE') {
-      return bn
-        ? 'সোসাইটি সার্ভার থেকে অপ্রত্যাশিত উত্তর পাওয়া গেছে। ব্যাকএন্ড ডিপ্লয়মেন্ট যাচাই করে আবার চেষ্টা করুন।'
-        : 'Received an unexpected response from the society server. Please verify the backend deployment and try again.';
-    }
-    if (error.code === 'SERVER_ERROR') {
-      return bn
-        ? 'লগইন সার্ভার সাময়িকভাবে অনুপলব্ধ। কিছুক্ষণ পরে আবার চেষ্টা করুন।'
-        : 'The authentication service is temporarily unavailable. Please try again later.';
-    }
-    if (error.retryable) {
-      return bn
-        ? 'সার্ভারের সঙ্গে সংযোগ করা যাচ্ছে না। ইন্টারনেট সংযোগ বা সার্ভারের ঠিকানা পরীক্ষা করে আবার চেষ্টা করুন।'
-        : 'Could not reach the authentication server. Check your internet connection and try again.';
-    }
-  }
-  const message = String((error as any)?.message || '');
-  if (/too many sign-in attempts/i.test(message)) {
-    return bn
-      ? 'অনেকবার চেষ্টা করা হয়েছে। ১৫ মিনিট পরে আবার চেষ্টা করুন।'
-      : 'Too many sign-in attempts. Please wait 15 minutes and try again.';
-  }
-  return bn
-    ? 'লগইন সম্পন্ন করা যায়নি। আপনার তথ্য যাচাই করে আবার চেষ্টা করুন, অথবা সমস্যা অব্যাহত থাকলে সোসাইটি অ্যাডমিনের সঙ্গে যোগাযোগ করুন।'
-    : 'Sign-in could not be completed. Please verify your details and try again, or contact your society administrator if the issue persists.';
+  return formatFriendlyLoginError(error, language);
 }
 
 export const Login: React.FC<Props> = ({ onLogin }) => {

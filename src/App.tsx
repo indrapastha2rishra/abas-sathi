@@ -241,7 +241,10 @@ export default function App() {
       const incomingProp = String(profile.PropertyID || '').trim();
       const incomingOwn = String(profile.Ownership_ID || '').trim();
       const incomingOwner = String(profile.OwnerID || '').trim();
-      const allowExplicitClear = Boolean(profile.Mapping_Cleared);
+      const normalizedRole = normalizeAuthRole(profile.Role) || String(profile.Role).trim();
+      const allowExplicitClear = Boolean(
+        profile.Mapping_Cleared || (profile.Mapping_Conflict && normalizedRole !== 'Resident')
+      );
       const refreshed = {
         ...session,
         expiresAt: Date.now() + 21600 * 1000,
@@ -252,10 +255,11 @@ export default function App() {
           fullName: String(profile.Full_Name || session.user?.fullName || ''),
           email: String(profile.Email_ID || session.user?.email || ''),
           mobile: String(profile.Mobile_No || session.user?.mobile || ''),
-          role: normalizeAuthRole(profile.Role) || String(profile.Role).trim(),
+          role: normalizedRole,
           propertyId: incomingProp || (allowExplicitClear ? '' : String(session.user?.propertyId || '').trim()),
           ownershipId: incomingOwn || (allowExplicitClear ? '' : String(session.user?.ownershipId || '').trim()),
           ownerId: incomingOwner || (allowExplicitClear ? '' : String(session.user?.ownerId || '').trim()),
+          mappingConflict: Boolean(profile.Mapping_Conflict),
           accountStatus: String(profile.Account_Status || '').trim(),
         },
       };

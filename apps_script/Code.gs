@@ -103,7 +103,16 @@ function doPost(e) {
       case "restoreSocietyBackup": return restoreSocietyBackup_(session, body);
       case "listSocietyBackups": return listSocietyBackups_(session, body);
       case "listRecoveryOperations": return listRecoveryOperations_(session, body);
-      case "getMyProfile": return json_({status:"success",profile:publicUser_(getUserRow_(session)),society:liveSocietyPublic_(session)});
+      case "getMyProfile": {
+        const rawProfile = publicUser_(getUserRow_(session));
+        if (rawProfile.Mapping_Conflict && session.role !== "Resident") {
+          rawProfile.PropertyID = "";
+          rawProfile.Ownership_ID = "";
+          rawProfile.OwnerID = "";
+          rawProfile.Mapping_Cleared = true;
+        }
+        return json_({status:"success",profile:rawProfile,society:liveSocietyPublic_(session)});
+      }
       case "updateSocietySettings": return updateSocietySettings_(session,body);
       case "adminCreateUser": return adminCreateUser_(session,body);
       case "adminListUsers": return adminListUsers_(session);
@@ -1717,15 +1726,19 @@ function requirePermission_(session,moduleName,action,effectiveRole){
 function residentViewSession_(session,viewAsResident){
   if(!viewAsResident)return session;
   if(!["Committee","Accountant"].includes(session.role))throw new Error("Resident preview is available only to Committee and Accountant accounts.");
+  if(session.mappingConflict)throw new Error("User mapping conflict detected between Central and Society records. Contact your Society Admin.");
   const propertyId=String(session.propertyId||"").trim();
-  const ownRows=propertyId?sheetObjects_(societySheet_(session,"Ownership History").sh).filter(x=>String(x.PropertyID).trim()===propertyId&&String(x.Ownership_Status).trim()==="Current"):[];
+  const ownRows=propertyId?sheetObjects_(societySheet_(session,"Ownership History").sh).filter(x=>{
+    const st=String(x.Ownership_Status||"").trim().toUpperCase();
+    return String(x.PropertyID||"").trim().toUpperCase()===propertyId.toUpperCase()&&(st==="CURRENT"||st==="ACTIVE");
+  }):[];
   let effectiveOwnershipId=String(session.ownershipId||"").trim();
   if(!effectiveOwnershipId&&propertyId){
-    const matched=session.ownerId?ownRows.find(x=>String(x.OwnerID).trim()===String(session.ownerId).trim()):ownRows[0];
+    const matched=session.ownerId?ownRows.find(x=>String(x.OwnerID||"").trim().toUpperCase()===String(session.ownerId).trim().toUpperCase()):(ownRows.length===1?ownRows[0]:null);
     if(matched&&matched.Ownership_ID)effectiveOwnershipId=String(matched.Ownership_ID).trim();
   }
   if(!propertyId||!effectiveOwnershipId)throw new Error("Resident View requires both PropertyID and Ownership_ID linked to your user account.");
-  const current=ownRows.find(x=>String(x.Ownership_ID).trim()===effectiveOwnershipId);
+  const current=ownRows.find(x=>String(x.Ownership_ID||"").trim().toUpperCase()===effectiveOwnershipId.toUpperCase());
   if(!current)throw new Error("Your linked Ownership_ID is not current for the assigned property.");
   return Object.assign({},session,{role:"Resident",ownerId:String(current.OwnerID||session.ownerId||""),ownershipId:effectiveOwnershipId});
 }
@@ -1960,6 +1973,41 @@ function updateSocietySettings_(session, body) {
   }
 }
 
+function logAuthDiagnostic_(eventName, details) {
+  try {
+    const src = details || {};
+    const safe = {
+      event: String(eventName || "AUTH_EVENT"),
+      societyCode: String(src.societyCode || ""),
+      userId: String(src.userId || ""),
+      role: String(src.role || ""),
+      status: String(src.status || ""),
+      outcome: String(src.outcome || ""),
+      reason: String(src.reason || "").slice(0, 160)
+    };
+    if (src.lookupMs !== undefined) safe.lookupMs = Number(src.lookupMs || 0);
+    if (src.passwordVerifyMs !== undefined) safe.passwordVerifyMs = Number(src.passwordVerifyMs || 0);
+    if (src.authMs !== undefined) safe.authMs = Number(src.authMs || 0);
+    console.info("ABAS_AUTH_DIAG", JSON.stringify(safe));
+  } catch (e) {}
+}
+
+function checkAccessWindow_(userRecord) {
+  if (!userRecord) return;
+  const todayKey = fundDateKey_(new Date());
+  if (!todayKey) return;
+  const startRaw = rowField_(userRecord, ["Access_Start_Date", "Access Start Date"]);
+  const endRaw = rowField_(userRecord, ["Access_End_Date", "Access End Date"]);
+  const startKey = startRaw ? fundDateKey_(startRaw) : "";
+  const endKey = endRaw ? fundDateKey_(endRaw) : "";
+  if (startKey && todayKey < startKey) {
+    throw new Error("Account access is not active yet.");
+  }
+  if (endKey && todayKey > endKey) {
+    throw new Error("Account access has expired.");
+  }
+}
+
 function login_(body) {
   const authStartedAt = Date.now();
   let lookupMs = 0, passwordVerifyMs = 0;
@@ -1975,6 +2023,7 @@ function login_(body) {
   if (Number(cache.get(failKey) || 0) >= 10) {
     const err = new Error("Too many sign-in attempts. Please wait 15 minutes.");
     err.code = "RATE_LIMITED";
+    logAuthDiagnostic_("LOGIN_RATE_LIMITED", { societyCode: code, outcome: "BLOCKED", reason: "Rate limit exceeded" });
     throw err;
   }
 
@@ -1991,23 +2040,27 @@ function login_(body) {
         lookupMessage.includes("missing central master") ||
         lookupMessage.includes("missing central user access")) {
       recordLoginFailure_(failKey, cache);
+      logAuthDiagnostic_("LOGIN_LOOKUP_FAILED", { societyCode: code, outcome: "DENIED", reason: "Society lookup failed" });
       throw new Error(genericFailure);
     }
+    logAuthDiagnostic_("LOGIN_SERVICE_ERROR", { societyCode: code, outcome: "ERROR", reason: "Lookup service unavailable" });
     throw new Error("Authentication service temporarily unavailable. Please try again later.");
   }
 
   const society = context.society;
   const usersSheet = context.usersSheet;
   const user = context.user;
+  const expected = String(rowField_(user, ["Password_Hash", "Password Hash"]) || "").trim();
+  const rawSalt = rowField_(user, ["Password_Salt", "Password Salt"]);
+  const currentSalt = String(rawSalt == null ? "" : rawSalt);
 
   // Keep the same response for unknown Login ID or missing password metadata.
-  if (!user || !user.Password_Salt || !user.Password_Hash) {
+  if (!user || !currentSalt || !expected) {
     recordLoginFailure_(failKey, cache);
+    logAuthDiagnostic_("LOGIN_USER_MISSING_OR_NO_CREDS", { societyCode: code, outcome: "DENIED", reason: "Invalid credentials" });
     throw new Error(genericFailure);
   }
 
-  const expected = String(user.Password_Hash);
-  const currentSalt = String(user.Password_Salt);
   // Check the existing v5.1 SHA-256 format first; upgrade it after successful sign-in.
   const passwordStartedAt = Date.now();
   const legacyMatch = expected.length === 64 &&
@@ -2018,25 +2071,47 @@ function login_(body) {
 
   if (!legacyMatch && !currentMatch) {
     recordLoginFailure_(failKey, cache);
+    logAuthDiagnostic_("LOGIN_PASSWORD_MISMATCH", { societyCode: code, outcome: "DENIED", reason: "Invalid credentials" });
     throw new Error(genericFailure);
   }
 
   const mergedUser = enrichUserWithSocietyMaster_(society && society.Database_ID, user);
-  const accountStatusLower = String(mergedUser.Account_Status || "").trim().toLowerCase();
+  const accountStatusRaw = String(rowField_(mergedUser, ["Account_Status", "Account Status"]) || "").trim();
+  const accountStatusLower = accountStatusRaw.toLowerCase();
   if (accountStatusLower !== "active") {
     recordLoginFailure_(failKey, cache);
+    logAuthDiagnostic_("LOGIN_INACTIVE_ACCOUNT", {
+      societyCode: code,
+      userId: String(rowField_(mergedUser, ["UserID", "User_ID", "Access_ID"]) || "").trim(),
+      status: accountStatusRaw || "Blank",
+      outcome: "DENIED",
+      reason: "Account status not active"
+    });
     if (accountStatusLower === "inactive") {
       throw new Error("Your account is inactive.");
     }
     throw new Error(genericFailure);
   }
 
+  try {
+    checkAccessWindow_(mergedUser);
+  } catch (windowErr) {
+    logAuthDiagnostic_("LOGIN_ACCESS_WINDOW_DENIED", {
+      societyCode: code,
+      userId: String(rowField_(mergedUser, ["UserID", "User_ID", "Access_ID"]) || "").trim(),
+      status: accountStatusRaw,
+      outcome: "DENIED",
+      reason: String(windowErr && windowErr.message || windowErr)
+    });
+    throw windowErr;
+  }
+
   cache.remove(failKey);
   if (legacyMatch) {
     // Only resolve header columns when upgrading a legacy v5.1 SHA-256 hash.
     const loginHeaders = cachedAuthHeaders_(usersSheet);
-    const saltCol = loginHeaders.indexOf("Password_Salt") + 1;
-    const hashCol = loginHeaders.indexOf("Password_Hash") + 1;
+    const saltCol = headerColumnIndex_(loginHeaders, "Password_Salt") + 1;
+    const hashCol = headerColumnIndex_(loginHeaders, "Password_Hash") + 1;
     if (!saltCol || !hashCol) throw new Error("Authentication columns are missing from Society User Access.");
     const salt = randomHex_(24);
     usersSheet.getRange(user.__row, saltCol).setValue(salt);
@@ -2044,15 +2119,21 @@ function login_(body) {
   }
   // Last_Login is deferred to an authenticated metadata request after Dashboard mount.
 
-  const normalizedRole = normalizeRole_(mergedUser.Role);
+  const normalizedRole = normalizeRole_(rowField_(mergedUser, ["Role", "User_Role", "User Role"]));
   if (!normalizedRole) {
+    logAuthDiagnostic_("LOGIN_UNAUTHORIZED_ROLE", {
+      societyCode: code,
+      userId: String(rowField_(mergedUser, ["UserID", "User_ID", "Access_ID"]) || "").trim(),
+      outcome: "DENIED",
+      reason: "Unauthorized role"
+    });
     throw new Error("Your account role is not authorized. Contact your society Admin.");
   }
 
-  let resolvedUserId = String(mergedUser.UserID || mergedUser.Access_ID || "").trim();
+  let resolvedUserId = String(rowField_(mergedUser, ["UserID", "User_ID", "Access_ID"]) || "").trim();
   if (!resolvedUserId) {
     const loginHeaders = cachedAuthHeaders_(usersSheet);
-    const userIdCol = loginHeaders.indexOf("UserID") + 1;
+    const userIdCol = headerColumnIndex_(loginHeaders, "UserID") + 1;
     resolvedUserId = "USR-" + randomHex_(6).toUpperCase();
     if (userIdCol && user.__row) {
       usersSheet.getRange(user.__row, userIdCol).setValue(resolvedUserId);
@@ -2060,19 +2141,39 @@ function login_(body) {
     mergedUser.UserID = resolvedUserId;
   }
 
-  if (mergedUser.__mappingConflict) {
-    logMappingAudit_("LOGIN_BLOCKED_MAPPING_CONFLICT", {
-      userId: resolvedUserId,
-      societyCode: code,
-      role: normalizedRole,
-      conflict: mergedUser.__mappingConflictDetails || null
-    });
-    throw new Error("User mapping conflict detected between Central and Society records. Contact your Society Admin to verify your flat assignment.");
-  }
-
   let finalPropertyId = String(rowField_(mergedUser, ["PropertyID", "Property_ID", "Property ID"]) || "").trim();
   let finalOwnershipId = String(rowField_(mergedUser, ["Ownership_ID", "OwnershipID", "Ownership ID"]) || "").trim();
   let finalOwnerId = String(rowField_(mergedUser, ["OwnerID", "Owner_ID", "Owner ID"]) || "").trim();
+  const hasMappingConflict = Boolean(mergedUser.__mappingConflict);
+
+  if (hasMappingConflict) {
+    const conflictDetails = mergedUser.__mappingConflictDetails || {};
+    if (normalizedRole === "Resident") {
+      logMappingAudit_("LOGIN_BLOCKED_MAPPING_CONFLICT", {
+        userId: resolvedUserId,
+        societyCode: code,
+        role: normalizedRole,
+        conflict: conflictDetails
+      });
+      throw new Error("User mapping conflict detected between Central and Society records. Contact your Society Admin to verify your flat assignment.");
+    }
+    // Non-Resident accounts (Committee, Accountant, Admin) are not blocked by flat mapping discrepancies,
+    // but conflicting fields must never be silently assigned in the active session.
+    logMappingAudit_("LOGIN_MAPPING_CONFLICT_NON_RESIDENT_ALLOWED", {
+      userId: resolvedUserId,
+      societyCode: code,
+      role: normalizedRole,
+      conflict: conflictDetails
+    });
+    if (conflictDetails.PropertyID) {
+      finalPropertyId = "";
+      finalOwnershipId = "";
+      finalOwnerId = "";
+    } else {
+      if (conflictDetails.Ownership_ID) finalOwnershipId = "";
+      if (conflictDetails.OwnerID) finalOwnerId = "";
+    }
+  }
 
   if (normalizedRole === "Resident" && (finalPropertyId || finalOwnershipId) && society && society.Database_ID) {
     try {
@@ -2081,7 +2182,12 @@ function login_(body) {
         allowPartialMissing: !finalOwnershipId
       });
       if (verifiedMapping) {
-        if (!finalOwnerId && verifiedMapping.ownerId && finalOwnershipId) {
+        if (verifiedMapping.propertyId) finalPropertyId = verifiedMapping.propertyId;
+        if (verifiedMapping.ownershipId && (verifiedMapping.ownershipId !== finalOwnershipId || !finalOwnershipId)) {
+          finalOwnershipId = verifiedMapping.ownershipId;
+          mergedUser.Ownership_ID = finalOwnershipId;
+        }
+        if (verifiedMapping.ownerId && (!finalOwnerId || finalOwnershipId === verifiedMapping.ownershipId)) {
           finalOwnerId = verifiedMapping.ownerId;
           mergedUser.OwnerID = finalOwnerId;
         }
@@ -2112,6 +2218,7 @@ function login_(body) {
   // Every successful device login receives a separate, unpredictable token.
   // No existing device session is invalidated by a new login.
   const token = randomHex_(32);
+  const rawLoginId = rowField_(mergedUser, ["Login_ID", "Login ID"]);
   const session = {
     societyCode: code,
     societyName: String(society.Society_Name || ""),
@@ -2120,11 +2227,12 @@ function login_(body) {
     databaseId: String(society.Database_ID),
     fullName: String(mergedUser.Full_Name || ""),
     userId: resolvedUserId,
-    loginId: String(mergedUser.Login_ID || "").trim(),
+    loginId: String(rawLoginId == null ? "" : rawLoginId).trim(),
     role: normalizedRole,
     propertyId: finalPropertyId,
     ownershipId: finalOwnershipId,
     ownerId: finalOwnerId,
+    mappingConflict: hasMappingConflict,
     email: String(mergedUser.Email_ID || "").trim(),
     mobile: String(mergedUser.Mobile_No || "").trim(),
     userAccessRow: Number(user.__row || 0)
@@ -2136,19 +2244,31 @@ function login_(body) {
   const safeAuthUser = Object.assign(publicUser_(mergedUser), {
     PropertyID: finalPropertyId,
     Ownership_ID: session.ownershipId,
-    OwnerID: session.ownerId
+    OwnerID: session.ownerId,
+    Mapping_Conflict: hasMappingConflict
   });
   cache.put(sessionUserCacheKey_(code, session.userId), JSON.stringify(safeAuthUser), 30);
 
-  const clientUser = Object.assign({}, session, { accountStatus: String(mergedUser.Account_Status || "Active").trim() });
+  const clientUser = Object.assign({}, session, { accountStatus: accountStatusRaw || "Active" });
   delete clientUser.databaseId;
   delete clientUser.userAccessRow;
+  const authElapsedMs = Date.now() - authStartedAt;
+  logAuthDiagnostic_("LOGIN_SUCCESS", {
+    societyCode: code,
+    userId: resolvedUserId,
+    role: normalizedRole,
+    status: accountStatusRaw || "Active",
+    outcome: "SUCCESS",
+    lookupMs: lookupMs,
+    passwordVerifyMs: passwordVerifyMs,
+    authMs: authElapsedMs
+  });
   return json_({
     status: "success",
     token: token,
     expiresIn: CONFIG.SESSION_TTL_SECONDS,
     user: clientUser,
-    performance: { lookupMs: lookupMs, passwordVerifyMs: passwordVerifyMs, authMs: Date.now() - authStartedAt }
+    performance: { lookupMs: lookupMs, passwordVerifyMs: passwordVerifyMs, authMs: authElapsedMs }
   });
 }
 
@@ -2161,15 +2281,20 @@ function updateLoginActivity_(token) {
   const master=SpreadsheetApp.openById(getConfigValue_("CENTRAL_MASTER_SPREADSHEET_ID"));
   const sh=master.getSheetByName("Society User Access");
   if (!sh) throw new Error("Missing Central Master tab: Society User Access");
-  const headers=cachedAuthHeaders_(sh), userIdCol=headers.indexOf("UserID")+1,
-    societyCol=headers.indexOf("Society_Code")+1, statusCol=headers.indexOf("Account_Status")+1,
-    lastLoginCol=headers.indexOf("Last_Login")+1;
+  const headers=cachedAuthHeaders_(sh),
+    userIdCol=headerColumnIndex_(headers,"UserID")+1,
+    societyCol=headerColumnIndex_(headers,"Society_Code")+1,
+    statusCol=headerColumnIndex_(headers,"Account_Status")+1,
+    lastLoginCol=headerColumnIndex_(headers,"Last_Login")+1;
   if (!userIdCol||!societyCol||!statusCol||!lastLoginCol) throw new Error("Login activity columns are missing.");
   // Confirm the cached row still belongs to this user/society and is active.
   const values=sh.getRange(row,1,1,headers.length).getValues()[0], user=objectFromRow_(headers,values);
-  if (String(user.UserID||user.Access_ID||"")!==String(session.userId) ||
-      String(user.Society_Code||"").trim().toUpperCase()!==String(session.societyCode).toUpperCase() ||
-      String(user.Account_Status||"").trim().toLowerCase()!=="active") return json_({status:"success",skipped:true});
+  const rowUid = String(rowField_(user, ["UserID", "User_ID", "Access_ID"]) || "").trim().toUpperCase();
+  const rowSoc = normalizeSociety_(rowField_(user, ["Society_Code", "Society Code"]));
+  const rowStatus = String(rowField_(user, ["Account_Status", "Account Status"]) || "").trim().toLowerCase();
+  if (rowUid !== String(session.userId || "").trim().toUpperCase() ||
+      rowSoc !== normalizeSociety_(session.societyCode) ||
+      rowStatus !== "active") return json_({status:"success",skipped:true});
   const now=new Date();
   sh.getRange(row,lastLoginCol).setValue(now);
   // Update ONLY Last_Login in User Master & Role Management; never overwrite mapping fields during login activity.
@@ -2592,7 +2717,7 @@ function assertOwnership_(session,propertyId,ownershipId,ownerId){
   const norm=v=>String(v==null?"":v).trim().toUpperCase();
   const match=rows.find(r=>norm(r.PropertyID)===norm(propertyId)&&norm(r.Ownership_ID)===norm(ownershipId)&&(!ownerId||norm(r.OwnerID)===norm(ownerId)));
   if(!match)throw new Error("The ownership record does not belong to this property.");
-  if(session.role==="Resident"&&norm(match.Ownership_Status)!=="CURRENT")throw new Error("Residents may submit payments only for the current ownership period.");
+  if(session.role==="Resident"&&!["CURRENT","ACTIVE"].includes(norm(match.Ownership_Status)))throw new Error("Residents may submit payments only for the current ownership period.");
   return match;
 }
 function appendByHeaders_(sh,obj){const h=headerMap_(sh);const row=h.map(k=>Object.prototype.hasOwnProperty.call(obj,k)?obj[k]:"");sh.getRange(sh.getLastRow()+1,1,1,h.length).setValues([row]);}
@@ -3148,6 +3273,36 @@ function validatePropertyOwnershipRelation_(ss, propertyId, ownershipId, ownerId
       const st = norm(rowField_(r, ["Ownership_Status", "Ownership Status"]));
       return st === "CURRENT" || st === "ACTIVE";
     });
+    if (!activeOidRows.length && pid && !oidRows.length) {
+      // Handle legacy User Master rows where an OwnerID (e.g. OWNER-002) was placed in the Ownership_ID column:
+      // only resolve when there is a single unambiguous active/current ownership row for that PropertyID + OwnerID.
+      const propCurrentByOwner = findRowsByHeaderValue_(ownSh, "PropertyID", pid).filter(r => {
+        const st = norm(rowField_(r, ["Ownership_Status", "Ownership Status"]));
+        const rOwner = norm(rowField_(r, ["OwnerID", "Owner_ID", "Owner ID"]));
+        return (st === "CURRENT" || st === "ACTIVE") && rOwner === norm(oid);
+      });
+      if (propCurrentByOwner.length === 1) {
+        if (ownrId && norm(ownrId) !== norm(oid)) {
+          throw new Error("OwnerID " + ownrId + " does not match Ownership_ID " + oid + ".");
+        }
+        const matchedByOwner = propCurrentByOwner[0];
+        const resolvedOid = String(rowField_(matchedByOwner, ["Ownership_ID", "OwnershipID", "Ownership ID"]) || "").trim();
+        const resolvedOwner = String(rowField_(matchedByOwner, ["OwnerID", "Owner_ID", "Owner ID"]) || oid).trim();
+        logMappingAudit_("RESOLVED_OWNER_ID_IN_OWNERSHIP_COLUMN", {
+          propertyId: pid,
+          providedValue: oid,
+          resolvedOwnershipId: resolvedOid
+        });
+        return {
+          propertyId: String(rowField_(matchedByOwner, ["PropertyID", "Property_ID", "Property ID"]) || pid).trim(),
+          ownershipId: resolvedOid,
+          ownerId: resolvedOwner
+        };
+      }
+      if (propCurrentByOwner.length > 1) {
+        throw new Error("Multiple current ownership records exist for PropertyID " + pid + ". Please select an explicit Ownership_ID.");
+      }
+    }
     if (!activeOidRows.length) {
       throw new Error("Invalid or inactive Ownership_ID: " + oid);
     }
@@ -3262,9 +3417,21 @@ function mergeUserWithMasterRow_(user, masterRow) {
   if (!String(out.Full_Name || "").trim() && String(masterRow.Full_Name || "").trim()) out.Full_Name = String(masterRow.Full_Name).trim();
   if (!String(out.Email_ID || "").trim() && String(masterRow.Email_ID || "").trim()) out.Email_ID = String(masterRow.Email_ID).trim();
   if (!String(out.Mobile_No || "").trim() && String(masterRow.Mobile_No || "").trim()) out.Mobile_No = String(masterRow.Mobile_No).trim();
+  if (!String(rowField_(out, ["Role", "User_Role", "User Role"]) || "").trim()) {
+    const masterRole = String(rowField_(masterRow, ["Role", "User_Role", "User Role"]) || "").trim();
+    if (masterRole) out.Role = masterRole;
+  }
+  if (!String(rowField_(out, ["Access_Start_Date", "Access Start Date"]) || "").trim()) {
+    const masterStart = rowField_(masterRow, ["Access_Start_Date", "Access Start Date"]);
+    if (masterStart) out.Access_Start_Date = masterStart;
+  }
+  if (!String(rowField_(out, ["Access_End_Date", "Access End Date"]) || "").trim()) {
+    const masterEnd = rowField_(masterRow, ["Access_End_Date", "Access End Date"]);
+    if (masterEnd) out.Access_End_Date = masterEnd;
+  }
   if (!String(out.Created_By || "").trim() && String(masterRow.Created_By || "").trim()) out.Created_By = String(masterRow.Created_By).trim();
   if (!String(out.Created_At || "").trim() && String(masterRow.Created_At || "").trim()) out.Created_At = masterRow.Created_At;
-  const masterStatus = String(masterRow.Account_Status || "").trim();
+  const masterStatus = String(rowField_(masterRow, ["Account_Status", "Account Status"]) || "").trim();
   if (masterStatus && masterStatus.toLowerCase() !== "active") {
     out.Account_Status = masterStatus;
   }
@@ -3392,7 +3559,7 @@ function loginContext_(code, loginId) {
   // Authentication is read-only with respect to sheet structure. Header repair belongs
   // to setup/admin maintenance, not the login critical path.
   const societyHeaders = cachedAuthHeaders_(societySheet);
-  const societyCodeCol = societyHeaders.indexOf("Society_Code") + 1;
+  const societyCodeCol = headerColumnIndex_(societyHeaders, "Society_Code") + 1;
   if (!societyCodeCol) throw new Error("Missing required column: Society_Code");
   const societyLast = societySheet.getLastRow();
   if (societyLast < 2) throw new Error("Society not found, duplicated or inactive.");
@@ -3406,7 +3573,7 @@ function loginContext_(code, loginId) {
   let society = null;
   if (societyRow >= 2 && societyRow <= societyLast) {
     const cachedSociety = objectFromRow_(societyHeaders, societySheet.getRange(societyRow, 1, 1, societyHeaders.length).getValues()[0]);
-    if (String(cachedSociety.Society_Code || "").trim().toUpperCase() === code) society = cachedSociety;
+    if (String(cachedSociety.Society_Code || rowField_(cachedSociety, ["Society_Code", "Society Code"]) || "").trim().toUpperCase() === code) society = cachedSociety;
     else societyRow = 0;
   } else societyRow = 0;
   if (!societyRow) {
@@ -3426,13 +3593,13 @@ function loginContext_(code, loginId) {
       throw new Error("Society not found, duplicated or inactive.");
     }
   }
-  if (String(society.Society_Status || "").trim().toLowerCase() !== "active") throw new Error("Society not found, duplicated or inactive.");
+  if (String(rowField_(society, ["Society_Status", "Society Status"]) || "").trim().toLowerCase() !== "active") throw new Error("Society not found, duplicated or inactive.");
   society.Database_ID = society.Database_ID || society.Database_Spreadsheet_ID || society["Database Spreadsheet ID"];
   if (!society.Database_ID) throw new Error("Society database is not configured.");
 
   const userHeaders = cachedAuthHeaders_(usersSheet);
-  const loginCol = userHeaders.indexOf("Login_ID") + 1;
-  const societyCol = userHeaders.indexOf("Society_Code") + 1;
+  const loginCol = headerColumnIndex_(userHeaders, "Login_ID") + 1;
+  const societyCol = headerColumnIndex_(userHeaders, "Society_Code") + 1;
   if (!loginCol || !societyCol) throw new Error("Society User Access is missing Login_ID or Society_Code.");
   const userLast = usersSheet.getLastRow();
   if (userLast < 2) return { society, usersSheet, user: null };
@@ -3440,7 +3607,12 @@ function loginContext_(code, loginId) {
   let cachedUserRow = Number(indexCache.get(userIndexKey) || 0);
   let user = null;
   if (cachedUserRow >= 2 && cachedUserRow <= userLast) {
-    const cachedUser = objectFromRow_(userHeaders, usersSheet.getRange(cachedUserRow, 1, 1, userHeaders.length).getValues()[0]);
+    const cachedRange = usersSheet.getRange(cachedUserRow, 1, 1, userHeaders.length);
+    const cachedValues = cachedRange.getValues()[0];
+    const cachedDisplay = cachedRange.getDisplayValues()[0];
+    const cachedUser = objectFromRow_(userHeaders, cachedValues);
+    if (!cachedUser.Society_Code && cachedDisplay[societyCol - 1] !== "") cachedUser.Society_Code = cachedDisplay[societyCol - 1];
+    if ((cachedUser.Login_ID == null || cachedUser.Login_ID === "") && cachedDisplay[loginCol - 1] !== "") cachedUser.Login_ID = cachedDisplay[loginCol - 1];
     if (normalizeSociety_(cachedUser.Society_Code) === code && normalizeLogin_(cachedUser.Login_ID) === loginId) {
       cachedUser.__row = cachedUserRow;
       user = cachedUser;
@@ -3456,35 +3628,51 @@ function loginContext_(code, loginId) {
     const first = candidateRows[0], last = candidateRows[candidateRows.length-1];
     const span = last-first+1;
     if (span <= 200) {
-      const batch = usersSheet.getRange(first,1,span,userHeaders.length).getValues();
+      const range = usersSheet.getRange(first,1,span,userHeaders.length);
+      const batch = range.getValues();
+      const batchDisplay = range.getDisplayValues();
       for (let i=0;i<candidateRows.length;i++) {
-        const row=candidateRows[i], candidate=objectFromRow_(userHeaders,batch[row-first]);
-        if (normalizeSociety_(candidate.Society_Code)!==code) continue;
+        const row=candidateRows[i], idx=row-first, candidate=objectFromRow_(userHeaders,batch[idx]);
+        const rawSoc = normalizeSociety_(batchDisplay[idx][societyCol - 1] !== "" ? batchDisplay[idx][societyCol - 1] : rowField_(candidate, ["Society_Code", "Society Code"]));
+        if (rawSoc !== code) continue;
+        if ((candidate.Login_ID == null || candidate.Login_ID === "") && batchDisplay[idx][loginCol - 1] !== "") {
+          candidate.Login_ID = batchDisplay[idx][loginCol - 1];
+        }
         candidate.__row=row;
         matchedCandidates.push(candidate);
       }
     } else {
       // Avoid broad reads where duplicate IDs span an unusually large row range.
       for (let i=0;i<candidateRows.length;i++) {
-        const row=candidateRows[i], values=usersSheet.getRange(row,1,1,userHeaders.length).getValues()[0];
+        const row=candidateRows[i], rRange=usersSheet.getRange(row,1,1,userHeaders.length);
+        const values=rRange.getValues()[0], disp=rRange.getDisplayValues()[0];
         const candidate=objectFromRow_(userHeaders,values);
-        if (normalizeSociety_(candidate.Society_Code)!==code) continue;
+        const rawSoc = normalizeSociety_(disp[societyCol - 1] !== "" ? disp[societyCol - 1] : rowField_(candidate, ["Society_Code", "Society Code"]));
+        if (rawSoc !== code) continue;
+        if ((candidate.Login_ID == null || candidate.Login_ID === "") && disp[loginCol - 1] !== "") {
+          candidate.Login_ID = disp[loginCol - 1];
+        }
         candidate.__row=row;
         matchedCandidates.push(candidate);
       }
     }
   }
-  const hasActiveCandidate = matchedCandidates.some(c => String(c.Account_Status || "").trim().toLowerCase() === "active");
+  const hasActiveCandidate = matchedCandidates.some(c => String(rowField_(c, ["Account_Status", "Account Status"]) || "").trim().toLowerCase() === "active");
   if (!user && !hasActiveCandidate) {
     // Fallback scan handles whitespace-padded or numeric-formatted Login_ID cells missed by TextFinder.
     matchedCandidates.length = 0;
     const range = usersSheet.getRange(2, 1, userLast - 1, userHeaders.length);
     const display = range.getDisplayValues(), values = range.getValues();
     for (let i = 0; i < values.length; i++) {
-      const rawSoc = normalizeSociety_(display[i][societyCol - 1] || values[i][societyCol - 1]);
-      const rawLogin = normalizeLogin_(display[i][loginCol - 1] || values[i][loginCol - 1]);
+      const socCell = display[i][societyCol - 1] !== "" ? display[i][societyCol - 1] : values[i][societyCol - 1];
+      const loginCell = display[i][loginCol - 1] !== "" ? display[i][loginCol - 1] : values[i][loginCol - 1];
+      const rawSoc = normalizeSociety_(socCell);
+      const rawLogin = normalizeLogin_(loginCell);
       if (rawSoc !== code || rawLogin !== loginId) continue;
       const candidate = objectFromRow_(userHeaders, values[i]);
+      if ((candidate.Login_ID == null || candidate.Login_ID === "") && display[i][loginCol - 1] !== "") {
+        candidate.Login_ID = display[i][loginCol - 1];
+      }
       candidate.__row = i + 2;
       matchedCandidates.push(candidate);
     }
@@ -3493,7 +3681,7 @@ function loginContext_(code, loginId) {
     user = matchedCandidates[0];
     indexCache.put(userIndexKey, String(user.__row), 300);
   } else if (!user && matchedCandidates.length > 1) {
-    const activeMatches = matchedCandidates.filter(c => String(c.Account_Status || "").trim().toLowerCase() === "active");
+    const activeMatches = matchedCandidates.filter(c => String(rowField_(c, ["Account_Status", "Account Status"]) || "").trim().toLowerCase() === "active");
     if (activeMatches.length === 1) {
       user = activeMatches[0];
       indexCache.put(userIndexKey, String(user.__row), 300);
@@ -3516,10 +3704,26 @@ function getCachedSessionUser_(societyCode,userId) {
   const cache=CacheService.getScriptCache(),key=sessionUserCacheKey_(societyCode,userId);
   const cached=cache.get(key);
   if(cached){try{return JSON.parse(cached);}catch(e){cache.remove(key);}}
-  const rows=societyAndUsers_(societyCode).rows;
-  const user=rows.find(r=>String(r.UserID || r.Access_ID)===String(userId));
+  const context=societyAndUsers_(societyCode), rows=context.rows;
+  const targetUid=String(userId||"").trim().toUpperCase();
+  const user=rows.find(r=>String(rowField_(r,["UserID","User_ID","Access_ID"])||"").trim().toUpperCase()===targetUid);
   if(!user)return null;
-  const safe=Object.assign(publicUser_(user),{Ownership_ID:String(rowField_(user,["Ownership_ID","OwnershipID","Ownership ID"])||"").trim(),OwnerID:String(rowField_(user,["OwnerID","Owner_ID","Owner ID"])||"").trim()});
+  let propId=String(rowField_(user,["PropertyID","Property_ID","Property ID"])||"").trim();
+  let ownId=String(rowField_(user,["Ownership_ID","OwnershipID","Ownership ID"])||"").trim();
+  let ownerId=String(rowField_(user,["OwnerID","Owner_ID","Owner ID"])||"").trim();
+  const role=normalizeRole_(rowField_(user,["Role","User_Role","User Role"]));
+  if(role==="Resident"&&!user.__mappingConflict&&(propId||ownId)&&context.society&&context.society.Database_ID){
+    try{
+      const ss=SpreadsheetApp.openById(String(context.society.Database_ID));
+      const verified=validatePropertyOwnershipRelation_(ss,propId,ownId,ownerId,{allowPartialMissing:!ownId});
+      if(verified){
+        if(verified.propertyId)propId=verified.propertyId;
+        if(verified.ownershipId)ownId=verified.ownershipId;
+        if(verified.ownerId)ownerId=verified.ownerId;
+      }
+    }catch(e){}
+  }
+  const safe=Object.assign(publicUser_(user),{PropertyID:propId,Ownership_ID:ownId,OwnerID:ownerId});
   // Short cache reduces a full Central Master read on every API request.
   // Account/role changes explicitly invalidate this entry; manual Sheet edits
   // take effect within at most 30 seconds.
@@ -3533,7 +3737,7 @@ function getUserRow_(session) {
 }
 function publicUser_(u) {
   if(!u) return {};
-  return {UserID:String(u.UserID||u.Access_ID||"").trim(),Login_ID:String(u.Login_ID||"").trim(),Full_Name:String(u.Full_Name||""),Email_ID:String(u.Email_ID||"").trim(),Mobile_No:String(u.Mobile_No||""),Role:normalizeRole_(u.Role)||String(u.Role||"").trim(),PropertyID:String(rowField_(u,["PropertyID","Property_ID","Property ID"])||"").trim(),Ownership_ID:String(rowField_(u,["Ownership_ID","OwnershipID","Ownership ID"])||"").trim(),OwnerID:String(rowField_(u,["OwnerID","Owner_ID","Owner ID"])||"").trim(),Mapping_Conflict:Boolean(u.__mappingConflict || u.Mapping_Conflict),Account_Status:String(u.Account_Status||"").trim(),Profile_Address:String(u.Profile_Address||""),Emergency_Contact:String(u.Emergency_Contact||""),KYC_Status:String(u.KYC_Status||"Not Submitted"),KYC_Documents:parseJsonArray_(u.KYC_Documents).map(d=>({fileId:d.fileId,fileName:d.fileName,uploadedAt:d.uploadedAt,status:d.status})) ,Last_Login:String(u.Last_Login||""),Created_By:String(u.Created_By||""),Created_At:String(u.Created_At||"")};
+  return {UserID:String(u.UserID||u.Access_ID||"").trim(),Login_ID:String(u.Login_ID==null?"":u.Login_ID).trim(),Full_Name:String(u.Full_Name||""),Email_ID:String(u.Email_ID||"").trim(),Mobile_No:String(u.Mobile_No||""),Role:normalizeRole_(u.Role)||String(u.Role||"").trim(),PropertyID:String(rowField_(u,["PropertyID","Property_ID","Property ID"])||"").trim(),Ownership_ID:String(rowField_(u,["Ownership_ID","OwnershipID","Ownership ID"])||"").trim(),OwnerID:String(rowField_(u,["OwnerID","Owner_ID","Owner ID"])||"").trim(),Mapping_Conflict:Boolean(u.__mappingConflict || u.Mapping_Conflict),Mapping_Conflict_Fields:u.__mappingConflictDetails?Object.keys(u.__mappingConflictDetails):(Array.isArray(u.Mapping_Conflict_Fields)?u.Mapping_Conflict_Fields:[]),Account_Status:String(rowField_(u,["Account_Status","Account Status"])||"").trim(),Access_Start_Date:String(rowField_(u,["Access_Start_Date","Access Start Date"])||"").trim(),Access_End_Date:String(rowField_(u,["Access_End_Date","Access End Date"])||"").trim(),Profile_Address:String(u.Profile_Address||""),Emergency_Contact:String(u.Emergency_Contact||""),KYC_Status:String(u.KYC_Status||"Not Submitted"),KYC_Documents:parseJsonArray_(u.KYC_Documents).map(d=>({fileId:d.fileId,fileName:d.fileName,uploadedAt:d.uploadedAt,status:d.status})) ,Last_Login:String(u.Last_Login||""),Created_By:String(u.Created_By||""),Created_At:String(u.Created_At||"")};
 }
 function requireSession_(token) {
   if(!token) throw new Error("Authentication required. Sign in again.");
@@ -3551,6 +3755,12 @@ function requireSession_(token) {
     CacheService.getScriptCache().remove("SESSION_"+token);
     throw new Error("Your account is inactive.");
   }
+  try {
+    checkAccessWindow_(user);
+  } catch (windowErr) {
+    CacheService.getScriptCache().remove("SESSION_"+token);
+    throw windowErr;
+  }
   const currentRole=normalizeRole_(user.Role);
   if(!["Admin","Committee","Accountant","Resident"].includes(currentRole)) {
     CacheService.getScriptCache().remove("SESSION_"+token);
@@ -3560,12 +3770,26 @@ function requireSession_(token) {
     throw new Error("User mapping conflict detected between Central and Society records. Contact your Society Admin.");
   }
   session.role=currentRole;
-  const freshProp=String(rowField_(user,["PropertyID","Property_ID","Property ID"])||"").trim();
-  const freshOwn=String(rowField_(user,["Ownership_ID","OwnershipID","Ownership ID"])||"").trim();
-  const freshOwner=String(rowField_(user,["OwnerID","Owner_ID","Owner ID"])||"").trim();
-  session.propertyId=freshProp || String(session.propertyId||"").trim();
-  session.ownershipId=freshOwn || String(session.ownershipId||"").trim();
-  session.ownerId=freshOwner || String(session.ownerId||"").trim();
+  session.mappingConflict=Boolean(user.Mapping_Conflict);
+  if(user.Mapping_Conflict && currentRole !== "Resident") {
+    const conflictFields=Array.isArray(user.Mapping_Conflict_Fields)?user.Mapping_Conflict_Fields:[];
+    if(!conflictFields.length || conflictFields.indexOf("PropertyID")>=0) {
+      session.propertyId="";
+      session.ownershipId="";
+      session.ownerId="";
+    } else {
+      session.propertyId=String(rowField_(user,["PropertyID","Property_ID","Property ID"])||session.propertyId||"").trim();
+      session.ownershipId=conflictFields.indexOf("Ownership_ID")>=0?"":String(rowField_(user,["Ownership_ID","OwnershipID","Ownership ID"])||session.ownershipId||"").trim();
+      session.ownerId=conflictFields.indexOf("OwnerID")>=0?"":String(rowField_(user,["OwnerID","Owner_ID","Owner ID"])||session.ownerId||"").trim();
+    }
+  } else {
+    const freshProp=String(rowField_(user,["PropertyID","Property_ID","Property ID"])||"").trim();
+    const freshOwn=String(rowField_(user,["Ownership_ID","OwnershipID","Ownership ID"])||"").trim();
+    const freshOwner=String(rowField_(user,["OwnerID","Owner_ID","Owner ID"])||"").trim();
+    session.propertyId=freshProp || String(session.propertyId||"").trim();
+    session.ownershipId=freshOwn || String(session.ownershipId||"").trim();
+    session.ownerId=freshOwner || String(session.ownerId||"").trim();
+  }
   session.fullName=String(user.Full_Name||session.fullName);
   session.email=String(user.Email_ID||session.email);
   session.mobile=String(user.Mobile_No||session.mobile);
@@ -3779,9 +4003,9 @@ function sha256_(v){return bytesToHex_(Utilities.computeDigest(Utilities.DigestA
 function validatePassword_(p){if(p.length<12||p.length>128||!/[a-z]/.test(p)||!/[A-Z]/.test(p)||!/[0-9]/.test(p)||!/[^A-Za-z0-9]/.test(p))throw new Error("Password must be 12–128 characters and include upper/lowercase letters, a number and a symbol.");}
 function cleanText_(v,max){return String(v||"").trim().replace(/[<>]/g,"").slice(0,max);}
 function cleanEmail_(v){const s=normalizeEmail_(v);if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s))throw new Error("Enter a valid email address.");return s;}
-function normalizeEmail_(v){return String(v||"").trim().toLowerCase();}
-function normalizeLogin_(v){return String(v||"").trim().toLowerCase();}
-function normalizeSociety_(v){return String(v||"").trim().toUpperCase();}
+function normalizeEmail_(v){return String(v==null?"":v).trim().toLowerCase();}
+function normalizeLogin_(v){return String(v==null?"":v).trim().toLowerCase();}
+function normalizeSociety_(v){return String(v==null?"":v).trim().toUpperCase();}
 function normalizeRole_(v){const s=String(v==null?"":v).trim().toLowerCase();if(s==="admin")return "Admin";if(s==="committee")return "Committee";if(s==="accountant")return "Accountant";if(s==="resident")return "Resident";return "";}
 function ensureHeaders_(sh,headers){
   const last=sh.getLastColumn(), existing=last?sh.getRange(1,1,1,last).getValues()[0].map(String):[];
@@ -3912,7 +4136,7 @@ function verifyReceiptPublic_(p) {
     }
   });
 }
-function errorCode_(e){const m=String(e&&e.message||e).toLowerCase();if(m.includes("too many sign-in attempts"))return "RATE_LIMITED";if(m.includes("permission denied")||m.includes("access denied"))return "PERMISSION_DENIED";if(m.includes("session")||m.includes("authentication")||m.includes("inactive")||m.includes("invalid credentials")||m.includes("unable to sign in")||m.includes("not authorized")||m.includes("resident profile not found"))return "AUTH_ERROR";if(m.includes("not assigned")||m.includes("missing")||m.includes("invalid")||m.includes("required")||m.includes("not found")||m.includes("already exists")||m.includes("not effective")||m.includes("assigned ownership_id")||m.includes("linked property")||m.includes("ownership mapping")||m.includes("mapping conflict")||m.includes("multiple current ownership")||m.includes("does not match")||m.includes("does not belong"))return "VALIDATION_ERROR";return "SERVER_ERROR";}
+function errorCode_(e){const m=String(e&&e.message||e).toLowerCase();if(m.includes("too many sign-in attempts"))return "RATE_LIMITED";if(m.includes("permission denied")||m.includes("access denied"))return "PERMISSION_DENIED";if(m.includes("invalid or inactive propertyid")||m.includes("invalid or inactive ownership_id")||m.includes("ownership mapping not found or inactive"))return "VALIDATION_ERROR";if(m.includes("session")||m.includes("authentication")||m.includes("inactive")||m.includes("access has expired")||m.includes("not active yet")||m.includes("invalid credentials")||m.includes("unable to sign in")||m.includes("not authorized")||m.includes("resident profile not found"))return "AUTH_ERROR";if(m.includes("not assigned")||m.includes("missing")||m.includes("invalid")||m.includes("required")||m.includes("not found")||m.includes("already exists")||m.includes("not effective")||m.includes("assigned ownership_id")||m.includes("linked property")||m.includes("ownership mapping")||m.includes("mapping conflict")||m.includes("multiple current ownership")||m.includes("does not match")||m.includes("does not belong"))return "VALIDATION_ERROR";return "SERVER_ERROR";}
 function safeError_(e){const m=String(e&&e.message||e);return m.length>250?m.slice(0,250):m;}
 function json_(obj){return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);}
 
