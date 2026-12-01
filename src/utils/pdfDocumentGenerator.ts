@@ -8,9 +8,18 @@ import type {
   BillWiseDetails,
   FundInflowRegister,
   InvoiceRegister,
+  OwnerMaster,
+  OwnershipHistory,
   PropertyMaster,
   RateMaster,
 } from '../types/database';
+import {
+  buildReceiptVerificationData,
+  enrichReceiptAllocationRows,
+  formatPaymentModeWithRef,
+  resolveReceiptCreatorName,
+  resolveStrictOwnerDetails,
+} from './receiptPrintHelpers';
 import { formatDateDisplay } from './dateFormat';
 import { roundMoney, toInvoiceAmount } from './invoiceOutstanding';
 import type {
@@ -133,6 +142,8 @@ export function generateInvoicePdfFile(params: {
   societyRegistrationNo?: string;
   matchedProperty?: PropertyMaster | null;
   matchedRate?: RateMaster | null;
+  owners?: OwnerMaster[];
+  ownerships?: OwnershipHistory[];
   historicalAmounts?: HistoricalInvoiceAmounts | null;
   lastPayment?: LastPaymentDetails | null;
   outstandingBillsAsOn?: HistoricalOutstandingBillsResult | null;
@@ -144,6 +155,8 @@ export function generateInvoicePdfFile(params: {
     societyRegistrationNo = '[Society Registration Number]',
     matchedProperty,
     matchedRate,
+    owners = [],
+    ownerships = [],
     historicalAmounts,
     lastPayment,
     outstandingBillsAsOn,
@@ -258,8 +271,28 @@ export function generateInvoicePdfFile(params: {
     { label: 'Occupancy', value: occupancyDisplay },
     ...areaItems,
   ];
+  const ownerDetails = resolveStrictOwnerDetails(invoice, owners, ownerships);
+  const leftColMaxW = contentW * 0.39;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.4);
+  const addrLinesBilled = doc.splitTextToSize(`Address: ${sanitizePdfText(ownerDetails.ownerAddress, 'N/A')}`, leftColMaxW);
+  const emailLinesBilled = doc.splitTextToSize(`Email: ${sanitizePdfText(ownerDetails.emailId, 'N/A')}`, leftColMaxW);
+  const mobileLinesBilled = doc.splitTextToSize(`Mobile: ${sanitizePdfText(ownerDetails.mobileNo, 'N/A')}`, leftColMaxW);
+  doc.setFontSize(8);
+  const periodLines = doc.splitTextToSize(`Billing Period: ${sanitizePdfText(periodStr)}`, leftColMaxW);
+
+  const leftContentH =
+    12 +
+    addrLinesBilled.length * 3.4 +
+    emailLinesBilled.length * 3.4 +
+    mobileLinesBilled.length * 3.4 +
+    2 +
+    4.2 +
+    periodLines.length * 3.6 +
+    2.5;
+
   const propRows = Math.ceil(propFields.length / 3);
-  const detailsBoxH = Math.max(24, 10 + propRows * 8.5);
+  const detailsBoxH = Math.max(24, 10 + propRows * 8.5, leftContentH);
 
   doc.setFillColor(247, 244, 236);
   doc.setDrawColor(232, 225, 212);
@@ -278,13 +311,24 @@ export function generateInvoicePdfFile(params: {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
   doc.setTextColor(41, 53, 45);
-  doc.text(sanitizePdfText(invoice.Owner_Name || '-'), margin + 3, y + 10, { maxWidth: contentW * 0.39 });
+  doc.text(sanitizePdfText(ownerDetails.ownerName || invoice.Owner_Name || '-'), margin + 3, y + 9.8, { maxWidth: leftColMaxW });
 
+  let billedY = y + 13.6;
   doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.4);
+  doc.setTextColor(65, 75, 68);
+  doc.text(addrLinesBilled, margin + 3, billedY);
+  billedY += addrLinesBilled.length * 3.4;
+  doc.text(emailLinesBilled, margin + 3, billedY);
+  billedY += emailLinesBilled.length * 3.4;
+  doc.text(mobileLinesBilled, margin + 3, billedY);
+  billedY += mobileLinesBilled.length * 3.4 + 1.4;
+
   doc.setFontSize(8);
-  doc.text(`Flat No: ${sanitizePdfText(flatNo)}`, margin + 3, y + 15.2);
-  const periodLines = doc.splitTextToSize(`Billing Period: ${sanitizePdfText(periodStr)}`, contentW * 0.39);
-  doc.text(periodLines, margin + 3, y + 19.6);
+  doc.setTextColor(41, 53, 45);
+  doc.text(`Flat No: ${sanitizePdfText(flatNo)}`, margin + 3, billedY);
+  billedY += 4.2;
+  doc.text(periodLines, margin + 3, billedY);
 
   const propInnerW = contentW * 0.58 - 6;
   const colW = propInnerW / 3;
@@ -629,6 +673,11 @@ export function generateInvoicePdfFile(params: {
 export function generateReceiptPdfFile(params: {
   receipt: Partial<FundInflowRegister>;
   allocations?: BillWiseDetails[];
+  invoices?: InvoiceRegister[];
+  owners?: OwnerMaster[];
+  ownerships?: OwnershipHistory[];
+  creatorName?: string;
+  verificationBaseUrl?: string;
   societyName?: string;
   societyAddress?: string;
   societyRegistrationNo?: string;
@@ -636,6 +685,11 @@ export function generateReceiptPdfFile(params: {
   const {
     receipt,
     allocations = [],
+    invoices = [],
+    owners = [],
+    ownerships = [],
+    creatorName,
+    verificationBaseUrl,
     societyName = 'Housing Society',
     societyAddress,
     societyRegistrationNo,
@@ -652,9 +706,21 @@ export function generateReceiptPdfFile(params: {
   const dateStr = formatDateDisplay(receipt.Date_Of_Received, '-');
   const amountNum = Math.max(0, roundMoney(toInvoiceAmount(receipt.Received_Amount)));
   const amountWords = formatRupeesInWords(amountNum);
+  const ownerDetails = resolveStrictOwnerDetails(receipt, owners, ownerships);
+  const cleanRegNo = String(societyRegistrationNo ?? '').trim();
+  const flatNoStr = String(receipt.Flat_No || '').trim() || '-';
+  const modeWithRef = formatPaymentModeWithRef(receipt.Received_Mode, receipt.Received_Reference);
+  const enrichedAllocations = enrichReceiptAllocationRows(allocations, invoices);
+  const resolvedCreator = String(creatorName || '').trim() || resolveReceiptCreatorName(receipt);
+  const qrData = buildReceiptVerificationData({
+    receipt,
+    societyName,
+    receivedFrom: ownerDetails.ownerName,
+    verificationBaseUrl,
+  });
 
   // Compact A5 Header Band
-  let y = 11;
+  let y = 10;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11.5);
   doc.setTextColor(41, 53, 45);
@@ -665,142 +731,210 @@ export function generateReceiptPdfFile(params: {
   doc.setTextColor(16, 98, 66);
   doc.text('MONEY RECEIPT', pageW - margin, y, { align: 'right' });
 
-  y += 4.5;
+  y += 4.3;
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
+  doc.setFontSize(7.4);
   doc.setTextColor(90, 96, 92);
   if (societyAddress) {
     const addrLines = doc.splitTextToSize(sanitizePdfText(societyAddress), 118);
     doc.text(addrLines, margin, y);
-    y += addrLines.length * 3.4;
+    y += addrLines.length * 3.3;
   }
-  if (societyRegistrationNo) {
-    doc.text(`Reg. No.: ${sanitizePdfText(societyRegistrationNo)}`, margin, y);
-    y += 3.5;
+  if (cleanRegNo) {
+    doc.text(`Society Registration No.: ${sanitizePdfText(cleanRegNo)}`, margin, y);
+    y += 3.4;
   }
 
-  let rightY = 15.5;
+  let rightY = 14.5;
   doc.setFontSize(7.8);
   doc.setTextColor(41, 53, 45);
   doc.setFont('helvetica', 'bold');
   doc.text(`Receipt No: ${sanitizePdfText(receiptNo)}`, pageW - margin, rightY, { align: 'right' });
-  rightY += 3.8;
+  rightY += 3.7;
   doc.setFont('helvetica', 'normal');
   doc.text(`Date: ${sanitizePdfText(dateStr)}  |  ${sanitizePdfText(receipt.Receipt_Status || 'Confirmed')}`, pageW - margin, rightY, {
     align: 'right',
   });
-  rightY += 3.8;
+  rightY += 3.7;
 
   y = Math.max(y, rightY) + 1.5;
   doc.setDrawColor(16, 98, 66);
   doc.setLineWidth(0.5);
   doc.line(margin, y, pageW - margin, y);
-  y += 4;
+  y += 3.2;
 
-  // Compact Acknowledgement box
-  doc.setFillColor(247, 244, 236);
-  doc.setDrawColor(232, 225, 212);
+  // Compact Acknowledgement box (includes Receipt Date, Received From, Owner Email, Mobile; zero Property ID)
+  const metaHeaderLine =
+    `Receipt Date: ${sanitizePdfText(dateStr)}   |   ` +
+    `Received From: ${sanitizePdfText(ownerDetails.ownerName)}   |   ` +
+    `Owner Email: ${sanitizePdfText(ownerDetails.emailId, 'N/A')}   |   ` +
+    `Mobile: ${sanitizePdfText(ownerDetails.mobileNo, 'N/A')}`;
+  doc.setFontSize(7.2);
+  const metaHeaderLines = doc.splitTextToSize(metaHeaderLine, contentW - 6);
+
   const ackText =
-    `Received with thanks from ${sanitizePdfText(receipt.Owner_Name || 'Resident')} ` +
-    `(Flat No: ${sanitizePdfText(receipt.Flat_No || receipt.PropertyID || '-')}, Property ID: ${sanitizePdfText(receipt.PropertyID || '-')}) ` +
-    `the sum of ${fmtPdfINR(amountNum)} (${amountWords}) via ${sanitizePdfText(receipt.Received_Mode || '-')} ` +
-    `(Ref: ${sanitizePdfText(receipt.Received_Reference || '-')}).`;
+    `Received with thanks from ${sanitizePdfText(ownerDetails.ownerName, 'Resident')} ` +
+    `(Flat No: ${sanitizePdfText(flatNoStr)}) ` +
+    `the sum of ${fmtPdfINR(amountNum)} (${amountWords}) ${sanitizePdfText(modeWithRef)}.`;
+  doc.setFontSize(7.8);
   const ackLines = doc.splitTextToSize(ackText, contentW - 6);
   const wordsLines = doc.splitTextToSize(`Rupees in Words: ${amountWords}`, contentW - 72);
-  const boxH = Math.max(18, ackLines.length * 3.8 + wordsLines.length * 3.8 + 8);
+  const metaH = metaHeaderLines.length * 3.3;
+  const ackH = ackLines.length * 3.6;
+  const wordsH = wordsLines.length * 3.5;
+  const boxH = Math.max(19, 4.5 + metaH + 1.5 + ackH + 2 + wordsH + 2.5);
+
+  doc.setFillColor(247, 244, 236);
+  doc.setDrawColor(232, 225, 212);
   doc.roundedRect(margin, y, contentW, boxH, 1.5, 1.5, 'FD');
 
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.setTextColor(41, 53, 45);
-  doc.text(ackLines, margin + 3, y + 4.5);
-
-  const figY = y + ackLines.length * 3.8 + 7;
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
+  doc.setFontSize(7.2);
+  doc.setTextColor(65, 75, 68);
+  doc.text(metaHeaderLines, margin + 3, y + 4);
+
+  const ackStartY = y + 4 + metaH + 1.2;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.8);
+  doc.setTextColor(41, 53, 45);
+  doc.text(ackLines, margin + 3, ackStartY);
+
+  const figY = ackStartY + ackH + 1.8;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.8);
   doc.setTextColor(16, 98, 66);
   doc.text(`Rupees in Figures: ${fmtPdfINR(amountNum)}`, margin + 3, figY);
   doc.setTextColor(41, 53, 45);
   doc.text(wordsLines, margin + 68, figY);
-  y += boxH + 3.5;
+  y += boxH + 2.8;
 
   if (receipt.Remarks) {
     doc.setFont('helvetica', 'italic');
-    doc.setFontSize(7.2);
+    doc.setFontSize(7);
     doc.setTextColor(95, 100, 96);
     doc.text(`Remarks: ${sanitizePdfText(receipt.Remarks)}`, margin, y, { maxWidth: contentW });
-    y += 4.2;
+    y += 3.8;
   }
 
   // Compact Bill-wise Settlement Table
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.8);
+  doc.setFontSize(7.5);
   doc.setTextColor(83, 107, 77);
   doc.text('BILL-WISE ALLOCATION DETAILS', margin, y);
-  y += 2.5;
+  y += 2.2;
 
-  const maxTableBottom = pageH - 22;
-  if (allocations.length > 0) {
+  const maxTableBottom = pageH - 25;
+  if (enrichedAllocations.length > 0) {
+    const cInvX = margin + 2;
+    const cPerX = margin + 34;
+    const cPurX = margin + 84;
+    const cAmtR = margin + 137;
+    const cAllR = margin + 163;
+    const cOutR = pageW - margin - 2;
+
     doc.setFillColor(232, 225, 212);
-    doc.rect(margin, y, contentW, 5.5, 'F');
-    doc.setFontSize(7.2);
+    doc.rect(margin, y, contentW, 5.2, 'F');
+    doc.setFontSize(6.6);
     doc.setTextColor(41, 53, 45);
-    doc.text('Invoice No', margin + 2.5, y + 3.8);
-    doc.text('Invoice Amt', margin + 96, y + 3.8, { align: 'right' });
-    doc.text('O/S Before', margin + 128, y + 3.8, { align: 'right' });
-    doc.text('Allocated', margin + 158, y + 3.8, { align: 'right' });
-    doc.text('Balance Due', pageW - margin - 2.5, y + 3.8, { align: 'right' });
-    y += 5.5;
+    doc.text('Invoice Number', cInvX, y + 3.6);
+    doc.text('Billing Period', cPerX, y + 3.6);
+    doc.text('Purpose', cPurX, y + 3.6);
+    doc.text('Invoice Amount', cAmtR, y + 3.6, { align: 'right' });
+    doc.text('Allocated Amount', cAllR, y + 3.6, { align: 'right' });
+    doc.text('Outstanding Amount', cOutR, y + 3.6, { align: 'right' });
+    y += 5.2;
 
-    for (const a of allocations) {
-      if (y + 5.2 > maxTableBottom) break;
+    for (const row of enrichedAllocations) {
+      if (y + 4.8 > maxTableBottom) break;
       doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.6);
+      doc.setTextColor(41, 53, 45);
       doc.setDrawColor(232, 225, 212);
-      doc.rect(margin, y, contentW, 5.2, 'S');
-      doc.text(sanitizePdfText(a.Invoice_Number || a.InvoiceID), margin + 2.5, y + 3.6);
-      doc.text(fmtPdfINR(a.Invoice_Amount), margin + 96, y + 3.6, { align: 'right' });
-      doc.text(fmtPdfINR(a.Outstanding_Before), margin + 128, y + 3.6, { align: 'right' });
+      doc.rect(margin, y, contentW, 4.8, 'S');
+      doc.text(sanitizePdfText(row.invoiceNumber, 'N/A'), cInvX, y + 3.3, { maxWidth: 30 });
+      doc.text(sanitizePdfText(row.billingPeriod, 'N/A'), cPerX, y + 3.3, { maxWidth: 48 });
+      doc.text(sanitizePdfText(row.purpose, 'N/A'), cPurX, y + 3.3, { maxWidth: 30 });
+      doc.text(fmtPdfINR(row.invoiceAmount), cAmtR, y + 3.3, { align: 'right' });
       doc.setFont('helvetica', 'bold');
-      doc.text(fmtPdfINR(a.Allocated_Amount), margin + 158, y + 3.6, { align: 'right' });
+      doc.setTextColor(16, 98, 66);
+      doc.text(fmtPdfINR(row.allocatedAmount), cAllR, y + 3.3, { align: 'right' });
       doc.setFont('helvetica', 'normal');
-      doc.text(fmtPdfINR(a.Outstanding_After), pageW - margin - 2.5, y + 3.6, { align: 'right' });
-      y += 5.2;
+      doc.setTextColor(41, 53, 45);
+      doc.text(fmtPdfINR(row.outstandingAmount), cOutR, y + 3.3, { align: 'right' });
+      y += 4.8;
     }
   } else {
     doc.setFont('helvetica', 'italic');
-    doc.setFontSize(7.5);
+    doc.setFontSize(7.4);
     doc.setTextColor(100, 105, 102);
-    doc.text('No invoices allocated yet. Amount remains as unallocated advance balance.', margin, y + 3.5);
-    y += 7;
+    doc.text('No invoices allocated yet. Amount remains as unallocated advance balance.', margin, y + 3.3);
+    y += 6.5;
   }
 
   const unalloc = roundMoney(toInvoiceAmount(receipt.Unallocated_Amount));
-  if (unalloc > 0 && y + 8 <= pageH - 15) {
-    y += 2;
+  if (unalloc > 0 && y + 7 <= pageH - 22) {
+    y += 1.8;
     doc.setFillColor(255, 251, 235);
     doc.setDrawColor(253, 230, 138);
-    doc.roundedRect(margin, y, contentW, 6.5, 1, 1, 'FD');
+    doc.roundedRect(margin, y, contentW, 6, 1, 1, 'FD');
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.4);
+    doc.setFontSize(7.2);
     doc.setTextColor(146, 64, 14);
-    doc.text('Unallocated Advance Balance (to be adjusted against future bills):', margin + 2.5, y + 4.3);
-    doc.text(fmtPdfINR(unalloc), pageW - margin - 2.5, y + 4.3, { align: 'right' });
+    doc.text('Unallocated Advance Balance (to be adjusted against future bills):', margin + 2.5, y + 4);
+    doc.text(fmtPdfINR(unalloc), pageW - margin - 2.5, y + 4, { align: 'right' });
   }
 
-  // A5 Footer inside bottom edge (~134mm)
-  const footerY = pageH - 12;
+  // A5 Footer inside bottom edge with vector QR code and Received / Recorded By
+  const dividerFooterY = pageH - 21;
   doc.setDrawColor(210, 210, 210);
-  doc.line(margin, footerY - 4.5, pageW - margin, footerY - 4.5);
+  doc.line(margin, dividerFooterY, pageW - margin, dividerFooterY);
+
+  const footerBaseY = pageH - 12;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.2);
   doc.setTextColor(16, 98, 66);
-  doc.text('Valid Electronic Payment Voucher', margin, footerY);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(41, 53, 45);
-  doc.text('Authorized Signatory', pageW - margin, footerY, { align: 'right' });
+  doc.text('Valid Electronic Payment Voucher', margin, footerBaseY);
+  if (receipt.Bank_Account) {
+    doc.setFontSize(6.6);
+    doc.setTextColor(100, 105, 102);
+    doc.text(`Bank: ${sanitizePdfText(receipt.Bank_Account)}`, margin, footerBaseY + 3.6);
+  }
+
+  // Vector QR Code (14.5mm square with white quiet zone)
+  const qrBoxSize = 14.5;
+  const qrX = pageW - margin - 58;
+  const qrY = dividerFooterY + 1.5;
+  doc.setFillColor(255, 255, 255);
+  doc.setDrawColor(225, 220, 208);
+  doc.rect(qrX, qrY, qrBoxSize, qrBoxSize, 'FD');
+  const cellSize = (qrBoxSize - 1.6) / qrData.size;
+  doc.setFillColor(41, 53, 45);
+  for (let rIdx = 0; rIdx < qrData.size; rIdx += 1) {
+    for (let cIdx = 0; cIdx < qrData.size; cIdx += 1) {
+      if (qrData.modules[rIdx][cIdx]) {
+        doc.rect(qrX + 0.8 + cIdx * cellSize, qrY + 0.8 + rIdx * cellSize, cellSize, cellSize, 'F');
+      }
+    }
+  }
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(6.8);
-  doc.text(sanitizePdfText(societyName), pageW - margin, footerY + 3.4, { align: 'right' });
+  doc.setFontSize(5.8);
+  doc.setTextColor(100, 105, 102);
+  doc.text('Scan to Verify', qrX + qrBoxSize / 2, qrY + qrBoxSize + 2.6, { align: 'center' });
+
+  doc.setDrawColor(156, 163, 175);
+  doc.line(pageW - margin - 38, footerBaseY - 3, pageW - margin, footerBaseY - 3);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.2);
+  doc.setTextColor(41, 53, 45);
+  doc.text('Received / Recorded By', pageW - margin, footerBaseY + 0.8, { align: 'right' });
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7);
+  doc.setTextColor(83, 107, 77);
+  doc.text(sanitizePdfText(resolvedCreator, 'Authorized Staff'), pageW - margin, footerBaseY + 4.2, { align: 'right' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.5);
+  doc.setTextColor(100, 105, 102);
+  doc.text(sanitizePdfText(societyName), pageW - margin, footerBaseY + 7.4, { align: 'right' });
 
   return finalizePdf(doc, `Money_Receipt_${receiptNo}`);
 }

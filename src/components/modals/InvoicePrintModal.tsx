@@ -21,6 +21,7 @@ import {
   resolveOwnerContactForRecord,
 } from '../../utils/whatsappHelpers';
 import { generateInvoicePdfFile } from '../../utils/pdfDocumentGenerator';
+import { resolveStrictOwnerDetails } from '../../utils/receiptPrintHelpers';
 
 function mergeByKey<T>(primary: T[], secondary: T[], keyFn: (item: T) => string): T[] {
   const map = new Map<string, T>();
@@ -145,6 +146,11 @@ export const InvoicePrintModal: React.FC = () => {
     return rates.find((r) => String(r.RateID || '').trim().toUpperCase() === targetRateId) || null;
   }, [previewInvoice?.RateID, rates]);
 
+  const ownerDetails = useMemo(
+    () => resolveStrictOwnerDetails(previewInvoice, owners, ownerships),
+    [previewInvoice, owners, ownerships]
+  );
+
   if (!previewInvoice || !historicalAmounts) return null;
 
   const societyName = societySettings.societyName || '[Society Name]';
@@ -200,6 +206,8 @@ export const InvoicePrintModal: React.FC = () => {
       societyRegistrationNo,
       matchedProperty,
       matchedRate,
+      owners,
+      ownerships,
       historicalAmounts,
       lastPayment,
       outstandingBillsAsOn,
@@ -309,7 +317,18 @@ export const InvoicePrintModal: React.FC = () => {
             >
             <div className="sm:col-span-5 print:col-span-5">
               <p className="text-xs font-bold uppercase tracking-wider text-[#536B4D]">Billed To / সদস্যের নাম</p>
-              <h3 className="text-base font-bold text-[#29352D] mt-1">{previewInvoice.Owner_Name || '—'}</h3>
+              <h3 className="text-base font-bold text-[#29352D] mt-1">{ownerDetails.ownerName || '—'}</h3>
+              <div data-testid="invoice-owner-contact-details" className="mt-1 space-y-0.5 text-[11px] text-[#29352D]/80 leading-snug">
+                <p className="break-words">
+                  <span className="text-[#29352D]/65">Address:</span> {ownerDetails.ownerAddress || 'N/A'}
+                </p>
+                <p className="break-all">
+                  <span className="text-[#29352D]/65">Email:</span> {ownerDetails.emailId || 'N/A'}
+                </p>
+                <p>
+                  <span className="text-[#29352D]/65">Mobile:</span> {ownerDetails.mobileNo || 'N/A'}
+                </p>
+              </div>
               <div className="mt-2 space-y-1 text-xs text-[#29352D]/85">
                 <p>
                   Flat No: <strong className="text-[#29352D]">{flatNoDisplay}</strong>
@@ -584,6 +603,8 @@ export const InvoicePrintModal: React.FC = () => {
                 societyRegistrationNo,
                 matchedProperty,
                 matchedRate,
+                owners,
+                ownerships,
                 historicalAmounts,
                 lastPayment,
                 outstandingBillsAsOn,

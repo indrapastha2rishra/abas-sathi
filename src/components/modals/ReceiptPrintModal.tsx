@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { useApp } from '../../context/AppContext';
 import { formatDateDisplay } from '../../utils/dateFormat';
@@ -12,6 +12,7 @@ import {
   isExcludedAllocationStatus,
   toInvoiceAmount,
 } from '../../utils/invoiceOutstanding';
+import type { InvoiceRegister } from '../../types/database';
 import { Printer, X, CheckCircle2, MessageCircle, Download } from 'lucide-react';
 import { WhatsAppShareModal } from './WhatsAppShareModal';
 import {
@@ -21,6 +22,13 @@ import {
 } from '../../utils/whatsappHelpers';
 import { formatRupeesInFigures, formatRupeesInWords } from '../../utils/numberToWords';
 import { generateReceiptPdfFile } from '../../utils/pdfDocumentGenerator';
+import {
+  buildReceiptVerificationData,
+  enrichReceiptAllocationRows,
+  formatPaymentModeWithRef,
+  resolveReceiptCreatorName,
+  resolveStrictOwnerDetails,
+} from '../../utils/receiptPrintHelpers';
 
 const RECEIPT_HALF_A4_HEIGHT_PX = 490;
 const RECEIPT_ZOOM_STEPS: Array<{ factor: number; className: string }> = [
@@ -35,15 +43,80 @@ const RECEIPT_ZOOM_STEPS: Array<{ factor: number; className: string }> = [
 ];
 
 export const ReceiptPrintModal: React.FC = () => {
-  const { previewReceipt, setPreviewReceipt, billAllocations, owners, ownerships, t, activeRole, residentProperty, societySettings } = useApp();
+  const {
+    previewReceipt,
+    setPreviewReceipt,
+    billAllocations,
+    invoices,
+    owners,
+    ownerships,
+    currentUser,
+    t,
+    activeRole,
+    residentProperty,
+    societySettings,
+    fetchPropertyBillingHistory,
+  } = useApp();
   const [showWhatsAppModal, setShowWhatsAppModal] = useState(false);
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const [printZoomClass, setPrintZoomClass] = useState('');
+  const [extraInvoices, setExtraInvoices] = useState<InvoiceRegister[]>([]);
 
   const societyName = societySettings.societyName || '[Society Name]';
   const societyAddress = societySettings.societyAddress || '[Society Address]';
+  const societyRegistrationNo = String(societySettings.societyRegistrationNo || '').trim();
 
   const isVisible = Boolean(previewReceipt && isConfirmedReceipt(previewReceipt as any) && previewReceipt.Receipt_Number);
+
+  const allocations = useMemo(() => {
+    if (!previewReceipt) return [];
+    return billAllocations.filter(
+      (a) =>
+        !isExcludedAllocationStatus(a as any) &&
+        String(a.Transaction_ID || '').trim().toUpperCase() === String(previewReceipt.Transaction_ID || '').trim().toUpperCase() &&
+        (activeRole !== 'Resident' || String(a.PropertyID || '').trim().toUpperCase() === String(residentProperty?.PropertyID || '').trim().toUpperCase())
+    );
+  }, [previewReceipt, billAllocations, activeRole, residentProperty?.PropertyID]);
+
+  useEffect(() => {
+    if (!isVisible || !previewReceipt?.PropertyID || allocations.length === 0) {
+      setExtraInvoices([]);
+      return;
+    }
+    const existingIds = new Set(invoices.map((inv) => String(inv.InvoiceID || '').trim().toUpperCase()).filter(Boolean));
+    const existingNums = new Set(invoices.map((inv) => String(inv.Invoice_Number || '').trim().toUpperCase()).filter(Boolean));
+    const hasMissing = allocations.some((a) => {
+      const id = String(a.InvoiceID || '').trim().toUpperCase();
+      const num = String(a.Invoice_Number || '').trim().toUpperCase();
+      return !(id && existingIds.has(id)) && !(num && existingNums.has(num));
+    });
+    if (!hasMissing) return;
+    let cancelled = false;
+    fetchPropertyBillingHistory(previewReceipt.PropertyID)
+      .then((res) => {
+        if (!cancelled) setExtraInvoices(res.invoices || []);
+      })
+      .catch(() => {
+        if (!cancelled) setExtraInvoices([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isVisible, previewReceipt?.PropertyID, allocations, invoices, fetchPropertyBillingHistory]);
+
+  const mergedInvoices = useMemo(() => {
+    if (extraInvoices.length === 0) return invoices;
+    const map = new Map<string, InvoiceRegister>();
+    invoices.forEach((inv) => {
+      const key = String(inv.InvoiceID || inv.Invoice_Number || '').trim().toUpperCase();
+      if (key) map.set(key, inv);
+    });
+    extraInvoices.forEach((inv) => {
+      const key = String(inv.InvoiceID || inv.Invoice_Number || '').trim().toUpperCase();
+      if (key && !map.has(key)) map.set(key, inv);
+    });
+    return Array.from(map.values());
+  }, [invoices, extraInvoices]);
 
   const recomputePrintZoom = useCallback(() => {
     const el = sheetRef.current;
@@ -74,16 +147,37 @@ export const ReceiptPrintModal: React.FC = () => {
   useLayoutEffect(() => {
     if (!isVisible) return;
     recomputePrintZoom();
-  }, [isVisible, previewReceipt, billAllocations.length, recomputePrintZoom]);
+  }, [isVisible, previewReceipt, allocations.length, mergedInvoices.length, recomputePrintZoom]);
 
-  if (!isVisible || !previewReceipt) return null;
-
-  const allocations = billAllocations.filter(
-    (a) =>
-      !isExcludedAllocationStatus(a as any) &&
-      String(a.Transaction_ID || '').trim().toUpperCase() === String(previewReceipt.Transaction_ID || '').trim().toUpperCase() &&
-      (activeRole !== 'Resident' || String(a.PropertyID || '').trim().toUpperCase() === String(residentProperty?.PropertyID || '').trim().toUpperCase())
+  const ownerDetails = useMemo(
+    () => resolveStrictOwnerDetails(previewReceipt, owners, ownerships),
+    [previewReceipt, owners, ownerships]
   );
+
+  const enrichedAllocations = useMemo(
+    () => enrichReceiptAllocationRows(allocations, mergedInvoices),
+    [allocations, mergedInvoices]
+  );
+
+  const creatorName = useMemo(
+    () => resolveReceiptCreatorName(previewReceipt, { currentUser }),
+    [previewReceipt, currentUser]
+  );
+
+  const qrData = useMemo(() => {
+    if (!previewReceipt) return null;
+    return buildReceiptVerificationData({
+      receipt: previewReceipt,
+      societyName,
+      receivedFrom: ownerDetails.ownerName,
+    });
+  }, [previewReceipt, societyName, ownerDetails.ownerName]);
+
+  if (!isVisible || !previewReceipt || !qrData) return null;
+
+  const receiptDateDisplay = formatDateDisplay(previewReceipt.Date_Of_Received, '—');
+  const flatNoDisplay = String(previewReceipt.Flat_No || '').trim() || '—';
+  const modeWithRef = formatPaymentModeWithRef(previewReceipt.Received_Mode, previewReceipt.Received_Reference);
 
   const handlePrint = () => {
     flushSync(() => {
@@ -96,9 +190,13 @@ export const ReceiptPrintModal: React.FC = () => {
     const pdf = generateReceiptPdfFile({
       receipt: previewReceipt,
       allocations,
+      invoices: mergedInvoices,
+      owners,
+      ownerships,
+      creatorName,
       societyName,
       societyAddress,
-      societyRegistrationNo: societySettings.societyRegistrationNo,
+      societyRegistrationNo,
     });
     const url = URL.createObjectURL(pdf.blob);
     const link = document.createElement('a');
@@ -181,6 +279,11 @@ export const ReceiptPrintModal: React.FC = () => {
                 <p className="mt-0.5 text-[11px] text-[#29352D]/80 max-w-md leading-snug whitespace-pre-line">
                   {societyAddress}
                 </p>
+                {societyRegistrationNo && (
+                  <p data-testid="receipt-society-reg-no" className="mt-0.5 text-[10.5px] text-[#29352D]/80 font-medium">
+                    Society Registration No.: {societyRegistrationNo}
+                  </p>
+                )}
               </div>
               <div className="text-left sm:text-right shrink-0">
                 <span className="inline-block rounded bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-emerald-800 uppercase">
@@ -188,24 +291,46 @@ export const ReceiptPrintModal: React.FC = () => {
                 </span>
                 <p className="mt-1 text-sm font-bold text-[#29352D] leading-tight">{previewReceipt.Receipt_Number}</p>
                 <p className="text-[11px] text-gray-500">
-                  Date: {formatDateDisplay(previewReceipt.Date_Of_Received, '—')} ·{' '}
+                  Date: {receiptDateDisplay} ·{' '}
                   <span className="font-semibold text-emerald-700">{previewReceipt.Receipt_Status}</span>
                 </p>
               </div>
             </div>
 
             {/* Compact Acknowledgement Statement */}
-            <div className="my-3 p-3 rounded-lg bg-[#F7F4EC] border border-[#E8E1D4] text-xs leading-snug space-y-1.5">
+            <div className="my-2.5 p-2.5 rounded-lg bg-[#F7F4EC] border border-[#E8E1D4] text-xs leading-snug space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-[#E8E1D4]/70 text-[11px]">
+                <div>
+                  <span className="text-gray-500">Receipt Date:</span>{' '}
+                  <strong data-testid="receipt-box-date" className="text-[#29352D]">
+                    {receiptDateDisplay}
+                  </strong>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                  <span>
+                    <span className="text-gray-500">Received From:</span>{' '}
+                    <strong className="text-[#29352D]">{ownerDetails.ownerName}</strong>
+                  </span>
+                  <span>
+                    <span className="text-gray-500">Owner Email:</span>{' '}
+                    <strong className="text-[#29352D]">{ownerDetails.emailId || 'N/A'}</strong>
+                  </span>
+                  <span>
+                    <span className="text-gray-500">Mobile:</span>{' '}
+                    <strong className="text-[#29352D]">{ownerDetails.mobileNo || 'N/A'}</strong>
+                  </span>
+                </div>
+              </div>
               <p>
-                Received with thanks from <strong>{previewReceipt.Owner_Name}</strong> (Flat No:{' '}
-                <strong>{previewReceipt.Flat_No}</strong>, Property ID: {previewReceipt.PropertyID}) the sum of{' '}
+                Received with thanks from <strong>{ownerDetails.ownerName}</strong> (Flat No:{' '}
+                <strong>{flatNoDisplay}</strong>) the sum of{' '}
                 <strong data-testid="receipt-rupees-figures" className="text-sm text-emerald-900">
                   {formatRupeesInFigures(previewReceipt.Received_Amount)}
                 </strong>{' '}
-                (<strong data-testid="receipt-rupees-words" className="text-[#29352D]">{formatRupeesInWords(previewReceipt.Received_Amount)}</strong>) via{' '}
-                <strong>{previewReceipt.Received_Mode}</strong> (Ref: {previewReceipt.Received_Reference}).
+                (<strong data-testid="receipt-rupees-words" className="text-[#29352D]">{formatRupeesInWords(previewReceipt.Received_Amount)}</strong>){' '}
+                <span>{modeWithRef}</span>.
               </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1.5 border-t border-[#E8E1D4]/80 text-[11px]">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 border-t border-[#E8E1D4]/80 text-[11px]">
                 <div>
                   <span className="text-gray-500">Rupees in Figures:</span>{' '}
                   <strong className="text-emerald-900">{formatRupeesInFigures(previewReceipt.Received_Amount)}</strong>
@@ -221,30 +346,32 @@ export const ReceiptPrintModal: React.FC = () => {
             </div>
 
             {/* Compact Bill-wise Settlement Details */}
-            <div className="my-2.5">
-              <h4 className="text-[11px] font-bold uppercase tracking-wider text-[#536B4D] mb-1.5">
+            <div className="my-2">
+              <h4 className="text-[11px] font-bold uppercase tracking-wider text-[#536B4D] mb-1">
                 Bill-wise Allocation Details / বিল অনুযায়ী সমন্বয়
               </h4>
-              {allocations.length > 0 ? (
+              {enrichedAllocations.length > 0 ? (
                 <div className="overflow-x-auto border border-[#E8E1D4] rounded-lg">
-                  <table className="w-full text-left text-[11px]">
+                  <table className="w-full text-left text-[10.5px]">
                     <thead className="bg-[#E8E1D4] text-[#29352D]">
                       <tr>
-                        <th className="px-2.5 py-1.5 font-semibold">Invoice No</th>
-                        <th className="px-2.5 py-1.5 font-semibold text-right">Invoice Amt</th>
-                        <th className="px-2.5 py-1.5 font-semibold text-right">O/S Before</th>
-                        <th className="px-2.5 py-1.5 font-semibold text-right">Allocated</th>
-                        <th className="px-2.5 py-1.5 font-semibold text-right">Balance Due</th>
+                        <th className="px-2 py-1 font-semibold whitespace-nowrap">Invoice Number</th>
+                        <th className="px-2 py-1 font-semibold whitespace-nowrap">Billing Period</th>
+                        <th className="px-2 py-1 font-semibold">Purpose</th>
+                        <th className="px-2 py-1 font-semibold text-right whitespace-nowrap">Invoice Amount</th>
+                        <th className="px-2 py-1 font-semibold text-right whitespace-nowrap">Allocated Amount</th>
+                        <th className="px-2 py-1 font-semibold text-right whitespace-nowrap">Outstanding Amount</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E8E1D4]">
-                      {allocations.map((a) => (
-                        <tr key={a.Allocation_ID}>
-                          <td className="px-2.5 py-1 font-medium">{a.Invoice_Number}</td>
-                          <td className="px-2.5 py-1 text-right">₹{toInvoiceAmount(a.Invoice_Amount).toFixed(2)}</td>
-                          <td className="px-2.5 py-1 text-right">₹{toInvoiceAmount(a.Outstanding_Before).toFixed(2)}</td>
-                          <td className="px-2.5 py-1 text-right font-bold text-emerald-700">₹{toInvoiceAmount(a.Allocated_Amount).toFixed(2)}</td>
-                          <td className="px-2.5 py-1 text-right">₹{toInvoiceAmount(a.Outstanding_After).toFixed(2)}</td>
+                      {enrichedAllocations.map((row) => (
+                        <tr key={row.allocationId}>
+                          <td className="px-2 py-1 font-medium whitespace-nowrap">{row.invoiceNumber}</td>
+                          <td className="px-2 py-1 whitespace-nowrap">{row.billingPeriod}</td>
+                          <td className="px-2 py-1">{row.purpose}</td>
+                          <td className="px-2 py-1 text-right whitespace-nowrap">₹{row.invoiceAmount.toFixed(2)}</td>
+                          <td className="px-2 py-1 text-right font-bold text-emerald-700 whitespace-nowrap">₹{row.allocatedAmount.toFixed(2)}</td>
+                          <td className="px-2 py-1 text-right whitespace-nowrap">₹{row.outstandingAmount.toFixed(2)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -257,26 +384,54 @@ export const ReceiptPrintModal: React.FC = () => {
               )}
 
               {toInvoiceAmount(previewReceipt.Unallocated_Amount) > 0 && (
-                <div className="mt-2 flex justify-between items-center text-[11px] px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
+                <div className="mt-1.5 flex justify-between items-center text-[11px] px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
                   <span className="font-medium">Unallocated Advance Balance (to be adjusted against future bills):</span>
                   <span className="font-bold text-xs">₹{toInvoiceAmount(previewReceipt.Unallocated_Amount).toFixed(2)}</span>
                 </div>
               )}
             </div>
 
-            {/* Compact Footer Signature */}
-            <div className="mt-4 flex justify-between items-end border-t border-dashed border-[#E8E1D4] pt-2.5 text-[11px] text-gray-500">
+            {/* Compact Footer with QR Verification & Recorded By */}
+            <div className="mt-3 flex justify-between items-end border-t border-dashed border-[#E8E1D4] pt-2 text-[11px] text-gray-500 gap-3">
               <div>
                 <p className="flex items-center gap-1 text-emerald-700 font-medium">
-                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                   Valid Electronic Payment Voucher
                 </p>
                 {activeRole !== 'Resident' && <p className="text-[10px]">Bank: {previewReceipt.Bank_Account || '—'}</p>}
               </div>
-              <div className="text-center">
-                <div className="w-28 border-b border-gray-400 mb-1 mx-auto"></div>
-                <p className="font-semibold text-[#29352D]">Authorized Signatory</p>
-                <p className="text-[10px]">{societyName}</p>
+
+              <div className="flex items-end gap-4 shrink-0">
+                <div className="flex flex-col items-center">
+                  <svg
+                    data-testid="receipt-qr-code"
+                    viewBox={`0 0 ${qrData.size + 4} ${qrData.size + 4}`}
+                    width={52}
+                    height={52}
+                    role="img"
+                    aria-label={`Verification QR code for ${previewReceipt.Receipt_Number}`}
+                    className="rounded border border-[#E8E1D4] bg-white p-0.5 shrink-0"
+                  >
+                    <rect x={0} y={0} width={qrData.size + 4} height={qrData.size + 4} fill="#FFFFFF" />
+                    {qrData.modules.map((row, rIdx) =>
+                      row.map((dark, cIdx) =>
+                        dark ? (
+                          <rect key={`${rIdx}-${cIdx}`} x={cIdx + 2} y={rIdx + 2} width={1} height={1} fill="#29352D" />
+                        ) : null
+                      )
+                    )}
+                  </svg>
+                  <span className="mt-0.5 text-[9px] text-gray-500 font-medium">Scan to Verify</span>
+                </div>
+
+                <div className="text-right min-w-[130px]">
+                  <div className="w-32 border-b border-gray-400 mb-1 ml-auto"></div>
+                  <p className="font-semibold text-[#29352D]">Received / Recorded By</p>
+                  <p data-testid="receipt-recorded-by-name" className="text-[10.5px] font-medium text-[#536B4D]">
+                    {creatorName}
+                  </p>
+                  <p className="text-[10px]">{societyName}</p>
+                </div>
               </div>
             </div>
           </div>
@@ -303,9 +458,13 @@ export const ReceiptPrintModal: React.FC = () => {
               generateReceiptPdfFile({
                 receipt: previewReceipt,
                 allocations,
+                invoices: mergedInvoices,
+                owners,
+                ownerships,
+                creatorName,
                 societyName,
                 societyAddress,
-                societyRegistrationNo: societySettings.societyRegistrationNo,
+                societyRegistrationNo,
               })
             }
           />
@@ -316,4 +475,3 @@ export const ReceiptPrintModal: React.FC = () => {
 
   return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };
-

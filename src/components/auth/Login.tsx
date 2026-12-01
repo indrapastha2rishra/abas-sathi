@@ -215,6 +215,7 @@ export const Login: React.FC<Props> = ({ onLogin }) => {
         role: normalizedRole,
         propertyId: String(result.user.propertyId || '').trim(),
         ownershipId: String(result.user.ownershipId || '').trim(),
+        ownerId: String(result.user.ownerId || '').trim(),
         accountStatus: String(result.user.accountStatus || 'Active').trim(),
       };
 

@@ -627,7 +627,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       payments_record: ['receipts','invoices','properties','owners','ownershipHistory','bankAccounts','billWiseDetails'],
       payments_receipts: activeRole === 'Resident'
         ? ['receipts','invoices','properties','owners','ownershipHistory','billWiseDetails']
-        : ['financialYears','properties','owners','ownershipHistory','billWiseDetails'],
+        : ['financialYears','properties','owners','ownershipHistory','billWiseDetails','invoices'],
       payments_allocation: activeRole === 'Resident'
         ? ['receipts','invoices','billWiseDetails','properties','owners','ownershipHistory']
         : ['financialYears','properties','owners','ownershipHistory','invoices'],
@@ -1291,12 +1291,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
   // Keep currentUser synchronized when App refreshes profile from backend getMyProfile.
   useEffect(() => {
     if (!sessionUser) return;
+    const allowClear = Boolean((sessionUser as any)?.mappingCleared);
     const nextUid = String(sessionUser.userId || '').trim();
-    const nextPid = String(sessionUser.propertyId || '').trim() || null;
-    const nextOid = String(sessionUser.ownershipId || '').trim() || null;
+    const incomingPid = String(sessionUser.propertyId || '').trim();
+    const incomingOid = String(sessionUser.ownershipId || '').trim();
     const nextStatus = (String(sessionUser.accountStatus || 'Active').trim() || 'Active') as UserMaster['Account_Status'];
     const nextRole = normalizeAuthRole(sessionUser.role) || currentUser.Role;
     setCurrentUser((prev) => {
+      const nextPid = incomingPid || (allowClear ? null : prev.PropertyID || null);
+      const nextOid = incomingOid || (allowClear ? null : prev.Ownership_ID || null);
       if (
         prev.UserID === nextUid &&
         (prev.PropertyID || null) === nextPid &&

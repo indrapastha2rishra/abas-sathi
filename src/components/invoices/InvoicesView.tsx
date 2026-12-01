@@ -1068,6 +1068,8 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                 societyRegistrationNo: societySettings.societyRegistrationNo,
                 matchedProperty,
                 matchedRate,
+                owners,
+                ownerships,
               })
             }
           />

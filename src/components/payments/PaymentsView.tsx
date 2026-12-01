@@ -1768,6 +1768,10 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
               generateReceiptPdfFile({
                 receipt: whatsappReceipt.rec,
                 allocations: whatsappReceipt.allocs,
+                invoices,
+                owners,
+                ownerships,
+                creatorName: whatsappReceipt.rec.Created_By_Name || (whatsappReceipt.rec.Created_By === currentUser.UserID ? currentUser.Full_Name : undefined),
                 societyName: societySettings.societyName || t.apartmentName,
                 societyAddress: societySettings.societyAddress,
                 societyRegistrationNo: societySettings.societyRegistrationNo,

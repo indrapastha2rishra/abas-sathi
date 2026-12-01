@@ -45,6 +45,7 @@ function doGet(e) {
   try {
     const p = (e && e.parameter) || {};
     if ((p.action || "ping") === "ping") return json_({status:"success", message:"ABAS SATHI backend online"});
+    if (p.action === "verifyReceipt") return verifyReceiptPublic_(p);
     // Protected reads are POST-only so session tokens are not placed in URLs.
     if (p.action === "getSocietyData" || p.action === "getAllData" || p.token) {
       return json_({status:"error",code:"POST_REQUIRED",message:"Protected requests must use POST."});
@@ -179,7 +180,8 @@ function getModuleData_(session, body) {
   const hasFilters=Boolean(body.search||body.status||body.propertyId||body.ownerId||body.fromDate||body.toDate||fyId||(targetMonth>=1&&targetMonth<=12));
   if(viewSession.role!=="Resident"&&!hasFilters){
     const last=sheet.getLastRow(),total=Math.max(0,last-1),start=(page-1)*limit+2;
-    const data=(total&&start<=last)?sheetObjectsRange_(sheet,start,Math.min(limit,last-start+1)):[];
+    let data=(total&&start<=last)?sheetObjectsRange_(sheet,start,Math.min(limit,last-start+1)):[];
+    if (key === "receipts") data = enrichReceiptCreatorNames_(ss, session.societyCode, data);
     return json_({status:"success",module:key,data,pagination:{page,limit,total,totalPages:Math.ceil(total/limit)}});
   }
   let records = viewSession.role==="Resident" ? residentModuleRecords_(viewSession,key,ss,sheet) : sheetObjects_(sheet);
@@ -209,7 +211,9 @@ function getModuleData_(session, body) {
   if (targetMonth >= 1 && targetMonth <= 12) records = records.filter(r => { const k = fundDateKey_(r[dateField]); return k && k.length >= 7 && Number(k.slice(5, 7)) === targetMonth; });
   const total = records.length;
   const start = (page - 1) * limit;
-  return json_({status:"success",module:key,data:records.slice(start,start+limit),pagination:{page,limit,total,totalPages:Math.ceil(total/limit)}});
+  let pageRows = records.slice(start,start+limit);
+  if (key === "receipts") pageRows = enrichReceiptCreatorNames_(ss, session.societyCode, pageRows);
+  return json_({status:"success",module:key,data:pageRows,pagination:{page,limit,total,totalPages:Math.ceil(total/limit)}});
 }
 
 
@@ -1582,6 +1586,7 @@ function getDashboardData_(session,body) {
     } else {
       rows=recentLimits[key]?sheetObjectsTail_(sh,recentLimits[key]):sheetObjects_(sh);
     }
+    if (key === "receipts") rows = enrichReceiptCreatorNames_(ss, session.societyCode, rows);
     data[key] = rows;
   });
   const payload={status:"success",data:data,generatedAt:new Date().toISOString(),source:"live-google-sheets",cache:"20-second role-scoped"};
@@ -2055,6 +2060,55 @@ function login_(body) {
     mergedUser.UserID = resolvedUserId;
   }
 
+  if (mergedUser.__mappingConflict) {
+    logMappingAudit_("LOGIN_BLOCKED_MAPPING_CONFLICT", {
+      userId: resolvedUserId,
+      societyCode: code,
+      role: normalizedRole,
+      conflict: mergedUser.__mappingConflictDetails || null
+    });
+    throw new Error("User mapping conflict detected between Central and Society records. Contact your Society Admin to verify your flat assignment.");
+  }
+
+  let finalPropertyId = String(rowField_(mergedUser, ["PropertyID", "Property_ID", "Property ID"]) || "").trim();
+  let finalOwnershipId = String(rowField_(mergedUser, ["Ownership_ID", "OwnershipID", "Ownership ID"]) || "").trim();
+  let finalOwnerId = String(rowField_(mergedUser, ["OwnerID", "Owner_ID", "Owner ID"]) || "").trim();
+
+  if (normalizedRole === "Resident" && (finalPropertyId || finalOwnershipId) && society && society.Database_ID) {
+    try {
+      const ss = SpreadsheetApp.openById(String(society.Database_ID));
+      const verifiedMapping = validatePropertyOwnershipRelation_(ss, finalPropertyId, finalOwnershipId, finalOwnerId, {
+        allowPartialMissing: !finalOwnershipId
+      });
+      if (verifiedMapping) {
+        if (!finalOwnerId && verifiedMapping.ownerId && finalOwnershipId) {
+          finalOwnerId = verifiedMapping.ownerId;
+          mergedUser.OwnerID = finalOwnerId;
+        }
+      }
+    } catch (mappingErr) {
+      logMappingAudit_("LOGIN_MAPPING_VALIDATION_FAILED", {
+        userId: resolvedUserId,
+        societyCode: code,
+        role: normalizedRole,
+        propertyId: finalPropertyId,
+        ownershipId: finalOwnershipId,
+        ownerId: finalOwnerId,
+        reason: String(mappingErr && mappingErr.message || mappingErr)
+      });
+      throw mappingErr;
+    }
+  }
+
+  logMappingAudit_("LOGIN_PRESERVED_MAPPING", {
+    userId: resolvedUserId,
+    societyCode: code,
+    role: normalizedRole,
+    propertyId: finalPropertyId,
+    ownershipId: finalOwnershipId,
+    ownerId: finalOwnerId
+  });
+
   // Every successful device login receives a separate, unpredictable token.
   // No existing device session is invalidated by a new login.
   const token = randomHex_(32);
@@ -2068,9 +2122,9 @@ function login_(body) {
     userId: resolvedUserId,
     loginId: String(mergedUser.Login_ID || "").trim(),
     role: normalizedRole,
-    propertyId: String(rowField_(mergedUser, ["PropertyID", "Property_ID", "Property ID"]) || "").trim(),
-    ownershipId: String(rowField_(mergedUser, ["Ownership_ID", "OwnershipID", "Ownership ID"]) || "").trim(),
-    ownerId: String(rowField_(mergedUser, ["OwnerID", "Owner_ID", "Owner ID"]) || "").trim(),
+    propertyId: finalPropertyId,
+    ownershipId: finalOwnershipId,
+    ownerId: finalOwnerId,
     email: String(mergedUser.Email_ID || "").trim(),
     mobile: String(mergedUser.Mobile_No || "").trim(),
     userAccessRow: Number(user.__row || 0)
@@ -2080,13 +2134,14 @@ function login_(body) {
   // server-side profile so the first protected Dashboard request does not repeat
   // a Central Master user-list read. Role/status changes invalidate this cache.
   const safeAuthUser = Object.assign(publicUser_(mergedUser), {
-    Ownership_ID: session.ownershipId, OwnerID: session.ownerId
+    PropertyID: finalPropertyId,
+    Ownership_ID: session.ownershipId,
+    OwnerID: session.ownerId
   });
   cache.put(sessionUserCacheKey_(code, session.userId), JSON.stringify(safeAuthUser), 30);
 
   const clientUser = Object.assign({}, session, { accountStatus: String(mergedUser.Account_Status || "Active").trim() });
   delete clientUser.databaseId;
-  delete clientUser.ownerId;
   delete clientUser.userAccessRow;
   return json_({
     status: "success",
@@ -2117,7 +2172,18 @@ function updateLoginActivity_(token) {
       String(user.Account_Status||"").trim().toLowerCase()!=="active") return json_({status:"success",skipped:true});
   const now=new Date();
   sh.getRange(row,lastLoginCol).setValue(now);
-  syncSocietyUserMasterRow_(session.databaseId, Object.assign({}, user, { UserID: session.userId, Last_Login: now }));
+  // Update ONLY Last_Login in User Master & Role Management; never overwrite mapping fields during login activity.
+  const updatedMaster = updateSocietyUserMasterLastLogin_(session.databaseId, session.userId, now);
+  if (!updatedMaster) {
+    const preserved = enrichUserWithSocietyMaster_(session.databaseId, user);
+    syncSocietyUserMasterRow_(session.databaseId, Object.assign({}, preserved, { UserID: session.userId, Last_Login: now }));
+  }
+  logMappingAudit_("UPDATE_LOGIN_ACTIVITY_SAFE", {
+    userId: session.userId,
+    societyCode: session.societyCode,
+    role: session.role,
+    updatedMasterLastLoginOnly: updatedMaster
+  });
   return json_({status:"success"});
 }
 
@@ -2127,20 +2193,33 @@ function resolveResidentOwnership_(society, propertyId, providedOwnershipId, pro
   let ownerId = cleanText_(providedOwnerId, 80);
   if (!pid || !society || !society.Database_ID) return { ownershipId, ownerId };
   if (ownershipId && ownerId) return { ownershipId, ownerId };
-  try {
-    const ss = SpreadsheetApp.openById(String(society.Database_ID));
-    const ownSh = ss.getSheetByName("Ownership History");
-    if (!ownSh) return { ownershipId, ownerId };
-    const current = findRowsByHeaderValue_(ownSh, "PropertyID", pid)
-      .filter(r => String(r.Ownership_Status || "").trim().toLowerCase() === "current");
-    const matched = ownershipId
-      ? current.find(r => String(r.Ownership_ID || "").trim() === ownershipId)
-      : (ownerId ? current.find(r => String(r.OwnerID || "").trim() === ownerId) : (current.length === 1 ? current[0] : current[0]));
-    if (matched) {
-      if (!ownershipId) ownershipId = String(matched.Ownership_ID || "").trim();
-      if (!ownerId) ownerId = String(matched.OwnerID || "").trim();
+  const ss = SpreadsheetApp.openById(String(society.Database_ID));
+  const ownSh = ss.getSheetByName("Ownership History");
+  if (!ownSh) return { ownershipId, ownerId };
+  const norm = v => String(v == null ? "" : v).trim().toUpperCase();
+  const current = findRowsByHeaderValue_(ownSh, "PropertyID", pid)
+    .filter(r => {
+      const st = norm(rowField_(r, ["Ownership_Status", "Ownership Status"]));
+      return st === "CURRENT" || st === "ACTIVE";
+    });
+  let matched = null;
+  if (ownershipId) {
+    matched = current.find(r => norm(rowField_(r, ["Ownership_ID", "OwnershipID", "Ownership ID"])) === norm(ownershipId));
+  } else if (ownerId) {
+    const ownerMatches = current.filter(r => norm(rowField_(r, ["OwnerID", "Owner_ID", "Owner ID"])) === norm(ownerId));
+    if (ownerMatches.length > 1) {
+      throw new Error("Multiple current ownership records exist for this property and owner. Please select an explicit Ownership_ID.");
     }
-  } catch (e) {}
+    matched = ownerMatches[0] || null;
+  } else if (current.length === 1) {
+    matched = current[0];
+  } else if (current.length > 1) {
+    throw new Error("Multiple current ownership records exist for this property. Please select an explicit Ownership_ID.");
+  }
+  if (matched) {
+    if (!ownershipId) ownershipId = String(rowField_(matched, ["Ownership_ID", "OwnershipID", "Ownership ID"]) || "").trim();
+    if (!ownerId) ownerId = String(rowField_(matched, ["OwnerID", "Owner_ID", "Owner ID"]) || "").trim();
+  }
   return { ownershipId, ownerId };
 }
 
@@ -2164,9 +2243,18 @@ function adminCreateUser_(session,body) {
     if (rows.some(r => normalizeLogin_(r.Login_ID) === loginId)) throw new Error("This Login ID already exists.");
     if (rows.some(r => normalizeEmail_(r.Email_ID) === email)) throw new Error("This email is already registered.");
     ensureHeaders_(usersSheet,USER_HEADERS);
-    const resolvedOwn = propertyId
-      ? resolveResidentOwnership_(society, propertyId, body.ownershipId, body.ownerId)
-      : { ownershipId: cleanText_(body.ownershipId,80), ownerId: cleanText_(body.ownerId,80) };
+    let resolvedOwn = { ownershipId: cleanText_(body.ownershipId,80), ownerId: cleanText_(body.ownerId,80) };
+    if (propertyId) {
+      if (role === "Resident" && society && society.Database_ID) {
+        const societySs = SpreadsheetApp.openById(String(society.Database_ID));
+        const verified = validatePropertyOwnershipRelation_(societySs, propertyId, body.ownershipId, body.ownerId, {
+          requireExplicitIfMultiple: true
+        });
+        resolvedOwn = { ownershipId: verified.ownershipId || "", ownerId: verified.ownerId || "" };
+      } else {
+        resolvedOwn = resolveResidentOwnership_(society, propertyId, body.ownershipId, body.ownerId);
+      }
+    }
     const salt = randomHex_(24), now = new Date(), userId = "USR-" + randomHex_(6).toUpperCase();
     const accountStatus = activateImmediately ? "Active" : "Pending";
     const record = {
@@ -2206,28 +2294,97 @@ function adminUpdateUser_(session,body){
   if(updates.Mobile_No!==undefined){const v=cleanText_(updates.Mobile_No,20);if(!/^[+0-9() -]{7,20}$/.test(v))throw new Error("Enter a valid mobile number.");patch.Mobile_No=v;}
   if(updates.Role!==undefined){const role=normalizeRole_(updates.Role);if(!["Committee","Accountant","Resident"].includes(role))throw new Error("Only Committee, Accountant or Resident role can be assigned here.");patch.Role=role;}
   const nextRole=patch.Role||normalizeRole_(user.Role)||String(user.Role||"");
-  if(updates.PropertyID!==undefined){
-    const propertyId=cleanText_(updates.PropertyID,80);
-    if(nextRole==="Resident"){
-      const props=sheetObjects_(societySheet_(session,"Property Master").sh);
-      if(!props.some(x=>String(x.PropertyID)===propertyId&&String(x.Property_Status||"Active")==="Active"))throw new Error("Select an active property for this Resident.");
+  const allowExplicitClear = updates.clearMappingConfirm === true || updates.allowExplicitMappingClear === true;
+  if (allowExplicitClear && nextRole === "Resident") {
+    throw new Error("Resident accounts require a valid PropertyID and Ownership_ID mapping.");
+  }
+
+  const existingProp = String(rowField_(user, ["PropertyID", "Property_ID", "Property ID"]) || "").trim();
+  const existingOwn = String(rowField_(user, ["Ownership_ID", "OwnershipID", "Ownership ID"]) || "").trim();
+  const existingOwner = String(rowField_(user, ["OwnerID", "Owner_ID", "Owner ID"]) || "").trim();
+  const societySs = context.society && context.society.Database_ID
+    ? SpreadsheetApp.openById(String(context.society.Database_ID))
+    : SpreadsheetApp.openById(session.databaseId);
+
+  if (updates.PropertyID !== undefined) {
+    const incomingProp = cleanText_(updates.PropertyID, 80);
+    if (incomingProp) {
+      patch.PropertyID = incomingProp;
+    } else if (existingProp && allowExplicitClear) {
+      patch.PropertyID = "";
+    } else if (nextRole === "Resident" && !existingProp) {
+      throw new Error("Select an active property for this Resident.");
     }
-    patch.PropertyID=propertyId;
   }
-  if(updates.Ownership_ID!==undefined)patch.Ownership_ID=cleanText_(updates.Ownership_ID,80);
-  if(updates.OwnerID!==undefined)patch.OwnerID=cleanText_(updates.OwnerID,80);
-  const finalPropertyId=patch.PropertyID!==undefined?patch.PropertyID:String(user.PropertyID||"").trim();
-  const finalOwnershipId=patch.Ownership_ID!==undefined?patch.Ownership_ID:String(user.Ownership_ID||"").trim();
-  if(nextRole==="Resident"&&finalPropertyId&&!finalOwnershipId){
-    const resolvedOwn=resolveResidentOwnership_(context.society,finalPropertyId,"",patch.OwnerID!==undefined?patch.OwnerID:user.OwnerID);
-    if(resolvedOwn.ownershipId)patch.Ownership_ID=resolvedOwn.ownershipId;
-    if(resolvedOwn.ownerId)patch.OwnerID=resolvedOwn.ownerId;
+  if (updates.Ownership_ID !== undefined) {
+    const incomingOwn = cleanText_(updates.Ownership_ID, 80);
+    if (incomingOwn) {
+      patch.Ownership_ID = incomingOwn;
+    } else if (existingOwn && allowExplicitClear) {
+      patch.Ownership_ID = "";
+    }
   }
+  if (updates.OwnerID !== undefined) {
+    const incomingOwner = cleanText_(updates.OwnerID, 80);
+    if (incomingOwner) {
+      patch.OwnerID = incomingOwner;
+    } else if (existingOwner && allowExplicitClear) {
+      patch.OwnerID = "";
+    }
+  }
+
+  const finalPropertyId = patch.PropertyID !== undefined ? patch.PropertyID : existingProp;
+  const propertyChanged = Boolean(patch.PropertyID && patch.PropertyID.toUpperCase() !== existingProp.toUpperCase());
+  let finalOwnershipId = patch.Ownership_ID !== undefined
+    ? patch.Ownership_ID
+    : (propertyChanged && updates.Ownership_ID === undefined ? "" : existingOwn);
+  let finalOwnerId = patch.OwnerID !== undefined
+    ? patch.OwnerID
+    : (propertyChanged && updates.OwnerID === undefined ? "" : existingOwner);
+
+  if (nextRole === "Resident") {
+    if (!finalPropertyId) throw new Error("Select an active property for this Resident.");
+    const verified = validatePropertyOwnershipRelation_(societySs, finalPropertyId, finalOwnershipId, finalOwnerId, {
+      requireExplicitIfMultiple: true
+    });
+    if (verified.propertyId) patch.PropertyID = verified.propertyId;
+    if (verified.ownershipId && (verified.ownershipId !== existingOwn || patch.Ownership_ID !== undefined || propertyChanged)) {
+      patch.Ownership_ID = verified.ownershipId;
+    }
+    if (verified.ownerId && (verified.ownerId !== existingOwner || patch.OwnerID !== undefined || propertyChanged)) {
+      patch.OwnerID = verified.ownerId;
+    }
+  } else if (finalPropertyId && (patch.PropertyID !== undefined || patch.Ownership_ID !== undefined || patch.OwnerID !== undefined)) {
+    const verified = validatePropertyOwnershipRelation_(societySs, finalPropertyId, finalOwnershipId, finalOwnerId, {
+      allowPartialMissing: !finalOwnershipId
+    });
+    if (verified && verified.ownerId && !finalOwnerId && finalOwnershipId) {
+      patch.OwnerID = verified.ownerId;
+    }
+  }
+
   if(!Object.keys(patch).length)throw new Error("No editable fields were supplied.");
   patch.Last_Updated_By=session.userId;patch.Last_Updated_At=new Date();
   updateByHeaders_(context.usersSheet,user.__row,patch,["Society_Code","Login_ID","UserID","Password_Salt","Password_Hash"]);
-  syncSocietyUserMasterRow_(session.databaseId, Object.assign({}, user, patch, { UserID: userId }));
+  syncSocietyUserMasterRow_(
+    session.databaseId,
+    Object.assign({}, user, patch, { UserID: userId }),
+    { allowExplicitMappingClear: allowExplicitClear }
+  );
   invalidateSessionUserCache_(session.societyCode,userId);
+  logMappingAudit_("ADMIN_UPDATE_USER_MAPPING", {
+    actor: session.userId,
+    userId: userId,
+    societyCode: session.societyCode,
+    role: nextRole,
+    before: { PropertyID: existingProp, Ownership_ID: existingOwn, OwnerID: existingOwner },
+    after: {
+      PropertyID: patch.PropertyID !== undefined ? patch.PropertyID : existingProp,
+      Ownership_ID: patch.Ownership_ID !== undefined ? patch.Ownership_ID : existingOwn,
+      OwnerID: patch.OwnerID !== undefined ? patch.OwnerID : existingOwner
+    },
+    explicitClear: allowExplicitClear
+  });
   auditEvent_(session,"UPDATE","Society User Access",userId,"User account profile/role updated",user,patch);
   return json_({status:"success",message:"User account updated.",data:{userId,updates:patch}});
 }
@@ -2300,9 +2457,10 @@ function updateMyProfile_(session,body) {
     const val = ({Full_Name:name,Email_ID:email,Mobile_No:mobile,Profile_Address:cleanText_(body.address,250),Emergency_Contact:cleanText_(body.emergencyContact,20)})[k];
     setCell_(usersSheet,user.__row,k,val);
   });
+  const updated = Object.assign({},user,{Full_Name:name,Email_ID:email,Mobile_No:mobile,Profile_Address:cleanText_(body.address,250),Emergency_Contact:cleanText_(body.emergencyContact,20)});
+  syncSocietyUserMasterRow_(session.databaseId, Object.assign({}, updated, { UserID: session.userId }));
   invalidateSessionUserCache_(session.societyCode,session.userId);
   audit_(session,"PROFILE_UPDATED",session.userId,"Profile details updated");
-  const updated = Object.assign({},user,{Full_Name:name,Email_ID:email,Mobile_No:mobile,Profile_Address:cleanText_(body.address,250),Emergency_Contact:cleanText_(body.emergencyContact,20)});
   return json_({status:"success",message:"Profile updated.",profile:publicUser_(updated)});
 }
 
@@ -2951,8 +3109,92 @@ function findRowsByHeaderValue_(sh,header,value){
 }
 const SOCIETY_USER_MASTER_HEADERS_ = [
   "UserID","Full_Name","Email_ID","Mobile_No","Role","PropertyID",
-  "Ownership_ID","Account_Status","Last_Login","Created_By","Created_At"
+  "Ownership_ID","Account_Status","Last_Login","Created_By","Created_At","OwnerID"
 ];
+function logMappingAudit_(eventName, details) {
+  try {
+    console.info("ABAS_MAPPING_AUDIT", JSON.stringify(Object.assign({ event: eventName }, details || {})));
+  } catch (e) {}
+}
+function validatePropertyOwnershipRelation_(ss, propertyId, ownershipId, ownerId, options) {
+  const opts = options || {};
+  const norm = v => String(v == null ? "" : v).trim().toUpperCase();
+  const pid = String(propertyId || "").trim();
+  const oid = String(ownershipId || "").trim();
+  const ownrId = String(ownerId || "").trim();
+  if (!pid && !oid) return null;
+  if (!ss) return { propertyId: pid, ownershipId: oid, ownerId: ownrId };
+
+  if (pid) {
+    const propSh = ss.getSheetByName("Property Master");
+    if (propSh) {
+      const propMatches = findRowsByHeaderValue_(propSh, "PropertyID", pid);
+      const activeProp = propMatches.find(r => {
+        const st = norm(rowField_(r, ["Property_Status", "Property Status"]) || "Active");
+        return st === "ACTIVE" || st === "";
+      });
+      if (!activeProp) {
+        throw new Error("Invalid or inactive PropertyID: " + pid);
+      }
+    }
+  }
+
+  const ownSh = ss.getSheetByName("Ownership History");
+  if (!ownSh) return { propertyId: pid, ownershipId: oid, ownerId: ownrId };
+
+  if (oid) {
+    const oidRows = findRowsByHeaderValue_(ownSh, "Ownership_ID", oid);
+    const activeOidRows = oidRows.filter(r => {
+      const st = norm(rowField_(r, ["Ownership_Status", "Ownership Status"]));
+      return st === "CURRENT" || st === "ACTIVE";
+    });
+    if (!activeOidRows.length) {
+      throw new Error("Invalid or inactive Ownership_ID: " + oid);
+    }
+    const matched = pid
+      ? activeOidRows.find(r => norm(rowField_(r, ["PropertyID", "Property_ID", "Property ID"])) === norm(pid))
+      : activeOidRows[0];
+    if (!matched) {
+      throw new Error("Ownership_ID " + oid + " does not belong to PropertyID " + pid + ".");
+    }
+    const resolvedOwner = String(rowField_(matched, ["OwnerID", "Owner_ID", "Owner ID"]) || "").trim();
+    if (ownrId && resolvedOwner && norm(ownrId) !== norm(resolvedOwner)) {
+      throw new Error("OwnerID " + ownrId + " does not match Ownership_ID " + oid + ".");
+    }
+    return {
+      propertyId: String(rowField_(matched, ["PropertyID", "Property_ID", "Property ID"]) || pid).trim(),
+      ownershipId: String(rowField_(matched, ["Ownership_ID", "OwnershipID", "Ownership ID"]) || oid).trim(),
+      ownerId: resolvedOwner || ownrId
+    };
+  }
+
+  if (opts.allowPartialMissing) {
+    return { propertyId: pid, ownershipId: "", ownerId: ownrId };
+  }
+
+  const propOwnRows = findRowsByHeaderValue_(ownSh, "PropertyID", pid).filter(r => {
+    const st = norm(rowField_(r, ["Ownership_Status", "Ownership Status"]));
+    return st === "CURRENT" || st === "ACTIVE";
+  });
+  if (!propOwnRows.length) {
+    throw new Error("No active current ownership record exists for PropertyID " + pid + ".");
+  }
+  const filteredByOwner = ownrId
+    ? propOwnRows.filter(r => norm(rowField_(r, ["OwnerID", "Owner_ID", "Owner ID"])) === norm(ownrId))
+    : propOwnRows;
+  if (ownrId && !filteredByOwner.length) {
+    throw new Error("No current ownership record matches PropertyID " + pid + " and OwnerID " + ownrId + ".");
+  }
+  if (filteredByOwner.length > 1 && opts.requireExplicitIfMultiple) {
+    throw new Error("Multiple current ownership records exist for PropertyID " + pid + ". Please select an explicit Ownership_ID.");
+  }
+  const single = filteredByOwner[0];
+  return {
+    propertyId: pid,
+    ownershipId: String(rowField_(single, ["Ownership_ID", "OwnershipID", "Ownership ID"]) || "").trim(),
+    ownerId: String(rowField_(single, ["OwnerID", "Owner_ID", "Owner ID"]) || ownrId || "").trim()
+  };
+}
 function societyUserMasterIndex_(databaseId) {
   const empty = { sh: null, byUserId: {}, byEmail: {}, byLoginId: {} };
   if (!databaseId) return empty;
@@ -2986,15 +3228,37 @@ function mergeUserWithMasterRow_(user, masterRow) {
   if (!user) return user;
   if (!masterRow) return user;
   const out = Object.assign({}, user);
+  const norm = v => String(v == null ? "" : v).trim().toUpperCase();
   const centralProp = String(rowField_(user, ["PropertyID", "Property_ID", "Property ID"]) || "").trim();
   const masterProp = String(rowField_(masterRow, ["PropertyID", "Property_ID", "Property ID"]) || "").trim();
   const centralOwn = String(rowField_(user, ["Ownership_ID", "OwnershipID", "Ownership ID"]) || "").trim();
   const masterOwn = String(rowField_(masterRow, ["Ownership_ID", "OwnershipID", "Ownership ID"]) || "").trim();
   const centralOwner = String(rowField_(user, ["OwnerID", "Owner_ID", "Owner ID"]) || "").trim();
   const masterOwner = String(rowField_(masterRow, ["OwnerID", "Owner_ID", "Owner ID"]) || "").trim();
-  if (!centralProp && masterProp) out.PropertyID = masterProp;
-  if (!centralOwn && masterOwn) out.Ownership_ID = masterOwn;
-  if (!centralOwner && masterOwner) out.OwnerID = masterOwner;
+  const conflicts = {};
+  if (centralProp && masterProp && norm(centralProp) !== norm(masterProp)) {
+    conflicts.PropertyID = { central: centralProp, society: masterProp };
+  } else if (!centralProp && masterProp) {
+    out.PropertyID = masterProp;
+  }
+  if (centralOwn && masterOwn && norm(centralOwn) !== norm(masterOwn)) {
+    conflicts.Ownership_ID = { central: centralOwn, society: masterOwn };
+  } else if (!centralOwn && masterOwn) {
+    out.Ownership_ID = masterOwn;
+  }
+  if (centralOwner && masterOwner && norm(centralOwner) !== norm(masterOwner)) {
+    conflicts.OwnerID = { central: centralOwner, society: masterOwner };
+  } else if (!centralOwner && masterOwner) {
+    out.OwnerID = masterOwner;
+  }
+  if (Object.keys(conflicts).length) {
+    out.__mappingConflict = true;
+    out.__mappingConflictDetails = conflicts;
+    logMappingAudit_("MAPPING_CONFLICT_DETECTED", {
+      userId: String(user.UserID || user.Access_ID || "").trim(),
+      conflicts: conflicts
+    });
+  }
   if (!String(out.Full_Name || "").trim() && String(masterRow.Full_Name || "").trim()) out.Full_Name = String(masterRow.Full_Name).trim();
   if (!String(out.Email_ID || "").trim() && String(masterRow.Email_ID || "").trim()) out.Email_ID = String(masterRow.Email_ID).trim();
   if (!String(out.Mobile_No || "").trim() && String(masterRow.Mobile_No || "").trim()) out.Mobile_No = String(masterRow.Mobile_No).trim();
@@ -3012,8 +3276,26 @@ function enrichUserWithSocietyMaster_(databaseId, user) {
   const match = findSocietyUserMasterMatch_(idx, user);
   return mergeUserWithMasterRow_(user, match);
 }
-function syncSocietyUserMasterRow_(databaseId, userRecord) {
+function updateSocietyUserMasterLastLogin_(databaseId, userId, now) {
+  if (!databaseId || !userId) return false;
+  try {
+    const ss = SpreadsheetApp.openById(String(databaseId));
+    const sh = ss.getSheetByName("User Master & Role Management");
+    if (!sh) return false;
+    const found = rowById_(sh, "UserID", String(userId).trim());
+    if (!found) return false;
+    const headers = headerMap_(sh);
+    if (headers.indexOf("Last_Login") < 0) return false;
+    updateByHeaders_(sh, found.row, { Last_Login: now }, ["UserID"]);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+function syncSocietyUserMasterRow_(databaseId, userRecord, options) {
   if (!databaseId || !userRecord) return;
+  const opts = options || {};
+  const allowClear = opts.allowExplicitMappingClear === true;
   try {
     const ss = SpreadsheetApp.openById(String(databaseId));
     const sh = ss.getSheetByName("User Master & Role Management");
@@ -3021,24 +3303,52 @@ function syncSocietyUserMasterRow_(databaseId, userRecord) {
     ensureHeaders_(sh, SOCIETY_USER_MASTER_HEADERS_);
     const uid = String(userRecord.UserID || userRecord.Access_ID || "").trim();
     if (!uid) return;
+    const found = rowById_(sh, "UserID", uid);
+    const existingObj = found ? objectFromRow_(found.headers, found.values) : {};
+
+    const pickPreserved = (incomingVal, existingVal) => {
+      const inc = String(incomingVal == null ? "" : incomingVal).trim();
+      const ext = String(existingVal == null ? "" : existingVal).trim();
+      if (inc) return inc;
+      if (allowClear) return "";
+      return ext;
+    };
+
+    const incomingProp = rowField_(userRecord, ["PropertyID", "Property_ID", "Property ID"]);
+    const existingProp = rowField_(existingObj, ["PropertyID", "Property_ID", "Property ID"]);
+    const incomingOwn = rowField_(userRecord, ["Ownership_ID", "OwnershipID", "Ownership ID"]);
+    const existingOwn = rowField_(existingObj, ["Ownership_ID", "OwnershipID", "Ownership ID"]);
+    const incomingOwner = rowField_(userRecord, ["OwnerID", "Owner_ID", "Owner ID"]);
+    const existingOwner = rowField_(existingObj, ["OwnerID", "Owner_ID", "Owner ID"]);
+
+    const safeProp = pickPreserved(incomingProp, existingProp);
+    const safeOwn = pickPreserved(incomingOwn, existingOwn);
+    const safeOwner = pickPreserved(incomingOwner, existingOwner);
+
     const safeObj = {
       UserID: uid,
-      Full_Name: String(userRecord.Full_Name || ""),
-      Email_ID: String(userRecord.Email_ID || ""),
-      Mobile_No: String(userRecord.Mobile_No || ""),
-      Role: normalizeRole_(userRecord.Role) || String(userRecord.Role || ""),
-      PropertyID: String(rowField_(userRecord, ["PropertyID", "Property_ID", "Property ID"]) || "").trim(),
-      Ownership_ID: String(rowField_(userRecord, ["Ownership_ID", "OwnershipID", "Ownership ID"]) || "").trim(),
-      Account_Status: String(userRecord.Account_Status || ""),
-      Last_Login: userRecord.Last_Login || "",
-      Created_By: String(userRecord.Created_By || ""),
-      Created_At: userRecord.Created_At || ""
+      Full_Name: String(userRecord.Full_Name || existingObj.Full_Name || ""),
+      Email_ID: String(userRecord.Email_ID || existingObj.Email_ID || ""),
+      Mobile_No: String(userRecord.Mobile_No || existingObj.Mobile_No || ""),
+      Role: normalizeRole_(userRecord.Role) || String(userRecord.Role || existingObj.Role || ""),
+      PropertyID: safeProp,
+      Ownership_ID: safeOwn,
+      OwnerID: safeOwner,
+      Account_Status: String(userRecord.Account_Status || existingObj.Account_Status || ""),
+      Last_Login: userRecord.Last_Login || existingObj.Last_Login || "",
+      Created_By: String(userRecord.Created_By || existingObj.Created_By || ""),
+      Created_At: userRecord.Created_At || existingObj.Created_At || ""
     };
-    const found = rowById_(sh, "UserID", uid);
     if (found) {
       updateByHeaders_(sh, found.row, safeObj, ["UserID", "Created_By", "Created_At"]);
     } else {
       appendByHeaders_(sh, safeObj);
+    }
+    if (!allowClear && ((existingProp && !incomingProp) || (existingOwn && !incomingOwn) || (existingOwner && !incomingOwner))) {
+      logMappingAudit_("SYNC_PRESERVED_EXISTING_MAPPING", {
+        userId: uid,
+        preserved: { PropertyID: safeProp, Ownership_ID: safeOwn, OwnerID: safeOwner }
+      });
     }
   } catch (e) {}
 }
@@ -3223,7 +3533,7 @@ function getUserRow_(session) {
 }
 function publicUser_(u) {
   if(!u) return {};
-  return {UserID:String(u.UserID||u.Access_ID||"").trim(),Login_ID:String(u.Login_ID||"").trim(),Full_Name:String(u.Full_Name||""),Email_ID:String(u.Email_ID||"").trim(),Mobile_No:String(u.Mobile_No||""),Role:normalizeRole_(u.Role)||String(u.Role||"").trim(),PropertyID:String(rowField_(u,["PropertyID","Property_ID","Property ID"])||"").trim(),Ownership_ID:String(rowField_(u,["Ownership_ID","OwnershipID","Ownership ID"])||"").trim(),Account_Status:String(u.Account_Status||"").trim(),Profile_Address:String(u.Profile_Address||""),Emergency_Contact:String(u.Emergency_Contact||""),KYC_Status:String(u.KYC_Status||"Not Submitted"),KYC_Documents:parseJsonArray_(u.KYC_Documents).map(d=>({fileId:d.fileId,fileName:d.fileName,uploadedAt:d.uploadedAt,status:d.status})) ,Last_Login:String(u.Last_Login||""),Created_By:String(u.Created_By||""),Created_At:String(u.Created_At||"")};
+  return {UserID:String(u.UserID||u.Access_ID||"").trim(),Login_ID:String(u.Login_ID||"").trim(),Full_Name:String(u.Full_Name||""),Email_ID:String(u.Email_ID||"").trim(),Mobile_No:String(u.Mobile_No||""),Role:normalizeRole_(u.Role)||String(u.Role||"").trim(),PropertyID:String(rowField_(u,["PropertyID","Property_ID","Property ID"])||"").trim(),Ownership_ID:String(rowField_(u,["Ownership_ID","OwnershipID","Ownership ID"])||"").trim(),OwnerID:String(rowField_(u,["OwnerID","Owner_ID","Owner ID"])||"").trim(),Mapping_Conflict:Boolean(u.__mappingConflict || u.Mapping_Conflict),Account_Status:String(u.Account_Status||"").trim(),Profile_Address:String(u.Profile_Address||""),Emergency_Contact:String(u.Emergency_Contact||""),KYC_Status:String(u.KYC_Status||"Not Submitted"),KYC_Documents:parseJsonArray_(u.KYC_Documents).map(d=>({fileId:d.fileId,fileName:d.fileName,uploadedAt:d.uploadedAt,status:d.status})) ,Last_Login:String(u.Last_Login||""),Created_By:String(u.Created_By||""),Created_At:String(u.Created_At||"")};
 }
 function requireSession_(token) {
   if(!token) throw new Error("Authentication required. Sign in again.");
@@ -3246,9 +3556,16 @@ function requireSession_(token) {
     CacheService.getScriptCache().remove("SESSION_"+token);
     throw new Error("Your account role is not authorized. Contact your society Admin.");
   }
+  if(user.Mapping_Conflict && currentRole === "Resident") {
+    throw new Error("User mapping conflict detected between Central and Society records. Contact your Society Admin.");
+  }
   session.role=currentRole;
-  session.propertyId=String(rowField_(user,["PropertyID","Property_ID","Property ID"])||"").trim();
-  session.ownershipId=String(rowField_(user,["Ownership_ID","OwnershipID","Ownership ID"])||"").trim();session.ownerId=String(rowField_(user,["OwnerID","Owner_ID","Owner ID"])||"").trim();
+  const freshProp=String(rowField_(user,["PropertyID","Property_ID","Property ID"])||"").trim();
+  const freshOwn=String(rowField_(user,["Ownership_ID","OwnershipID","Ownership ID"])||"").trim();
+  const freshOwner=String(rowField_(user,["OwnerID","Owner_ID","Owner ID"])||"").trim();
+  session.propertyId=freshProp || String(session.propertyId||"").trim();
+  session.ownershipId=freshOwn || String(session.ownershipId||"").trim();
+  session.ownerId=freshOwner || String(session.ownerId||"").trim();
   session.fullName=String(user.Full_Name||session.fullName);
   session.email=String(user.Email_ID||session.email);
   session.mobile=String(user.Mobile_No||session.mobile);
@@ -3494,7 +3811,108 @@ function audit_(s,action,id,remarks){
   try{const ss=SpreadsheetApp.openById(s.databaseId),sh=ss.getSheetByName("Audit Log");if(sh)sh.appendRow([Utilities.getUuid(),s.userId,action,"User Management",id,"", "",new Date(),remarks]);}catch(e){}
 }
 function nextReceipt_(sh){return "RCT-"+String(Math.max(sh.getLastRow(),1)).padStart(6,"0");}
-function errorCode_(e){const m=String(e&&e.message||e).toLowerCase();if(m.includes("too many sign-in attempts"))return "RATE_LIMITED";if(m.includes("permission denied")||m.includes("access denied"))return "PERMISSION_DENIED";if(m.includes("session")||m.includes("authentication")||m.includes("inactive")||m.includes("invalid credentials")||m.includes("unable to sign in")||m.includes("not authorized")||m.includes("resident profile not found"))return "AUTH_ERROR";if(m.includes("not assigned")||m.includes("missing")||m.includes("invalid")||m.includes("required")||m.includes("not found")||m.includes("already exists")||m.includes("not effective")||m.includes("assigned ownership_id")||m.includes("linked property")||m.includes("ownership mapping"))return "VALIDATION_ERROR";return "SERVER_ERROR";}
+function enrichReceiptCreatorNames_(ss, societyCode, rows) {
+  if (!Array.isArray(rows) || !rows.length) return rows;
+  const cache = CacheService.getScriptCache();
+  const cacheKey = "USER_NAMES_" + sha256_(String(societyCode || "").trim().toUpperCase());
+  let nameMap = null;
+  const cached = cache.get(cacheKey);
+  if (cached) {
+    try { nameMap = JSON.parse(cached); } catch (e) { cache.remove(cacheKey); }
+  }
+  if (!nameMap) {
+    nameMap = {};
+    try {
+      const umSh = ss && ss.getSheetByName("User Master & Role Management");
+      if (umSh && umSh.getLastRow() >= 2) {
+        sheetObjects_(umSh).forEach(u => {
+          const uid = String(rowField_(u, ["UserID", "User_ID", "Access_ID"]) || "").trim().toUpperCase();
+          const name = String(u.Full_Name || "").trim();
+          if (uid && name) nameMap[uid] = name;
+        });
+      }
+    } catch (e) {}
+    try {
+      const code = normalizeSociety_(societyCode);
+      if (code) {
+        const master = SpreadsheetApp.openById(getConfigValue_("CENTRAL_MASTER_SPREADSHEET_ID"));
+        const uaSh = master && master.getSheetByName("Society User Access");
+        if (uaSh && uaSh.getLastRow() >= 2) {
+          findRowsByHeaderValue_(uaSh, "Society_Code", code).forEach(u => {
+            const uid = String(rowField_(u, ["UserID", "User_ID", "Access_ID"]) || "").trim().toUpperCase();
+            const name = String(u.Full_Name || "").trim();
+            if (uid && name && !nameMap[uid]) nameMap[uid] = name;
+          });
+        }
+      }
+    } catch (e) {}
+    try {
+      const serialized = JSON.stringify(nameMap);
+      if (serialized.length < 50000) cache.put(cacheKey, serialized, 30);
+    } catch (e) {}
+  }
+  return rows.map(r => {
+    const existing = String(r && r.Created_By_Name || "").trim();
+    if (existing) return r;
+    const creatorId = String(r && r.Created_By || "").trim().toUpperCase();
+    const resolvedName = (creatorId && nameMap[creatorId]) ? nameMap[creatorId] : "";
+    return resolvedName ? Object.assign({}, r, { Created_By_Name: resolvedName }) : r;
+  });
+}
+function receiptVerificationDigest_(societyCode, receiptNo, receiptDateStr, amountNum, flatNo) {
+  const payload = [
+    String(societyCode || "").trim().toUpperCase(),
+    String(receiptNo || "").trim().toUpperCase(),
+    String(receiptDateStr || "").trim(),
+    Number(amountNum || 0).toFixed(2),
+    String(flatNo || "").trim().toUpperCase()
+  ].join("|");
+  return sha256_(payload).slice(0, 16);
+}
+function verifyReceiptPublic_(p) {
+  const societyCode = normalizeSociety_(p.societyCode || "");
+  const receiptNo = cleanText_(p.receiptNo || "", 80);
+  const v = cleanText_(p.v || "", 32);
+  if (!societyCode || !receiptNo) {
+    return json_({ status: "error", code: "VALIDATION_ERROR", message: "Society Code and Receipt Number are required." });
+  }
+  const master = SpreadsheetApp.openById(getConfigValue_("CENTRAL_MASTER_SPREADSHEET_ID"));
+  const societySheet = master.getSheetByName("Society Master");
+  if (!societySheet) return json_({ status: "error", message: "Society Master unavailable." });
+  const societies = findRowsByHeaderValue_(societySheet, "Society_Code", societyCode);
+  const society = societies[0];
+  if (societies.length !== 1 || !society || String(society.Society_Status || "").trim().toLowerCase() !== "active") {
+    return json_({ status: "error", code: "NOT_FOUND", message: "Society not found or inactive." });
+  }
+  const dbId = society.Database_ID || society.Database_Spreadsheet_ID || society["Database Spreadsheet ID"];
+  if (!dbId) return json_({ status: "error", message: "Society database not configured." });
+  const ss = SpreadsheetApp.openById(String(dbId));
+  const recSh = ss.getSheetByName("Fund Inflow Register");
+  if (!recSh) return json_({ status: "error", message: "Receipt register not found." });
+  const matches = findRowsByHeaderValue_(recSh, "Receipt_Number", receiptNo);
+  const rec = matches[0];
+  if (!rec) return json_({ status: "error", code: "NOT_FOUND", message: "Receipt not found." });
+  const receiptDateStr = String(rec.Date_Of_Received || "").slice(0, 10);
+  const amountNum = fundMoney_(rec.Received_Amount || 0);
+  const flatNo = String(rec.Flat_No || rec.PropertyID || "").trim();
+  const expectedDigest = receiptVerificationDigest_(societyCode, rec.Receipt_Number || receiptNo, receiptDateStr, amountNum, flatNo);
+  if (!v || !constantTimeEqual_(v.toLowerCase(), expectedDigest.toLowerCase())) {
+    return json_({ status: "error", code: "VALIDATION_ERROR", message: "Verification code mismatch for this receipt." });
+  }
+  return json_({
+    status: "success",
+    verified: true,
+    receipt: {
+      societyName: String(society.Society_Name || "").trim(),
+      receiptNumber: String(rec.Receipt_Number || receiptNo).trim(),
+      receiptDate: receiptDateStr,
+      receiptStatus: String(rec.Receipt_Status || "").trim(),
+      flatNumber: flatNo,
+      amountReceived: amountNum
+    }
+  });
+}
+function errorCode_(e){const m=String(e&&e.message||e).toLowerCase();if(m.includes("too many sign-in attempts"))return "RATE_LIMITED";if(m.includes("permission denied")||m.includes("access denied"))return "PERMISSION_DENIED";if(m.includes("session")||m.includes("authentication")||m.includes("inactive")||m.includes("invalid credentials")||m.includes("unable to sign in")||m.includes("not authorized")||m.includes("resident profile not found"))return "AUTH_ERROR";if(m.includes("not assigned")||m.includes("missing")||m.includes("invalid")||m.includes("required")||m.includes("not found")||m.includes("already exists")||m.includes("not effective")||m.includes("assigned ownership_id")||m.includes("linked property")||m.includes("ownership mapping")||m.includes("mapping conflict")||m.includes("multiple current ownership")||m.includes("does not match")||m.includes("does not belong"))return "VALIDATION_ERROR";return "SERVER_ERROR";}
 function safeError_(e){const m=String(e&&e.message||e);return m.length>250?m.slice(0,250):m;}
 function json_(obj){return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);}
 

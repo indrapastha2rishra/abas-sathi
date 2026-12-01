@@ -30,6 +30,7 @@ import { ReceiptPrintModal } from './components/modals/ReceiptPrintModal';
 import { ExpenseVoucherModal } from './components/modals/ExpenseVoucherModal';
 import { AdminUsersView, ProfileView } from './components/settings/AccountViews';
 import { FinancialTransactionsView } from './components/reports/FinancialTransactionsView';
+import { ReceiptVerificationView } from './components/modals/ReceiptVerificationView';
 
 class ViewErrorBoundary extends React.Component<
   { resetKey: string; children: React.ReactNode },
@@ -237,6 +238,10 @@ export default function App() {
       if (!isActiveAuthenticatedProfile(profile)) {
         throw new BackendRequestError('The saved session is no longer valid.', undefined, false, 'AUTH_ERROR');
       }
+      const incomingProp = String(profile.PropertyID || '').trim();
+      const incomingOwn = String(profile.Ownership_ID || '').trim();
+      const incomingOwner = String(profile.OwnerID || '').trim();
+      const allowExplicitClear = Boolean(profile.Mapping_Cleared);
       const refreshed = {
         ...session,
         expiresAt: Date.now() + 21600 * 1000,
@@ -248,8 +253,9 @@ export default function App() {
           email: String(profile.Email_ID || session.user?.email || ''),
           mobile: String(profile.Mobile_No || session.user?.mobile || ''),
           role: normalizeAuthRole(profile.Role) || String(profile.Role).trim(),
-          propertyId: String(profile.PropertyID || '').trim(),
-          ownershipId: String(profile.Ownership_ID || '').trim(),
+          propertyId: incomingProp || (allowExplicitClear ? '' : String(session.user?.propertyId || '').trim()),
+          ownershipId: incomingOwn || (allowExplicitClear ? '' : String(session.user?.ownershipId || '').trim()),
+          ownerId: incomingOwner || (allowExplicitClear ? '' : String(session.user?.ownerId || '').trim()),
           accountStatus: String(profile.Account_Status || '').trim(),
         },
       };
@@ -305,6 +311,25 @@ export default function App() {
       setSessionCheck('none');
     }
   };
+
+  const [verificationSearch, setVerificationSearch] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.search : ''
+  );
+  const isReceiptVerification = new URLSearchParams(verificationSearch).get('verifyReceipt') === '1';
+
+  if (isReceiptVerification) {
+    return (
+      <ReceiptVerificationView
+        search={verificationSearch}
+        onBackToApp={() => {
+          if (typeof window !== 'undefined') {
+            window.history.replaceState({}, '', window.location.pathname || '/');
+          }
+          setVerificationSearch('');
+        }}
+      />
+    );
+  }
 
   if (!session) return <Login onLogin={(newSession) => { setSession(newSession); setSessionCheck('verified'); }} />;
 

@@ -23,12 +23,13 @@ const getPdfPageCount = (bytes: Uint8Array): number => {
   return match ? Number(match[1]) : 0;
 };
 
-test('generateInvoicePdfFile produces a valid single-page A4 binary PDF File for standard invoices', () => {
+test('generateInvoicePdfFile produces a valid single-page A4 binary PDF File with strict Owner Address, Email, and Mobile below Owner_Name', () => {
   const result = generateInvoicePdfFile({
     invoice: {
       InvoiceID: 'INV-1',
       Invoice_Number: 'INV-2026-0001',
       Flat_Number: '101',
+      OwnerID: 'OWNR-1',
       Owner_Name: 'Anirban Sen',
       Purpose: 'Monthly Maintenance',
       Calculation_Method: 'Area × Rate',
@@ -46,6 +47,15 @@ test('generateInvoicePdfFile produces a valid single-page A4 binary PDF File for
       Outstanding_Amount: 2000,
       Invoice_Status: 'Partially Paid',
     },
+    owners: [
+      {
+        OwnerID: 'OWNR-1',
+        Owner_Name: 'Anirban Sen',
+        Owner_Address: '14 Ballygunge Circular Road, Kolkata 700019',
+        Email_ID: 'anirban@example.com',
+        Mobile_No: '9830011223',
+      } as any,
+    ],
     societyName: 'Greenwood Residency',
     societyAddress: 'Kolkata 700001',
     societyRegistrationNo: 'S/12345',
@@ -70,6 +80,9 @@ test('generateInvoicePdfFile produces a valid single-page A4 binary PDF File for
   assert.equal(getPdfPageCount(result.bytes), 1);
   const text = decodePdfText(result.bytes);
   assert.ok(text.includes('Society Address: Kolkata 700001'));
+  assert.ok(text.includes('14 Ballygunge Circular Road'));
+  assert.ok(text.includes('anirban@example.com'));
+  assert.ok(text.includes('9830011223'));
   assert.ok(text.includes('Calculation Basis'));
   assert.ok(text.includes('Last Payment Date'));
   assert.ok(text.includes('Mode of Payment'));
@@ -124,7 +137,7 @@ test('generateInvoicePdfFile automatically spills lengthy outstanding bills onto
   assert.ok(text.includes('INV-2026-0030'));
 });
 
-test('generateReceiptPdfFile produces an A5 landscape (half-A4) valid binary PDF File with Rupees in Words & allocations', () => {
+test('generateReceiptPdfFile produces an A5 landscape PDF with 6-column allocations, QR code, creator sign-off, owner contact, and zero Property ID', () => {
   const result = generateReceiptPdfFile({
     receipt: {
       Transaction_ID: 'TXN-100',
@@ -132,12 +145,16 @@ test('generateReceiptPdfFile produces an A5 landscape (half-A4) valid binary PDF
       Date_Of_Received: '2026-11-18',
       Flat_No: '202',
       PropertyID: 'PROP-202',
+      Ownership_ID: 'OSH-202',
+      OwnerID: 'OWN-202',
       Owner_Name: 'Suman Dutta',
       Received_Amount: 4250,
       Unallocated_Amount: 250,
       Received_Mode: 'UPI',
       Received_Reference: 'UPI/998877',
       Receipt_Status: 'Confirmed',
+      Created_By: 'USR-ACC1',
+      Created_By_Name: 'Subrata Mukherjee',
     },
     allocations: [
       {
@@ -155,11 +172,30 @@ test('generateReceiptPdfFile produces an A5 landscape (half-A4) valid binary PDF
         Allocated_Amount: 4000,
         Outstanding_After: 0,
         Remarks: '',
-        Created_By: 'Accountant',
+        Created_By: 'USR-ACC1',
         Created_At: '2026-11-18',
       },
     ],
+    invoices: [
+      {
+        InvoiceID: 'INV-10',
+        Invoice_Number: 'INV-2026-0010',
+        Bill_Period_From: '2026-10-01',
+        Bill_Period_To: '2026-10-31',
+        Purpose: 'Sinking Fund',
+      } as any,
+    ],
+    owners: [
+      {
+        OwnerID: 'OWN-202',
+        Owner_Name: 'Suman Dutta',
+        Email_ID: 'suman@example.com',
+        Mobile_No: '9831098310',
+      } as any,
+    ],
     societyName: 'Greenwood Residency',
+    societyAddress: 'Kolkata 700001',
+    societyRegistrationNo: 'S/REG/9988',
   });
 
   assert.equal(result.fileName, 'Money_Receipt_RCT-2026-0100.pdf');
@@ -167,9 +203,51 @@ test('generateReceiptPdfFile produces an A5 landscape (half-A4) valid binary PDF
   assert.ok(result.bytes.length > 500);
   assert.ok(hasPdfHeader(result.bytes));
   assert.equal(getPdfPageCount(result.bytes), 1);
-  // A5 landscape in PDF points is ~595.28 x 419.53
   const text = decodePdfText(result.bytes);
   assert.ok(/\/MediaBox \[0 0 595\.2\d* 419\.5\d*\]/.test(text));
+  // Task B.1: Billing Period & Purpose from matched Invoice_Register
+  assert.ok(text.includes('Billing Period'));
+  assert.ok(text.includes('01-Oct-2026 to 31-Oct-2026'));
+  assert.ok(text.includes('Sinking Fund'));
+  // Task C: Property ID completely absent
+  assert.ok(!text.includes('Property ID'));
+  assert.ok(!text.includes('PROP-202'));
+  // Task E: Dynamic Society Registration No
+  assert.ok(text.includes('Society Registration No.: S/REG/9988'));
+  // Task G: Vector QR verification label
+  assert.ok(text.includes('Scan to Verify'));
+  // Task H: Received / Recorded By + creator name, never Authorized Signatory
+  assert.ok(text.includes('Received / Recorded By'));
+  assert.ok(text.includes('Subrata Mukherjee'));
+  assert.ok(!text.includes('Authorized Signatory'));
+  // Task I & J: Receipt Date, Received From, Owner Email, Mobile in statement box
+  assert.ok(text.includes('Receipt Date: 18-Nov-2026'));
+  assert.ok(text.includes('Received From: Suman Dutta'));
+  assert.ok(text.includes('suman@example.com'));
+  assert.ok(text.includes('9831098310'));
+});
+
+test('generateReceiptPdfFile omits (Ref: ...) and Society Registration No. line when blank', () => {
+  const result = generateReceiptPdfFile({
+    receipt: {
+      Transaction_ID: 'TXN-101',
+      Receipt_Number: 'RCT-2026-0101',
+      Date_Of_Received: '2026-11-19',
+      Flat_No: '203',
+      Owner_Name: 'Amit Das',
+      Received_Amount: 1500,
+      Received_Mode: 'Cash',
+      Received_Reference: '',
+      Receipt_Status: 'Confirmed',
+    },
+    societyName: 'Greenwood Residency',
+    societyRegistrationNo: '',
+  });
+
+  const text = decodePdfText(result.bytes);
+  assert.ok(!text.includes('Ref:'));
+  assert.ok(!text.includes('Society Registration No.:'));
+  assert.ok(text.includes('via Cash.'));
 });
 
 test('generateMonthlyStatementPdfFile produces a valid side-by-side binary PDF File with 2-line Receipts, Payments, and Signatures', () => {

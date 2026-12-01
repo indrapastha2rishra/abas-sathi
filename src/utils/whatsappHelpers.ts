@@ -165,7 +165,11 @@ export function buildReceiptWhatsAppMessage(params: {
   const amount = Math.max(0, roundMoney(toInvoiceAmount(receipt.Received_Amount)));
   const unallocated = Math.max(0, roundMoney(toInvoiceAmount(receipt.Unallocated_Amount)));
   const mode = String(receipt.Received_Mode || '—').trim();
-  const ref = String(receipt.Received_Reference || '—').trim();
+  const rawRef = String(receipt.Received_Reference ?? '').trim();
+  const cleanRef =
+    rawRef && rawRef.toLowerCase() !== 'undefined' && rawRef.toLowerCase() !== 'null' && rawRef !== '-'
+      ? rawRef
+      : '';
 
   const lines = [
     `*${socName}*`,
@@ -178,7 +182,7 @@ export function buildReceiptWhatsAppMessage(params: {
     `• Date Received: ${receivedDate}`,
     `• Flat No: *${flatNo}*`,
     `• Amount Received: *${fmtINR(amount)}*`,
-    `• Payment Mode: ${mode} (Ref: ${ref})`,
+    `• Payment Mode: ${cleanRef ? `${mode} (Ref: ${cleanRef})` : mode}`,
   ];
 
   if (allocations.length > 0) {

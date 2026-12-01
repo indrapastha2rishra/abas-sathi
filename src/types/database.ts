@@ -141,6 +141,7 @@ export interface FundInflowRegister {
   Remarks: string;
   File_Reference: string;
   Created_By: string;
+  Created_By_Name?: string;
   Created_At: string;
   Receipt_Status: ReceiptStatus;
 }

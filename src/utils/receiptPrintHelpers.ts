@@ -1,0 +1,323 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import QRCode from 'qrcode';
+import type {
+  BillWiseDetails,
+  FundInflowRegister,
+  InvoiceRegister,
+  OwnerMaster,
+  OwnershipHistory,
+} from '../types/database';
+import { formatDateDisplay } from './dateFormat';
+import { roundMoney, toInvoiceAmount } from './invoiceOutstanding';
+
+function cleanStr(value: unknown): string {
+  const s = String(value ?? '').trim();
+  if (!s || s.toLowerCase() === 'undefined' || s.toLowerCase() === 'null') return '';
+  return s;
+}
+
+function normId(value: unknown): string {
+  return cleanStr(value).toUpperCase();
+}
+
+export interface StrictOwnerDetails {
+  ownerId: string;
+  ownerName: string;
+  ownerAddress: string;
+  emailId: string;
+  mobileNo: string;
+}
+
+export function resolveStrictOwnerDetails(
+  record:
+    | {
+        OwnerID?: unknown;
+        Owner_Name?: unknown;
+        Ownership_ID?: unknown;
+        PropertyID?: unknown;
+      }
+    | null
+    | undefined,
+  owners: OwnerMaster[] = [],
+  ownerships: OwnershipHistory[] = []
+): StrictOwnerDetails {
+  if (!record) {
+    return { ownerId: '', ownerName: 'Resident', ownerAddress: '', emailId: '', mobileNo: '' };
+  }
+
+  const recordOwnerId = normId(record.OwnerID);
+  const recordOwnershipId = normId(record.Ownership_ID);
+  const recordPropertyId = normId(record.PropertyID);
+
+  let matchedOwner: OwnerMaster | undefined;
+
+  // 1. Strict match by OwnerID
+  if (recordOwnerId) {
+    matchedOwner = (owners || []).find((o) => normId(o.OwnerID) === recordOwnerId);
+  }
+
+  // 2. Fallback strictly via Ownership_ID -> Ownership History -> OwnerID
+  if (!matchedOwner && recordOwnershipId) {
+    const matchedOwnership = (ownerships || []).find(
+      (o) => normId(o.Ownership_ID) === recordOwnershipId
+    );
+    const resolvedOwnerId = normId(matchedOwnership?.OwnerID);
+    if (resolvedOwnerId) {
+      matchedOwner = (owners || []).find((o) => normId(o.OwnerID) === resolvedOwnerId);
+    }
+  }
+
+  // 3. Only if both OwnerID and Ownership_ID are missing on the record, resolve an unambiguous single Current ownership on PropertyID
+  if (!matchedOwner && !recordOwnerId && !recordOwnershipId && recordPropertyId) {
+    const currentForProp = (ownerships || []).filter((o) => {
+      const st = cleanStr(o.Ownership_Status).toLowerCase();
+      return normId(o.PropertyID) === recordPropertyId && (st === 'current' || st === 'active');
+    });
+    if (currentForProp.length === 1) {
+      const singleOwnerId = normId(currentForProp[0].OwnerID);
+      if (singleOwnerId) {
+        matchedOwner = (owners || []).find((o) => normId(o.OwnerID) === singleOwnerId);
+      }
+    }
+  }
+
+  return {
+    ownerId: cleanStr(matchedOwner?.OwnerID || record.OwnerID),
+    ownerName: cleanStr(record.Owner_Name) || cleanStr(matchedOwner?.Owner_Name) || 'Resident',
+    ownerAddress: cleanStr(matchedOwner?.Owner_Address),
+    emailId: cleanStr(matchedOwner?.Email_ID),
+    mobileNo: cleanStr(matchedOwner?.Mobile_No),
+  };
+}
+
+export interface EnrichedReceiptAllocationRow {
+  allocationId: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  billingPeriod: string;
+  purpose: string;
+  invoiceAmount: number;
+  allocatedAmount: number;
+  outstandingAmount: number;
+}
+
+export function enrichReceiptAllocationRows(
+  allocations: BillWiseDetails[] = [],
+  invoices: InvoiceRegister[] = []
+): EnrichedReceiptAllocationRow[] {
+  const byInvoiceId = new Map<string, InvoiceRegister>();
+  const byInvoiceNum = new Map<string, InvoiceRegister>();
+
+  (invoices || []).forEach((inv) => {
+    const idKey = normId(inv.InvoiceID);
+    const numKey = normId(inv.Invoice_Number);
+    if (idKey && !byInvoiceId.has(idKey)) byInvoiceId.set(idKey, inv);
+    if (numKey && !byInvoiceNum.has(numKey)) byInvoiceNum.set(numKey, inv);
+  });
+
+  return (allocations || []).map((alloc) => {
+    const allocInvId = normId(alloc.InvoiceID);
+    const allocInvNum = normId(alloc.Invoice_Number);
+    const matchedInv =
+      (allocInvId ? byInvoiceId.get(allocInvId) : undefined) ||
+      (allocInvNum ? byInvoiceNum.get(allocInvNum) : undefined);
+
+    const periodFrom = matchedInv ? formatDateDisplay(matchedInv.Bill_Period_From, '') : '';
+    const periodTo = matchedInv ? formatDateDisplay(matchedInv.Bill_Period_To, '') : '';
+    const billingPeriod =
+      periodFrom && periodTo
+        ? `${periodFrom} to ${periodTo}`
+        : periodFrom || periodTo || 'N/A';
+
+    const purpose = cleanStr(matchedInv?.Purpose) || 'N/A';
+
+    return {
+      allocationId: cleanStr(alloc.Allocation_ID) || `${cleanStr(alloc.Invoice_Number || alloc.InvoiceID)}`,
+      invoiceId: cleanStr(alloc.InvoiceID),
+      invoiceNumber: cleanStr(alloc.Invoice_Number || matchedInv?.Invoice_Number || alloc.InvoiceID) || 'N/A',
+      billingPeriod,
+      purpose,
+      invoiceAmount: toInvoiceAmount(alloc.Invoice_Amount),
+      allocatedAmount: toInvoiceAmount(alloc.Allocated_Amount),
+      outstandingAmount: toInvoiceAmount(alloc.Outstanding_After),
+    };
+  });
+}
+
+export function formatPaymentModeWithRef(mode: unknown, reference: unknown): string {
+  const cleanMode = cleanStr(mode) || 'Payment';
+  const rawRef = cleanStr(reference);
+  const cleanRef = rawRef === '-' ? '' : rawRef;
+  return cleanRef ? `via ${cleanMode} (Ref: ${cleanRef})` : `via ${cleanMode}`;
+}
+
+export function formatModeOnlyWithOptionalRef(mode: unknown, reference: unknown): string {
+  const cleanMode = cleanStr(mode) || 'Payment';
+  const rawRef = cleanStr(reference);
+  const cleanRef = rawRef === '-' ? '' : rawRef;
+  return cleanRef ? `${cleanMode} (Ref: ${cleanRef})` : cleanMode;
+}
+
+export function resolveReceiptCreatorName(
+  receipt: Partial<FundInflowRegister> | null | undefined,
+  options?: {
+    users?: Array<{ UserID?: unknown; Full_Name?: unknown }>;
+    currentUser?: { UserID?: unknown; Full_Name?: unknown } | null;
+  }
+): string {
+  if (!receipt) return 'Authorized Staff';
+  const directName = cleanStr(receipt.Created_By_Name);
+  if (directName) return directName;
+
+  const creatorId = normId(receipt.Created_By);
+  if (creatorId) {
+    const matchedInUsers = (options?.users || []).find((u) => normId(u.UserID) === creatorId);
+    const userFullName = cleanStr(matchedInUsers?.Full_Name);
+    if (userFullName) return userFullName;
+
+    if (options?.currentUser && normId(options.currentUser.UserID) === creatorId) {
+      const curName = cleanStr(options.currentUser.Full_Name);
+      if (curName) return curName;
+    }
+
+    return cleanStr(receipt.Created_By);
+  }
+
+  return 'Authorized Staff';
+}
+
+export interface ReceiptVerificationFields {
+  societyName: string;
+  receiptNumber: string;
+  receiptDate: string;
+  receiptStatus: string;
+  receivedFrom: string;
+  flatNumber: string;
+  amountReceived: string;
+}
+
+export function computeReceiptVerificationDigest(fields: ReceiptVerificationFields): string {
+  const canonical = [
+    cleanStr(fields.societyName).toUpperCase(),
+    cleanStr(fields.receiptNumber).toUpperCase(),
+    cleanStr(fields.receiptDate).toUpperCase(),
+    cleanStr(fields.receiptStatus).toUpperCase(),
+    cleanStr(fields.receivedFrom).toUpperCase(),
+    cleanStr(fields.flatNumber).toUpperCase(),
+    roundMoney(toInvoiceAmount(fields.amountReceived)).toFixed(2),
+  ].join('|');
+
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < canonical.length; i += 1) {
+    const ch = canonical.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= ch + (i * 17);
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
+
+export interface ReceiptQrVerificationResult {
+  url: string;
+  digest: string;
+  summary: ReceiptVerificationFields;
+  size: number;
+  modules: boolean[][];
+}
+
+export function buildReceiptVerificationData(params: {
+  receipt: Partial<FundInflowRegister>;
+  societyName: string;
+  receivedFrom?: string;
+  verificationBaseUrl?: string;
+}): ReceiptQrVerificationResult {
+  const receiptNo = cleanStr(params.receipt.Receipt_Number || params.receipt.Transaction_ID) || 'RECEIPT';
+  const receiptDate = formatDateDisplay(params.receipt.Date_Of_Received, 'N/A');
+  const receiptStatus = cleanStr(params.receipt.Receipt_Status) || 'Confirmed';
+  const receivedFrom = cleanStr(params.receivedFrom || params.receipt.Owner_Name) || 'Resident';
+  const flatNumber = cleanStr(params.receipt.Flat_No || params.receipt.PropertyID) || 'N/A';
+  const amountReceived = Math.max(0, roundMoney(toInvoiceAmount(params.receipt.Received_Amount))).toFixed(2);
+  const societyName = cleanStr(params.societyName) || 'Housing Society';
+
+  const summary: ReceiptVerificationFields = {
+    societyName,
+    receiptNumber: receiptNo,
+    receiptDate,
+    receiptStatus,
+    receivedFrom,
+    flatNumber,
+    amountReceived,
+  };
+
+  const digest = computeReceiptVerificationDigest(summary);
+
+  let baseUrl = cleanStr(params.verificationBaseUrl);
+  if (!baseUrl) {
+    baseUrl =
+      typeof window !== 'undefined' && window.location?.origin
+        ? `${window.location.origin}${window.location.pathname || '/'}`
+        : 'https://abassathi.app/';
+  }
+
+  const query = new URLSearchParams({
+    verifyReceipt: '1',
+    soc: societyName,
+    rno: receiptNo,
+    dt: receiptDate,
+    st: receiptStatus,
+    from: receivedFrom,
+    flat: flatNumber,
+    amt: amountReceived,
+    v: digest,
+  });
+
+  const separator = baseUrl.includes('?') ? '&' : '?';
+  const url = `${baseUrl}${separator}${query.toString()}`;
+
+  const qr = QRCode.create(url, { errorCorrectionLevel: 'M' });
+  const size = qr.modules.size;
+  const modules: boolean[][] = [];
+  for (let r = 0; r < size; r += 1) {
+    const row: boolean[] = [];
+    for (let c = 0; c < size; c += 1) {
+      row.push(Boolean(qr.modules.get(r, c)));
+    }
+    modules.push(row);
+  }
+
+  return { url, digest, summary, size, modules };
+}
+
+export function parseReceiptVerificationParams(search: string): {
+  isVerificationRequest: boolean;
+  isValidDigest: boolean;
+  digest: string;
+  fields: ReceiptVerificationFields;
+} {
+  const qs = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  const isVerificationRequest = qs.get('verifyReceipt') === '1';
+  const fields: ReceiptVerificationFields = {
+    societyName: cleanStr(qs.get('soc')),
+    receiptNumber: cleanStr(qs.get('rno')),
+    receiptDate: cleanStr(qs.get('dt')),
+    receiptStatus: cleanStr(qs.get('st')),
+    receivedFrom: cleanStr(qs.get('from')),
+    flatNumber: cleanStr(qs.get('flat')),
+    amountReceived: cleanStr(qs.get('amt')),
+  };
+  const digest = cleanStr(qs.get('v'));
+  const expected = computeReceiptVerificationDigest(fields);
+  const isValidDigest =
+    isVerificationRequest &&
+    Boolean(fields.receiptNumber) &&
+    Boolean(digest) &&
+    digest.toLowerCase() === expected.toLowerCase();
+
+  return { isVerificationRequest, isValidDigest, digest, fields };
+}
