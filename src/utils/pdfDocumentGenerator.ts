@@ -447,12 +447,13 @@ export function generateInvoicePdfFile(params: {
       color: [180, 83, 9],
     });
   }
-  if (toInvoiceAmount(invoice.Discount_Amount) > 0) {
+  const pdfDiscount = toInvoiceAmount(invoice.Discount_Amount);
+  if (pdfDiscount !== 0) {
     extraLines.push({
       sl: '3',
-      label: 'Early Bird Concession',
-      amtText: `-${fmtPdfINR(invoice.Discount_Amount)}`,
-      color: [4, 120, 87],
+      label: pdfDiscount > 0 ? 'Early Bird Concession' : 'Discount / Round-Off Adj.',
+      amtText: pdfDiscount > 0 ? `-${fmtPdfINR(pdfDiscount)}` : `+${fmtPdfINR(Math.abs(pdfDiscount))}`,
+      color: pdfDiscount > 0 ? [4, 120, 87] : [180, 83, 9],
     });
   }
   if (toInvoiceAmount(invoice.Adjustment_Amount) !== 0) {

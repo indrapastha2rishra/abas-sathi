@@ -27,9 +27,10 @@ import {
   getActiveInvoicePurposes,
   getRatesForPurpose,
   lookupLatestElectricityReading,
+  resolveRateUnitAmount,
   toIsoDateOnly,
 } from '../../utils/invoiceGenerationHelpers';
-import { isElectricityPurpose } from '../../utils/calculations';
+import { isElectricityPurpose, normalizeCalculationMethod } from '../../utils/calculations';
 import { formatDateDisplay } from '../../utils/dateFormat';
 import { roundMoney, toInvoiceAmount } from '../../utils/invoiceOutstanding';
 import type { InvoiceRegister } from '../../types/database';
@@ -418,7 +419,7 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
         billPeriodTo,
         dueDate,
         lateFee: row.lateFee,
-        discount: row.discount,
+        discount: row.originalDiscount,
         adjustment: row.adjustment,
         invoiceDescription: commonDescription.trim() || undefined,
         remarks: commonRemarks.trim() || undefined,
@@ -517,7 +518,7 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                 <span>Step 1: Purpose &amp; Common Invoice Schedule</span>
               </h2>
               <p className="text-[11px] text-gray-500 mt-0.5">
-                Formula: Net Amount = (Basis × Rate) + Late Fee − Discount ± Adjustment
+                Formula: Net Amount = (Basis × Rate) + Late Fee − Discount ± Adjustment (auto-rounded to nearest ₹1; round-off adjusted in Discount)
               </p>
             </div>
             {isElectric && (
@@ -574,7 +575,7 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                   <option value="AUTO">Auto-resolve per Flat / Mapping</option>
                   {purposeRates.map((r) => (
                     <option key={r.RateID} value={r.RateID}>
-                      {r.RateID}: {r.Calculation_Method} @ ₹{Number(r.Rate_Per_SqFt_Unit || 0).toFixed(2)} ({r.Applicable_To || 'All'})
+                      {r.RateID}: {normalizeCalculationMethod(r.Calculation_Method, r.Area_Basis)} @ ₹{resolveRateUnitAmount(r as unknown as Record<string, unknown>).toFixed(2)} ({r.Applicable_To || 'All'})
                     </option>
                   ))}
                 </select>
@@ -789,9 +790,9 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                         <td className="px-3 py-2">
                           {item.rate ? (
                             <span className="text-[#29352D]">
-                              <strong>₹{Number(item.rate.Rate_Per_SqFt_Unit || 0).toFixed(2)}</strong>{' '}
+                              <strong>₹{resolveRateUnitAmount(item.rate as unknown as Record<string, unknown>).toFixed(2)}</strong>{' '}
                               <span className="text-[10px] text-gray-500">
-                                ({item.rate.Calculation_Method})
+                                ({normalizeCalculationMethod(item.rate.Calculation_Method, item.rate.Area_Basis)})
                               </span>
                             </span>
                           ) : (
@@ -1023,7 +1024,14 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                         ) : (
                           <>
                             <td className="px-2 py-2 align-top text-right whitespace-nowrap">
-                              {row.areaSqFt} {row.unitOfMeasure}
+                              <div className="font-medium text-[#29352D]">
+                                {row.areaSqFt} {row.unitOfMeasure}
+                              </div>
+                              {row.calculationMethod === 'Area × Rate' && row.areaBasis && row.areaBasis !== 'None' && (
+                                <div className="text-[10px] text-gray-500">
+                                  {row.areaBasis.replace(/_/g, ' ')}
+                                </div>
+                              )}
                             </td>
                             <td className="px-2 py-2 align-top text-right whitespace-nowrap">
                               ₹{row.ratePerUnit.toFixed(2)}
@@ -1061,6 +1069,33 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                             }
                             className="w-16 rounded-lg border border-[#E8E1D4] bg-white px-1.5 py-1 text-right text-xs text-[#29352D]"
                           />
+                          {row.valid && row.roundOffAdjustment !== 0 && (
+                            <div
+                              data-testid={`batch-discount-roundoff-${row.property.Flat_No}`}
+                              className="mt-1 space-y-0.5 text-[10px] leading-tight whitespace-nowrap"
+                            >
+                              <div className="text-gray-500">
+                                Round-off:{' '}
+                                <span
+                                  className={
+                                    row.roundOffAdjustment > 0
+                                      ? 'font-semibold text-emerald-700'
+                                      : 'font-semibold text-amber-700'
+                                  }
+                                >
+                                  {row.roundOffAdjustment > 0
+                                    ? `+₹${row.roundOffAdjustment.toFixed(2)}`
+                                    : `-₹${Math.abs(row.roundOffAdjustment).toFixed(2)}`}
+                                </span>
+                              </div>
+                              <div className="font-semibold text-[#29352D]">
+                                Final:{' '}
+                                {row.discount < 0
+                                  ? `-₹${Math.abs(row.discount).toFixed(2)}`
+                                  : `₹${row.discount.toFixed(2)}`}
+                              </div>
+                            </div>
+                          )}
                         </td>
 
                         <td className="px-2 py-2 align-top text-right">

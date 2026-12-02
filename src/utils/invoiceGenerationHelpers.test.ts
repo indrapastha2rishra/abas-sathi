@@ -10,6 +10,7 @@ import {
   evaluatePropertyEligibilityForBatch,
   getActiveInvoicePurposes,
   lookupLatestElectricityReading,
+  normalizeAreaBasis,
   resolveApplicableRateForProperty,
   resolvePropertyAreaForBasis,
   resolveSingleOwnershipForPeriod,
@@ -499,4 +500,89 @@ test('resolvePropertyAreaForBasis resolves Super_Built-up_Area separately from S
   assert.equal(resolvePropertyAreaForBasis(prop, 'Super_Built-up_Area'), 1200);
   assert.equal(resolvePropertyAreaForBasis(prop, 'Super_Built_up_Area'), 1200);
   assert.equal(resolvePropertyAreaForBasis(prop, 'Structural_Area'), 1100);
+});
+
+test('normalizeAreaBasis, resolvePropertyAreaForBasis, and computePropertyInvoicePreviewRow map Carpet & Super_Built-up with Area x Rate cleanly', () => {
+  assert.equal(normalizeAreaBasis('Carpet'), 'Carpet_Area');
+  assert.equal(normalizeAreaBasis('Super_Built-up'), 'Super_Built-up_Area');
+  assert.equal(normalizeAreaBasis('Super Built-up'), 'Super_Built-up_Area');
+  assert.equal(normalizeAreaBasis('Structural'), 'Structural_Area');
+  assert.equal(normalizeAreaBasis('Allocated_Common'), 'Allocated_Common_Area');
+
+  // Raw sheet row where column is literally named "Super_Built-up" and values are comma-formatted
+  const rawProp = {
+    PropertyID: 'PROP-RAW-1',
+    Flat_No: '301',
+    Block_Tower: 'A',
+    Floor_No: 3,
+    Property_Type: '3BHK',
+    Carpet_Area: '1,050',
+    Allocated_Common_Area: '120',
+    Structural_Area: '1,170',
+    'Super_Built-up': '1,320',
+    Occupancy_Status: 'Self Occupied',
+    Property_Status: 'Active',
+  } as unknown as PropertyMaster;
+
+  assert.equal(resolvePropertyAreaForBasis(rawProp, 'Carpet'), 1050);
+  assert.equal(resolvePropertyAreaForBasis(rawProp, 'Super_Built-up'), 1320);
+  assert.equal(resolvePropertyAreaForBasis(rawProp, 'Structural'), 1170);
+  assert.equal(resolvePropertyAreaForBasis(rawProp, 'Allocated_Common'), 120);
+
+  const owner = makeOwner('OWN-301', 'Test Owner');
+  const osh = makeOwnership('OSH-301', 'PROP-RAW-1', 'OWN-301', '2025-01-01');
+  const rateWithAsciiX = {
+    RateID: 'RATE-M-X',
+    Purpose: 'Maintenance',
+    Area_Basis: 'Super_Built-up',
+    Rate_Per_SqFt_Unit: 2.5,
+    Effective_From: '2026-01-01',
+    Effective_To: null,
+    Calculation_Method: 'Area x Rate',
+    Applicable_To: 'All Properties',
+    Status: 'Active',
+    Remarks: '',
+    Approved_By: 'Admin',
+    Approved_At: '2026-01-01',
+    File_Reference: '',
+    Created_By: 'Admin',
+    Created_At: '2026-01-01',
+  } as unknown as RateMaster;
+
+  const elig = evaluatePropertyEligibilityForBatch({
+    property: rawProp,
+    purpose: 'Maintenance',
+    rates: [rateWithAsciiX],
+    ownerships: [osh],
+    owners: [owner],
+    invoices: [],
+    billPeriodFrom: '2026-05-01',
+    billPeriodTo: '2026-05-31',
+    billingDate: '2026-05-01',
+  });
+  assert.equal(elig.eligible, true);
+
+  const preview = computePropertyInvoicePreviewRow({
+    eligibility: elig,
+    draft: {
+      propertyId: 'PROP-RAW-1',
+      lateFee: 0,
+      discount: 0,
+      adjustment: 0,
+      previousReadingInput: '',
+      currentReadingInput: '',
+      readingDate: '',
+      meterResetApproved: false,
+      meterResetReason: '',
+    },
+    userRole: 'Admin',
+    purpose: 'Maintenance',
+  });
+  assert.equal(preview.valid, true);
+  assert.equal(preview.calculationMethod, 'Area × Rate');
+  assert.equal(preview.areaBasis, 'Super_Built-up_Area');
+  assert.equal(preview.areaSqFt, 1320);
+  assert.equal(preview.unitOfMeasure, 'Sq.Ft.');
+  assert.equal(preview.chargeAmount, 3300); // 1320 * 2.5
+  assert.equal(preview.netChargeAmount, 3300);
 });

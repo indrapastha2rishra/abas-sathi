@@ -161,7 +161,7 @@ export function buildInvoiceWhatsAppMessage(params: {
 
   const chargeAmount = Math.max(0, roundMoney(toInvoiceAmount(invoice.Charge_Amount)));
   const lateFee = Math.max(0, roundMoney(toInvoiceAmount(invoice.Late_Fee)));
-  const discount = Math.max(0, roundMoney(toInvoiceAmount(invoice.Discount_Amount)));
+  const discount = roundMoney(toInvoiceAmount(invoice.Discount_Amount));
   const adjustment = roundMoney(toInvoiceAmount(invoice.Adjustment_Amount));
   const netCharge = Math.max(0, roundMoney(toInvoiceAmount(invoice.Net_Charge_Amount)));
   const paid =
@@ -227,7 +227,7 @@ export function buildInvoiceWhatsAppMessage(params: {
     }
     lines.push(`• Basic Electricity Charge: ${fmtINR(chargeAmount)}`);
     lines.push(`• Late Fee: ${fmtINR(lateFee)}`);
-    lines.push(`• Discount: ${fmtINR(discount)}`);
+    lines.push(`• Discount: ${discount < 0 ? `-${fmtINR(Math.abs(discount))}` : fmtINR(discount)}`);
     lines.push(`• Adjustment: ${adjustment > 0 ? `+${fmtINR(adjustment)}` : adjustment < 0 ? `-${fmtINR(Math.abs(adjustment))}` : fmtINR(0)}`);
     lines.push(`• Total Net Amount: *${fmtINR(netCharge)}*`);
     lines.push(`• Paid Amount: ${fmtINR(paid)}`);
@@ -263,7 +263,7 @@ export function buildInvoiceWhatsAppMessage(params: {
     `• Basic Charge: ${fmtINR(chargeAmount)}`,
   ];
   if (lateFee > 0) lines.push(`• Late Fee: +${fmtINR(lateFee)}`);
-  if (discount > 0) lines.push(`• Discount: -${fmtINR(discount)}`);
+  if (discount !== 0) lines.push(`• Discount: ${discount > 0 ? `-${fmtINR(discount)}` : `+${fmtINR(Math.abs(discount))}`}`);
   if (adjustment !== 0) {
     lines.push(`• Adjustment: ${adjustment > 0 ? `+${fmtINR(adjustment)}` : `-${fmtINR(Math.abs(adjustment))}`}`);
   }

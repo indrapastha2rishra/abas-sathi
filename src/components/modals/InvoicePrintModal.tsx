@@ -534,15 +534,22 @@ export const InvoicePrintModal: React.FC = () => {
                     <td className="px-3 py-1.5 text-right font-medium text-amber-700">+₹{Number(previewInvoice.Late_Fee || 0).toFixed(2)}</td>
                   </tr>
                 )}
-                {Number(previewInvoice.Discount_Amount || 0) > 0 && (
-                  <tr>
-                    <td className="px-3 py-1.5 font-medium">3</td>
-                    <td className="px-3 py-1.5 text-emerald-700">Early Bird Concession / রিবেট</td>
-                    <td className="px-3 py-1.5 text-right">-</td>
-                    <td className="px-3 py-1.5 text-right">-</td>
-                    <td className="px-3 py-1.5 text-right font-medium text-emerald-700">-₹{Number(previewInvoice.Discount_Amount || 0).toFixed(2)}</td>
-                  </tr>
-                )}
+                {Number(previewInvoice.Discount_Amount || 0) !== 0 && (() => {
+                  const disc = Number(previewInvoice.Discount_Amount || 0);
+                  return (
+                    <tr>
+                      <td className="px-3 py-1.5 font-medium">3</td>
+                      <td className={`px-3 py-1.5 ${disc > 0 ? 'text-emerald-700' : 'text-amber-700'}`}>
+                        {disc > 0 ? 'Early Bird Concession / রিবেট' : 'Discount / Round-Off Adjustment'}
+                      </td>
+                      <td className="px-3 py-1.5 text-right">-</td>
+                      <td className="px-3 py-1.5 text-right">-</td>
+                      <td className={`px-3 py-1.5 text-right font-medium ${disc > 0 ? 'text-emerald-700' : 'text-amber-700'}`}>
+                        {disc > 0 ? `-₹${disc.toFixed(2)}` : `+₹${Math.abs(disc).toFixed(2)}`}
+                      </td>
+                    </tr>
+                  );
+                })()}
                 {Number(previewInvoice.Adjustment_Amount || 0) !== 0 && (
                   <tr>
                     <td className="px-3 py-1.5 font-medium">4</td>

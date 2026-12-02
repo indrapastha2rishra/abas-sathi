@@ -18,6 +18,7 @@ import {
   calculateChargeAmount,
   calculateElectricityConsumption,
   isElectricityPurpose,
+  normalizeCalculationMethod,
   validateInvoiceFinancialInputs,
 } from './calculations';
 import { roundMoney, toInvoiceAmount } from './invoiceOutstanding';
@@ -84,8 +85,11 @@ export interface ComputedInvoicePreviewRow {
   calculationMethod: CalculationMethod;
   chargeAmount: number;
   lateFee: number;
+  originalDiscount: number;
+  roundOffAdjustment: number;
   discount: number;
   adjustment: number;
+  calculatedNetChargeAmount: number;
   netChargeAmount: number;
   previousReading: number | null;
   previousReadingDate: string;
@@ -500,18 +504,163 @@ export function validateElectricityMeterInputs(params: {
   return { valid: true, unitsConsumed };
 }
 
-export function resolvePropertyAreaForBasis(property: PropertyMaster, areaBasis: AreaBasis | string): number {
-  switch (String(areaBasis || '').trim()) {
+function parseAreaNumeric(value: unknown): number {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (value === null || value === undefined || value === '') return 0;
+  const cleaned = String(value)
+    .replace(/,/g, '')
+    .replace(/\s*sq\.?\s*ft\.?$/i, '')
+    .trim();
+  if (!cleaned) return 0;
+  const parsed = Number(cleaned);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export function normalizeAreaBasis(areaBasis: unknown): AreaBasis {
+  const raw = String(areaBasis ?? '').trim();
+  if (!raw) return 'None';
+  const normalizedKey = raw.toLowerCase().replace(/[ _-]+/g, ' ').replace(/\./g, '').trim();
+
+  const aliasMap: Record<string, AreaBasis> = {
+    'carpet': 'Carpet_Area',
+    'carpet area': 'Carpet_Area',
+    'cover': 'Carpet_Area',
+    'cover area': 'Carpet_Area',
+    'allocated common': 'Allocated_Common_Area',
+    'allocated common area': 'Allocated_Common_Area',
+    'common': 'Allocated_Common_Area',
+    'common area': 'Allocated_Common_Area',
+    'corridor': 'Allocated_Common_Area',
+    'corridor area': 'Allocated_Common_Area',
+    'coridoor': 'Allocated_Common_Area',
+    'coridoor area': 'Allocated_Common_Area',
+    'structural': 'Structural_Area',
+    'structural area': 'Structural_Area',
+    'super builtup': 'Structural_Area',
+    'super builtup area': 'Structural_Area',
+    'super buildup': 'Structural_Area',
+    'super buildup area': 'Structural_Area',
+    'built up': 'Structural_Area',
+    'built up area': 'Structural_Area',
+    'super built up': 'Super_Built-up_Area',
+    'super built up area': 'Super_Built-up_Area',
+    'super built-up': 'Super_Built-up_Area',
+    'super built-up area': 'Super_Built-up_Area',
+    'total area': 'Super_Built-up_Area',
+    'total': 'Super_Built-up_Area',
+    'none': 'None',
+    'not applicable': 'None',
+    'n/a': 'None',
+    'na': 'None',
+  };
+
+  if (aliasMap[normalizedKey]) return aliasMap[normalizedKey];
+
+  // Fallback substring matching for unexpected spacing/hyphen variants
+  if (/super[\s_-]+built[\s_-]+up/i.test(raw)) return 'Super_Built-up_Area';
+  if (/carpet|cover/i.test(raw)) return 'Carpet_Area';
+  if (/structural|super[\s_-]*builtup|super[\s_-]*buildup/i.test(raw)) return 'Structural_Area';
+  if (/allocated[\s_-]*common|common[\s_-]*area|corridor|coridoor/i.test(raw)) return 'Allocated_Common_Area';
+
+  return 'None';
+}
+
+export function resolveRateUnitAmount(
+  rate: (Partial<RateMaster> & Record<string, unknown>) | null | undefined
+): number {
+  if (!rate) return 0;
+  const candidates = [
+    rate.Rate_Per_SqFt_Unit,
+    rate.Rate_Sq_Ft_Unit,
+    rate.Rate_Per_Sq_Ft_Unit,
+    rate.Rate_Per_SqFt,
+    rate.Rate_Per_Unit,
+    rate.Rate_Unit,
+    rate.Rate,
+  ];
+  for (const cand of candidates) {
+    if (cand !== undefined && cand !== null && cand !== '') {
+      const amt = toInvoiceAmount(cand);
+      if (Number.isFinite(amt) && amt !== 0) return amt;
+    }
+  }
+  return toInvoiceAmount(rate.Rate_Per_SqFt_Unit);
+}
+
+function readPropertyFieldByAliases(
+  property: PropertyMaster | Record<string, unknown>,
+  aliases: string[]
+): number {
+  const raw = property as Record<string, unknown>;
+  for (const key of aliases) {
+    const val = raw[key];
+    if (val !== undefined && val !== null && val !== '') {
+      const parsed = parseAreaNumeric(val);
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+  }
+  const normalizedLookup = new Set(aliases.map((a) => a.toLowerCase().replace(/[^a-z0-9]/g, '')));
+  for (const [k, v] of Object.entries(raw)) {
+    if (v === undefined || v === null || v === '') continue;
+    const cleanKey = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (normalizedLookup.has(cleanKey)) {
+      const parsed = parseAreaNumeric(v);
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+  }
+  return 0;
+}
+
+export function resolvePropertyAreaForBasis(
+  property: PropertyMaster | Record<string, unknown>,
+  areaBasis: AreaBasis | string
+): number {
+  const canonicalBasis = normalizeAreaBasis(areaBasis);
+  switch (canonicalBasis) {
     case 'Structural_Area':
-      return Number(property.Structural_Area || 0);
+      return readPropertyFieldByAliases(property, [
+        'Structural_Area',
+        'Structural Area',
+        'Structural',
+        'Super_Builtup_Area',
+        'Super_Buildup_Area',
+        'Built_up_Area',
+        'Built-up_Area',
+      ]);
     case 'Carpet_Area':
-      return Number(property.Carpet_Area || 0);
+      return readPropertyFieldByAliases(property, [
+        'Carpet_Area',
+        'Carpet Area',
+        'Carpet',
+        'Cover_Area',
+        'Cover Area',
+        'Cover',
+      ]);
     case 'Allocated_Common_Area':
-      return Number(property.Allocated_Common_Area || 0);
+      return readPropertyFieldByAliases(property, [
+        'Allocated_Common_Area',
+        'Allocated Common Area',
+        'Allocated_Common',
+        'Allocated Common',
+        'Common_Area',
+        'Common Area',
+        'Corridor_Area',
+        'Corridor Area',
+        'Coridoor_Area',
+      ]);
     case 'Super_Built-up_Area':
-    case 'Super_Built_up_Area':
-    case 'Super Built-up Area':
-      return Number(property.Super_Built_up_Area || 0);
+      return readPropertyFieldByAliases(property, [
+        'Super_Built_up_Area',
+        'Super_Built-up_Area',
+        'Super_Built-up',
+        'Super Built-up',
+        'Super_Built_up',
+        'Super Built up',
+        'Super Built-up Area',
+        'Super Built up Area',
+        'Total_Area',
+        'Total Area',
+      ]);
     default:
       return 0;
   }
@@ -633,13 +782,19 @@ export function evaluatePropertyEligibilityForBatch(params: {
   }
 
   const isElectric = isElectricityPurpose(purpose || matchedRate.Purpose);
-  if (!isElectric && matchedRate.Calculation_Method === 'Area × Rate') {
+  const effectiveMethod = normalizeCalculationMethod(matchedRate.Calculation_Method, matchedRate.Area_Basis);
+  if (!isElectric && effectiveMethod === 'Area × Rate') {
     const area = resolvePropertyAreaForBasis(property, matchedRate.Area_Basis);
     if (!Number.isFinite(area) || area <= 0) {
+      const normalizedBasis = normalizeAreaBasis(matchedRate.Area_Basis);
+      const basisLabel =
+        normalizedBasis !== 'None'
+          ? normalizedBasis.replace(/_/g, ' ')
+          : String(matchedRate.Area_Basis || 'Area').replace(/_/g, ' ');
       return {
         property,
         eligible: false,
-        reason: `Missing ${String(matchedRate.Area_Basis || 'Area').replace(/_/g, ' ')}`,
+        reason: `Missing ${basisLabel}`,
         ownership: ownCheck.ownership,
         owner,
         rate: matchedRate,
@@ -697,8 +852,11 @@ export function computePropertyInvoicePreviewRow(params: {
       calculationMethod: rate?.Calculation_Method || 'Area × Rate',
       chargeAmount: 0,
       lateFee,
+      originalDiscount: discount,
+      roundOffAdjustment: 0,
       discount,
       adjustment,
+      calculatedNetChargeAmount: 0,
       netChargeAmount: 0,
       previousReading: previousElectricity?.reading ?? null,
       previousReadingDate: previousElectricity?.readingDate || '',
@@ -714,7 +872,9 @@ export function computePropertyInvoicePreviewRow(params: {
     };
   }
 
-  const ratePerUnit = toInvoiceAmount(rate.Rate_Per_SqFt_Unit);
+  const normalizedBasis = normalizeAreaBasis(rate.Area_Basis);
+  const effectiveMethod = normalizeCalculationMethod(rate.Calculation_Method, normalizedBasis);
+  const ratePerUnit = resolveRateUnitAmount(rate as unknown as Record<string, unknown>);
   if (!Number.isFinite(ratePerUnit) || ratePerUnit <= 0) {
     return {
       property,
@@ -722,16 +882,19 @@ export function computePropertyInvoicePreviewRow(params: {
       owner,
       rate,
       isElectricity: isElectric,
-      areaBasis: rate.Area_Basis,
+      areaBasis: normalizedBasis,
       areaSqFt: 0,
       quantity: 1,
-      unitOfMeasure: isElectric ? 'Unit' : 'Sq.Ft.',
+      unitOfMeasure: isElectric ? 'Unit' : effectiveMethod === 'Area × Rate' ? 'Sq.Ft.' : 'Unit',
       ratePerUnit,
-      calculationMethod: rate.Calculation_Method,
+      calculationMethod: effectiveMethod,
       chargeAmount: 0,
       lateFee,
+      originalDiscount: discount,
+      roundOffAdjustment: 0,
       discount,
       adjustment,
+      calculatedNetChargeAmount: 0,
       netChargeAmount: 0,
       previousReading: previousElectricity?.reading ?? null,
       previousReadingDate: previousElectricity?.readingDate || '',
@@ -791,8 +954,11 @@ export function computePropertyInvoicePreviewRow(params: {
       calculationMethod: 'Quantity × Rate',
       chargeAmount,
       lateFee,
-      discount,
+      originalDiscount: finCheck.originalDiscountAmount,
+      roundOffAdjustment: finCheck.roundOffAdjustment,
+      discount: finCheck.finalDiscountAmount,
       adjustment,
+      calculatedNetChargeAmount: finCheck.calculatedNetAmount,
       netChargeAmount: finCheck.netChargeAmount,
       previousReading: prevReading,
       previousReadingDate: previousElectricity?.readingDate || '',
@@ -808,8 +974,14 @@ export function computePropertyInvoicePreviewRow(params: {
     };
   }
 
-  const areaSqFt = resolvePropertyAreaForBasis(property, rate.Area_Basis);
-  const chargeAmount = calculateChargeAmount(rate.Calculation_Method, ratePerUnit, areaSqFt, 1);
+  const areaSqFt = resolvePropertyAreaForBasis(property, normalizedBasis);
+  const chargeAmount = calculateChargeAmount(
+    effectiveMethod,
+    ratePerUnit,
+    areaSqFt,
+    1,
+    normalizedBasis
+  );
   const finCheck = validateInvoiceFinancialInputs({
     chargeAmount,
     lateFee,
@@ -823,16 +995,19 @@ export function computePropertyInvoicePreviewRow(params: {
     owner,
     rate,
     isElectricity: false,
-    areaBasis: rate.Area_Basis,
-    areaSqFt: rate.Calculation_Method === 'Area × Rate' ? areaSqFt : 1,
+    areaBasis: normalizedBasis,
+    areaSqFt: effectiveMethod === 'Area × Rate' ? areaSqFt : 1,
     quantity: 1,
-    unitOfMeasure: rate.Calculation_Method === 'Area × Rate' ? 'Sq.Ft.' : 'Unit',
+    unitOfMeasure: effectiveMethod === 'Area × Rate' ? 'Sq.Ft.' : 'Unit',
     ratePerUnit,
-    calculationMethod: rate.Calculation_Method,
+    calculationMethod: effectiveMethod,
     chargeAmount,
     lateFee,
-    discount,
+    originalDiscount: finCheck.originalDiscountAmount,
+    roundOffAdjustment: finCheck.roundOffAdjustment,
+    discount: finCheck.finalDiscountAmount,
     adjustment,
+    calculatedNetChargeAmount: finCheck.calculatedNetAmount,
     netChargeAmount: finCheck.netChargeAmount,
     previousReading: null,
     previousReadingDate: '',

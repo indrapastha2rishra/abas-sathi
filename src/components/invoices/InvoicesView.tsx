@@ -773,7 +773,14 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                       <td className="px-4 py-3 text-gray-500">{formatDateDisplay(inv.Due_Date, '—')}</td>
                       {activeRole !== 'Resident' && <td className="px-4 py-3 text-right">₹{toInvoiceAmount(inv.Charge_Amount).toFixed(2)}</td>}
                       {activeRole !== 'Resident' && <td className="px-4 py-3 text-right">₹{toInvoiceAmount(inv.Late_Fee).toFixed(2)}</td>}
-                      {activeRole !== 'Resident' && <td className="px-4 py-3 text-right">₹{toInvoiceAmount(inv.Discount_Amount).toFixed(2)}</td>}
+                      {activeRole !== 'Resident' && (
+                        <td className="px-4 py-3 text-right">
+                          {(() => {
+                            const discAmt = toInvoiceAmount(inv.Discount_Amount);
+                            return discAmt < 0 ? `-₹${Math.abs(discAmt).toFixed(2)}` : `₹${discAmt.toFixed(2)}`;
+                          })()}
+                        </td>
+                      )}
                       {activeRole !== 'Resident' && <td className="px-4 py-3 text-right">₹{toInvoiceAmount(inv.Adjustment_Amount).toFixed(2)}</td>}
                       <td className="px-4 py-3 text-right font-bold text-[#29352D]">₹{toInvoiceAmount(inv.Net_Charge_Amount).toFixed(2)}</td>
                       <td className="px-4 py-3 text-right text-emerald-700 font-medium">₹{toInvoiceAmount(inv.Paid_Amount).toFixed(2)}</td>

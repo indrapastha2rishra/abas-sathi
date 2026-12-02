@@ -19,16 +19,69 @@ import {
 } from './invoiceOutstanding';
 import { toReportDateKey } from './reportHelpers';
 
+export function normalizeCalculationMethod(
+  method: unknown,
+  areaBasis?: unknown
+): CalculationMethod {
+  const raw = String(method ?? '').trim();
+  const lower = raw.toLowerCase().replace(/\s+/g, ' ');
+
+  if (lower) {
+    if (/(^|[^a-z])(area|sq\.?\s*ft|sqft|per\s*sq)([^a-z]|$)/i.test(lower)) {
+      return 'Area × Rate';
+    }
+    if (/(^|[^a-z])(qty|quantity|meter|units?)([^a-z]|$)/i.test(lower) && !/fixed/i.test(lower)) {
+      return 'Quantity × Rate';
+    }
+    if (/fixed|flat|lump/i.test(lower)) {
+      return 'Fixed Amount';
+    }
+  }
+
+  const basisLower = String(areaBasis ?? '').trim().toLowerCase();
+  if (
+    basisLower &&
+    basisLower !== 'none' &&
+    basisLower !== 'not applicable' &&
+    basisLower !== 'n/a' &&
+    basisLower !== 'na'
+  ) {
+    return 'Area × Rate';
+  }
+
+  return raw === 'Quantity × Rate' || raw === 'Fixed Amount' ? raw : 'Fixed Amount';
+}
+
 /**
  * Calculates the base Charge_Amount based on calculation method.
  */
 export function calculateChargeAmount(
-  method: CalculationMethod,
+  method: CalculationMethod | string,
   rate: number,
   area: number,
-  quantity: number = 1
+  quantity: number = 1,
+  areaBasis?: unknown
 ): number {
-  switch (method) {
+  const rawMethod = String(method ?? '').trim();
+  const normalizedMethod =
+    rawMethod || areaBasis !== undefined
+      ? (() => {
+          const lower = rawMethod.toLowerCase().replace(/\s+/g, ' ');
+          if (!lower) {
+            return areaBasis !== undefined ? normalizeCalculationMethod('', areaBasis) : null;
+          }
+          if (/(^|[^a-z])(area|sq\.?\s*ft|sqft|per\s*sq)([^a-z]|$)/i.test(lower)) return 'Area × Rate';
+          if (/(^|[^a-z])(qty|quantity|meter|units?)([^a-z]|$)/i.test(lower) && !/fixed/i.test(lower)) return 'Quantity × Rate';
+          if (/fixed|flat|lump/i.test(lower)) return 'Fixed Amount';
+          if (areaBasis !== undefined) {
+            const inferred = normalizeCalculationMethod('', areaBasis);
+            if (inferred === 'Area × Rate') return 'Area × Rate';
+          }
+          return null;
+        })()
+      : null;
+
+  switch (normalizedMethod) {
     case 'Area × Rate':
       return Math.round(area * rate * 100) / 100;
     case 'Quantity × Rate':
@@ -40,9 +93,73 @@ export function calculateChargeAmount(
   }
 }
 
+export interface InvoiceRoundOffResult {
+  calculatedNetAmount: number;
+  roundedNetAmount: number;
+  roundOffAdjustment: number;
+  originalDiscountAmount: number;
+  finalDiscountAmount: number;
+}
+
 /**
- * Calculates the Net Charge Amount:
- * Net = Charge_Amount + Late_Fee - Discount_Amount + Adjustment_Amount
+ * Rounds an invoice Net Amount to the nearest whole number:
+ * - decimal >= 0.50 => round up
+ * - decimal < 0.50  => round down
+ * - whole number    => unchanged
+ */
+export function roundInvoiceNetAmount(amount: number): number {
+  if (!Number.isFinite(amount)) return 0;
+  const paise = Math.round(amount * 100);
+  if (paise <= 0) return 0;
+  const whole = Math.floor(paise / 100);
+  const rem = paise % 100;
+  return rem >= 50 ? whole + 1 : whole;
+}
+
+/**
+ * Applies whole-number round-off after computing the raw Net Amount and folds
+ * the round-off difference into Final Discount Amount without mutating Original Discount.
+ */
+export function applyInvoiceNetRoundOff(params: {
+  chargeAmount: number;
+  lateFee: number;
+  originalDiscountAmount: number;
+  adjustmentAmount: number;
+}): InvoiceRoundOffResult {
+  const calculatedNetAmount = calculateRawNetChargeAmount(
+    params.chargeAmount,
+    params.lateFee,
+    params.originalDiscountAmount,
+    params.adjustmentAmount
+  );
+  const originalDiscountAmount = roundMoney(
+    Number.isFinite(params.originalDiscountAmount) ? params.originalDiscountAmount : 0
+  );
+  if (calculatedNetAmount < 0) {
+    return {
+      calculatedNetAmount,
+      roundedNetAmount: calculatedNetAmount,
+      roundOffAdjustment: 0,
+      originalDiscountAmount,
+      finalDiscountAmount: originalDiscountAmount,
+    };
+  }
+  const roundedNetAmount = roundInvoiceNetAmount(calculatedNetAmount);
+  const roundOffAdjustment = roundMoney(calculatedNetAmount - roundedNetAmount);
+  const finalDiscountAmount = roundMoney(originalDiscountAmount + roundOffAdjustment);
+  return {
+    calculatedNetAmount,
+    roundedNetAmount,
+    roundOffAdjustment,
+    originalDiscountAmount,
+    finalDiscountAmount,
+  };
+}
+
+/**
+ * Calculates the Net Charge Amount (rounded to nearest whole number):
+ * Raw Net = Charge_Amount + Late_Fee - Discount_Amount + Adjustment_Amount
+ * Then rounded up for decimal >= 0.50 and down for decimal < 0.50.
  * Note: Positive Adjustment means debit (increases charge); negative means credit (decreases charge).
  */
 export function calculateNetChargeAmount(
@@ -51,8 +168,8 @@ export function calculateNetChargeAmount(
   discountAmount: number = 0,
   adjustmentAmount: number = 0
 ): number {
-  const net = chargeAmount + lateFee - discountAmount + adjustmentAmount;
-  return Math.max(0, Math.round(net * 100) / 100);
+  const rawNet = calculateRawNetChargeAmount(chargeAmount, lateFee, discountAmount, adjustmentAmount);
+  return rawNet <= 0 ? 0 : roundInvoiceNetAmount(rawNet);
 }
 
 export function isElectricityPurpose(purpose: unknown): boolean {
@@ -85,25 +202,86 @@ export function validateInvoiceFinancialInputs(params: {
   lateFee: number;
   discountAmount: number;
   adjustmentAmount: number;
-}): { valid: boolean; error?: string; netChargeAmount: number } {
+}): {
+  valid: boolean;
+  error?: string;
+  netChargeAmount: number;
+  calculatedNetAmount: number;
+  roundOffAdjustment: number;
+  originalDiscountAmount: number;
+  finalDiscountAmount: number;
+} {
   const { chargeAmount, lateFee, discountAmount, adjustmentAmount } = params;
+  const safeOrigDiscount = Number.isFinite(discountAmount) ? roundMoney(discountAmount) : 0;
   if (!Number.isFinite(chargeAmount) || chargeAmount < 0) {
-    return { valid: false, error: 'Charge amount must be a valid non-negative number.', netChargeAmount: 0 };
+    return {
+      valid: false,
+      error: 'Charge amount must be a valid non-negative number.',
+      netChargeAmount: 0,
+      calculatedNetAmount: 0,
+      roundOffAdjustment: 0,
+      originalDiscountAmount: safeOrigDiscount,
+      finalDiscountAmount: safeOrigDiscount,
+    };
   }
   if (!Number.isFinite(lateFee) || lateFee < 0) {
-    return { valid: false, error: 'Late Fee cannot be negative.', netChargeAmount: 0 };
+    return {
+      valid: false,
+      error: 'Late Fee cannot be negative.',
+      netChargeAmount: 0,
+      calculatedNetAmount: 0,
+      roundOffAdjustment: 0,
+      originalDiscountAmount: safeOrigDiscount,
+      finalDiscountAmount: safeOrigDiscount,
+    };
   }
   if (!Number.isFinite(discountAmount) || discountAmount < 0) {
-    return { valid: false, error: 'Discount cannot be negative.', netChargeAmount: 0 };
+    return {
+      valid: false,
+      error: 'Discount cannot be negative.',
+      netChargeAmount: 0,
+      calculatedNetAmount: 0,
+      roundOffAdjustment: 0,
+      originalDiscountAmount: safeOrigDiscount,
+      finalDiscountAmount: safeOrigDiscount,
+    };
   }
   if (!Number.isFinite(adjustmentAmount)) {
-    return { valid: false, error: 'Adjustment amount must be a valid number.', netChargeAmount: 0 };
+    return {
+      valid: false,
+      error: 'Adjustment amount must be a valid number.',
+      netChargeAmount: 0,
+      calculatedNetAmount: 0,
+      roundOffAdjustment: 0,
+      originalDiscountAmount: safeOrigDiscount,
+      finalDiscountAmount: safeOrigDiscount,
+    };
   }
-  const rawNet = calculateRawNetChargeAmount(chargeAmount, lateFee, discountAmount, adjustmentAmount);
-  if (rawNet < 0) {
-    return { valid: false, error: 'Net invoice amount cannot be negative.', netChargeAmount: rawNet };
+  const roundResult = applyInvoiceNetRoundOff({
+    chargeAmount,
+    lateFee,
+    originalDiscountAmount: discountAmount,
+    adjustmentAmount,
+  });
+  if (roundResult.calculatedNetAmount < 0) {
+    return {
+      valid: false,
+      error: 'Net invoice amount cannot be negative.',
+      netChargeAmount: roundResult.calculatedNetAmount,
+      calculatedNetAmount: roundResult.calculatedNetAmount,
+      roundOffAdjustment: 0,
+      originalDiscountAmount: roundResult.originalDiscountAmount,
+      finalDiscountAmount: roundResult.originalDiscountAmount,
+    };
   }
-  return { valid: true, netChargeAmount: rawNet };
+  return {
+    valid: true,
+    netChargeAmount: roundResult.roundedNetAmount,
+    calculatedNetAmount: roundResult.calculatedNetAmount,
+    roundOffAdjustment: roundResult.roundOffAdjustment,
+    originalDiscountAmount: roundResult.originalDiscountAmount,
+    finalDiscountAmount: roundResult.finalDiscountAmount,
+  };
 }
 
 /**

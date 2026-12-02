@@ -32,8 +32,11 @@ import {
 } from '../types/database';
 import {
   extractLatestElectricityReadingsFromInvoices,
+  normalizeAreaBasis,
+  resolveRateUnitAmount,
   type ElectricityReadingSnapshot,
 } from '../utils/invoiceGenerationHelpers';
+import { normalizeCalculationMethod } from '../utils/calculations';
 
 import { Language, translations } from '../utils/i18n';
 import { authRequest, BackendRequestError } from '../utils/authClient';
@@ -101,16 +104,17 @@ const normalizeModuleRows = (rows: any[]) => (Array.isArray(rows) ? rows : []).m
   Object.keys(row || {}).forEach((key) => {
     let normalized = keyOfHeader(key);
     const rawHeader = String(key).trim().toLowerCase().replace(/\s+/g, '_');
-    if (/^super_built[- ]?up_area$/.test(rawHeader)) normalized = 'Super_Built_up_Area';
+    if (/^super_built[- _]up(_area)?$/.test(rawHeader)) normalized = 'Super_Built_up_Area';
     const aliases: Record<string, string> = {
       Flat_No: 'Flat_No', Flat_No_: 'Flat_No', Floor_No: 'Floor_No',
       Block_Tower: 'Block_Tower', Property_Type: 'Property_Type',
-      Cover_Area: 'Carpet_Area', Carpet_Area: 'Carpet_Area',
-      Coridoor_Area: 'Allocated_Common_Area', Corridor_Area: 'Allocated_Common_Area',
-      Allocated_Common_Area: 'Allocated_Common_Area',
+      Cover_Area: 'Carpet_Area', Cover: 'Carpet_Area', Carpet_Area: 'Carpet_Area', Carpet: 'Carpet_Area',
+      Coridoor_Area: 'Allocated_Common_Area', Corridor_Area: 'Allocated_Common_Area', Corridor: 'Allocated_Common_Area',
+      Allocated_Common_Area: 'Allocated_Common_Area', Allocated_Common: 'Allocated_Common_Area',
+      Common_Area: 'Allocated_Common_Area', Common: 'Allocated_Common_Area',
       Super_Buildup_Area: 'Structural_Area', Super_Builtup_Area: 'Structural_Area',
-      Structural_Area: 'Structural_Area',
-      Total_Area: 'Super_Built_up_Area', Super_Built_up_Area: 'Super_Built_up_Area',
+      Structural_Area: 'Structural_Area', Structural: 'Structural_Area', Built_up_Area: 'Structural_Area',
+      Total_Area: 'Super_Built_up_Area', Super_Built_up_Area: 'Super_Built_up_Area', Super_Built_up: 'Super_Built_up_Area',
       Occupancy_Status: 'Occupancy_Status', Property_Status: 'Property_Status',
       Owner_Name: 'Owner_Name', Email_ID: 'Email_ID', Mobile_No: 'Mobile_No',
       Invoice_ID: 'InvoiceID', Invoice_No: 'Invoice_Number', InvoiceNo: 'Invoice_Number', Bill_No: 'Invoice_Number',
@@ -130,31 +134,36 @@ const normalizeModuleRows = (rows: any[]) => (Array.isArray(rows) ? rows : []).m
       Prev_Paid: 'Previously_Paid',
       Net_Charge: 'Net_Charge_Amount', Net_Amount: 'Net_Charge_Amount',
       Rate_Status: 'Status',
+      Rate_Sq_Ft_Unit: 'Rate_Per_SqFt_Unit', Rate_Per_Sq_Ft_Unit: 'Rate_Per_SqFt_Unit',
+      Rate_Per_SqFt: 'Rate_Per_SqFt_Unit', Rate_Per_Unit: 'Rate_Per_SqFt_Unit',
+      Rate_Unit: 'Rate_Per_SqFt_Unit', Rate: 'Rate_Per_SqFt_Unit',
+      AreaBasis: 'Area_Basis', Calc_Method: 'Calculation_Method',
       Electricity_Meter_Reading: 'Electricity_Meter_Reading',
       Electricity_Meter_Reading_Date: 'Electricity_Meter_Reading_Date',
     };
     normalized = aliases[normalized] || normalized;
     let value = row[key];
-    if (normalized === 'Area_Basis' && typeof value === 'string') {
-      const basis = value.trim().toLowerCase().replace(/[ _-]+/g, ' ');
-      const basisAliases: Record<string, string> = {
-        'cover area': 'Carpet_Area', 'cover': 'Carpet_Area',
-        'corridor area': 'Allocated_Common_Area', 'corridor': 'Allocated_Common_Area',
-        'super builtup area': 'Structural_Area', 'super buildup area': 'Structural_Area',
-        'structural area': 'Structural_Area',
-        'super built up area': 'Super_Built-up_Area', 'super built-up area': 'Super_Built-up_Area',
-        'total area': 'Super_Built-up_Area', 'allocated common area': 'Allocated_Common_Area',
-        'carpet area': 'Carpet_Area', 'not applicable': 'None', 'none': 'None',
-      };
-      value = basisAliases[basis] || value;
-    }
-    if (typeof value === 'string' && value.trim() !== '' && /^-?\d+(\.\d+)?$/.test(value.trim())) {
-      value = Number(value);
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (trimmed !== '' && /^-?\d+(\.\d+)?$/.test(trimmed)) {
+        value = Number(trimmed);
+      } else if (trimmed !== '' && /^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(trimmed)) {
+        value = Number(trimmed.replace(/,/g, ''));
+      }
     }
     if (out[normalized] === undefined || out[normalized] === '') {
       out[normalized] = value;
     }
   });
+  if (out.Area_Basis !== undefined && String(out.Area_Basis).trim() !== '') {
+    out.Area_Basis = normalizeAreaBasis(out.Area_Basis);
+  }
+  if (
+    out.Calculation_Method !== undefined ||
+    (out.RateID !== undefined && out.Area_Basis !== undefined)
+  ) {
+    out.Calculation_Method = normalizeCalculationMethod(out.Calculation_Method, out.Area_Basis);
+  }
   return out;
 });
 
@@ -635,23 +644,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     const applyModuleRows = (key: string, normalizedRows: any[]) => {
       if (cancelled) return;
       switch (key) {
-        case 'properties':
+        case 'properties': {
+          const toOptionalArea = (v: unknown): number | null => {
+            if (v === '' || v == null) return null;
+            const cleaned = String(v).replace(/,/g, '').replace(/\s*sq\.?\s*ft\.?$/i, '').trim();
+            if (!cleaned) return null;
+            const n = Number(cleaned);
+            return Number.isFinite(n) ? n : null;
+          };
           setProperties(normalizedRows.map((r: any) => ({
             ...r,
             PropertyID: String(r.PropertyID || ''), Flat_No: String(r.Flat_No || ''), Block_Tower: String(r.Block_Tower || ''),
             Floor_No: Number(r.Floor_No || 0),
-            Carpet_Area: r.Carpet_Area === '' || r.Carpet_Area == null ? null : Number(r.Carpet_Area),
-            Allocated_Common_Area: r.Allocated_Common_Area === '' || r.Allocated_Common_Area == null ? null : Number(r.Allocated_Common_Area),
-            Structural_Area: r.Structural_Area === '' || r.Structural_Area == null ? null : Number(r.Structural_Area),
-            Super_Built_up_Area: r.Super_Built_up_Area === '' || r.Super_Built_up_Area == null ? null : Number(r.Super_Built_up_Area),
+            Carpet_Area: toOptionalArea(r.Carpet_Area),
+            Allocated_Common_Area: toOptionalArea(r.Allocated_Common_Area),
+            Structural_Area: toOptionalArea(r.Structural_Area),
+            Super_Built_up_Area: toOptionalArea(r.Super_Built_up_Area),
             Occupancy_Status: r.Occupancy_Status === 'Occupied' ? 'Self Occupied' : (r.Occupancy_Status || 'Vacant'),
             Property_Status: r.Property_Status || 'Active',
           })) as PropertyMaster[]);
           break;
+        }
         case 'owners': setOwners(normalizedRows as OwnerMaster[]); break;
         case 'ownershipHistory': setOwnerships(normalizedRows as OwnershipHistory[]); break;
         case 'tenants': setTenants(normalizedRows as TenantMaster[]); break;
-        case 'rates': setRates(normalizedRows as RateMaster[]); break;
+        case 'rates':
+          setRates(normalizedRows.map((r: any) => {
+            const areaBasis = normalizeAreaBasis(r.Area_Basis);
+            return {
+              ...r,
+              Area_Basis: areaBasis,
+              Calculation_Method: normalizeCalculationMethod(r.Calculation_Method, areaBasis),
+              Rate_Per_SqFt_Unit: resolveRateUnitAmount(r),
+            };
+          }) as RateMaster[]);
+          break;
         case 'ratePropertyMapping': setRatePropertyMappings(normalizedRows as RatePropertyMapping[]); break;
         case 'invoices': setInvoices(normalizedRows as InvoiceRegister[]); break;
         case 'receipts': setReceipts(normalizedRows as FundInflowRegister[]); break;

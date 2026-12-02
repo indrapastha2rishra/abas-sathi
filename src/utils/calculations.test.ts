@@ -15,6 +15,7 @@ import {
   generateNextCode,
   calculateFundSummary,
   isElectricityPurpose,
+  normalizeCalculationMethod,
   validateInvoiceFinancialInputs,
 } from './calculations';
 
@@ -393,4 +394,18 @@ test('calculateFundSummary includes transactions on the financial-year end date 
   assert.equal(summary.totalFundReceived, 1250);
   assert.equal(summary.totalFundUtilized, 450);
   assert.equal(summary.outstandingCollection, 800);
+});
+
+test('normalizeCalculationMethod and calculateChargeAmount handle ASCII x, *, Per Sq.Ft., and Area_Basis fallback', () => {
+  assert.equal(normalizeCalculationMethod('Area x Rate', 'Carpet'), 'Area × Rate');
+  assert.equal(normalizeCalculationMethod('Area * Rate', 'Super_Built-up'), 'Area × Rate');
+  assert.equal(normalizeCalculationMethod('Per Sq.Ft.', 'Super_Built-up'), 'Area × Rate');
+  assert.equal(normalizeCalculationMethod('', 'Carpet'), 'Area × Rate');
+  assert.equal(normalizeCalculationMethod('Fixed Amount', 'None'), 'Fixed Amount');
+  assert.equal(normalizeCalculationMethod('Quantity x Rate', 'None'), 'Quantity × Rate');
+
+  assert.equal(calculateChargeAmount('Area x Rate', 2.5, 1200, 1), 3000);
+  assert.equal(calculateChargeAmount('Area * Rate', 3, 950, 1), 2850);
+  assert.equal(calculateChargeAmount('Per Sq.Ft.', 2, 1050, 1), 2100);
+  assert.equal(calculateChargeAmount('', 2.5, 1100, 1, 'Super_Built-up'), 2750);
 });

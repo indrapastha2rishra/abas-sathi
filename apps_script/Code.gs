@@ -3002,6 +3002,77 @@ function getElectricityPreviousReadings_(session){
   });
   return json_({status:"success",data:seen});
 }
+function normalizeAreaBasis_(areaBasis){
+  const raw=String(areaBasis==null?"":areaBasis).trim();
+  if(!raw)return "None";
+  const key=raw.toLowerCase().replace(/[ _-]+/g," ").replace(/\./g,"").trim();
+  const map={
+    "carpet":"Carpet_Area",
+    "carpet area":"Carpet_Area",
+    "cover":"Carpet_Area",
+    "cover area":"Carpet_Area",
+    "allocated common":"Allocated_Common_Area",
+    "allocated common area":"Allocated_Common_Area",
+    "common":"Allocated_Common_Area",
+    "common area":"Allocated_Common_Area",
+    "corridor":"Allocated_Common_Area",
+    "corridor area":"Allocated_Common_Area",
+    "coridoor":"Allocated_Common_Area",
+    "coridoor area":"Allocated_Common_Area",
+    "structural":"Structural_Area",
+    "structural area":"Structural_Area",
+    "super builtup":"Structural_Area",
+    "super builtup area":"Structural_Area",
+    "super buildup":"Structural_Area",
+    "super buildup area":"Structural_Area",
+    "built up":"Structural_Area",
+    "built up area":"Structural_Area",
+    "super built up":"Super_Built-up_Area",
+    "super built up area":"Super_Built-up_Area",
+    "super built-up":"Super_Built-up_Area",
+    "super built-up area":"Super_Built-up_Area",
+    "total area":"Super_Built-up_Area",
+    "total":"Super_Built-up_Area",
+    "none":"None",
+    "not applicable":"None",
+    "n/a":"None",
+    "na":"None"
+  };
+  if(map[key])return map[key];
+  if(/super[\s_-]+built[\s_-]+up/i.test(raw))return "Super_Built-up_Area";
+  if(/carpet|cover/i.test(raw))return "Carpet_Area";
+  if(/structural|super[\s_-]*builtup|super[\s_-]*buildup/i.test(raw))return "Structural_Area";
+  if(/allocated[\s_-]*common|common[\s_-]*area|corridor|coridoor/i.test(raw))return "Allocated_Common_Area";
+  return "None";
+}
+function propertyAreaAliases_(canonicalBasis, rawBasis){
+  const extra=[];
+  if(rawBasis&&String(rawBasis).trim())extra.push(String(rawBasis).trim());
+  if(canonicalBasis==="Super_Built-up_Area")return extra.concat(["Super_Built_up_Area","Super_Built-up_Area","Super_Built-up","Super Built-up","Super_Built_up","Super Built up","Super Built-up Area","Super Built up Area","Total_Area","Total Area"]);
+  if(canonicalBasis==="Structural_Area")return extra.concat(["Structural_Area","Structural Area","Structural","Super_Builtup_Area","Super_Buildup_Area","Built_up_Area","Built-up_Area"]);
+  if(canonicalBasis==="Carpet_Area")return extra.concat(["Carpet_Area","Carpet Area","Carpet","Cover_Area","Cover Area","Cover"]);
+  if(canonicalBasis==="Allocated_Common_Area")return extra.concat(["Allocated_Common_Area","Allocated Common Area","Allocated_Common","Allocated Common","Common_Area","Common Area","Corridor_Area","Corridor Area","Coridoor_Area"]);
+  return extra;
+}
+function normalizeCalculationMethod_(method, canonicalBasis){
+  const raw=String(method==null?"":method).trim();
+  const lower=raw.toLowerCase().replace(/\s+/g," ");
+  if(lower){
+    if(/(^|[^a-z])(area|sq\.?\s*ft|sqft|per\s*sq)([^a-z]|$)/i.test(lower))return "Area × Rate";
+    if(/(^|[^a-z])(qty|quantity|meter|units?)([^a-z]|$)/i.test(lower)&&!/fixed/i.test(lower))return "Quantity × Rate";
+    if(/fixed|flat|lump/i.test(lower))return "Fixed Amount";
+  }
+  if(canonicalBasis&&canonicalBasis!=="None")return "Area × Rate";
+  return raw==="Quantity × Rate"||raw==="Fixed Amount"?raw:"Fixed Amount";
+}
+function parseAreaNumber_(val){
+  if(typeof val==="number")return isFinite(val)?val:0;
+  if(val===null||val===undefined||val==="")return 0;
+  const cleaned=String(val).replace(/,/g,"").replace(/\s*sq\.?\s*ft\.?$/i,"").trim();
+  if(!cleaned)return 0;
+  const n=Number(cleaned);
+  return isFinite(n)?n:0;
+}
 function processSingleInvoiceItem_(ctx, session, item, invoiceNo){
   const norm=v=>String(v==null?"":v).trim().toUpperCase();
   const propertyId=cleanText_(item.propertyId,80),rateId=cleanText_(item.rateId,80);
@@ -3035,20 +3106,13 @@ function processSingleInvoiceItem_(ctx, session, item, invoiceNo){
   if(dup){const err=new Error("An invoice already exists for this property, ownership, purpose and billing period.");err.isDuplicate=true;throw err;}
 
   const isElectric=isElectricityPurpose_(purposeStr);
-  const basis=String(rate.Area_Basis||"None").trim();
-  const areaAliases=(basis==="Super_Built-up_Area"||basis==="Super_Built_up_Area"||basis==="Super Built-up Area")
-    ? [basis,"Super_Built_up_Area","Super_Built-up_Area","Super Built-up Area","Total_Area"]
-    : (basis==="Structural_Area"||basis==="Structural Area")
-    ? [basis,"Structural_Area","Structural Area"]
-    : (basis==="Carpet_Area"||basis==="Carpet Area")
-    ? [basis,"Carpet_Area","Carpet Area"]
-    : (basis==="Allocated_Common_Area"||basis==="Allocated Common Area")
-    ? [basis,"Allocated_Common_Area","Allocated Common Area"]
-    : [basis];
-  let area=Number(rowField_(prop,areaAliases)||0);
+  const rawBasis=String(rate.Area_Basis||"None").trim();
+  const basis=normalizeAreaBasis_(rawBasis);
+  const areaAliases=propertyAreaAliases_(basis, rawBasis);
+  let area=parseAreaNumber_(rowField_(prop,areaAliases));
   let quantity=Number(item.quantity!=null?item.quantity:1);
-  const unitRate=Number(rate.Rate_Per_SqFt_Unit||rate.Rate||0);
-  let method=String(rate.Calculation_Method||"Fixed Amount");
+  const unitRate=Number(rate.Rate_Per_SqFt_Unit||rate.Rate_Sq_Ft_Unit||rate.Rate_Per_SqFt||rate.Rate_Per_Unit||rate.Rate||0);
+  let method=normalizeCalculationMethod_(rate.Calculation_Method, basis);
   if(!isFinite(unitRate)||unitRate<=0)throw new Error("Rate must be a positive valid number.");
   let charge=0;
   let meterReadingVal="";
@@ -3100,9 +3164,9 @@ function processSingleInvoiceItem_(ctx, session, item, invoiceNo){
     defaultDesc="Electricity (Prev: "+prevReading+", Curr: "+currReading+", Units: "+units+" @ ₹"+unitRate+"/Unit) for Flat "+String(prop.Flat_No||"")+" ("+from+" to "+to+")";
   }else{
     if(!isFinite(quantity)||quantity<=0)throw new Error("Quantity must be a positive valid number.");
-    if((method==="Area × Rate"||method==="Area x Rate")&&(!isFinite(area)||area<=0))throw new Error("The selected property does not have the required chargeable area.");
-    if(method==="Area × Rate"||method==="Area x Rate")charge=area*unitRate;
-    else if(method==="Quantity × Rate"||method==="Quantity x Rate")charge=quantity*unitRate;
+    if(method==="Area × Rate"&&(!isFinite(area)||area<=0))throw new Error("The selected property does not have the required chargeable area.");
+    if(method==="Area × Rate")charge=area*unitRate;
+    else if(method==="Quantity × Rate")charge=quantity*unitRate;
     else charge=unitRate;
   }
 

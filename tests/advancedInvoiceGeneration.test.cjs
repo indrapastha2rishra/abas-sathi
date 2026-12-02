@@ -867,3 +867,73 @@ test('11. Role permissions enforce Admin & granted Accountant only; Committee an
   assert.equal(accAllowed.status, 'success', accAllowed.message);
   assert.equal(accAllowed.data.summary.successCount, 1);
 });
+
+test('12. Apps Script resolves Area_Basis "Carpet" -> Carpet_Area and "Super_Built-up" -> Super_Built-up with Area * Rate / Area x Rate', () => {
+  const { callPost, admToken, societySs } = createHarness();
+  const propSh = societySs.getSheetByName('Property Master');
+  const propData = propSh._data;
+  const sbuIdx = propData[0].indexOf('Super_Built_up_Area');
+  if (sbuIdx >= 0) {
+    propData[0][sbuIdx] = 'Super_Built-up';
+  }
+
+  const rateSh = societySs.getSheetByName('Rate Master');
+  rateSh.appendRow([
+    'RATE-CARPET',
+    'Carpet Maintenance',
+    'Area * Rate',
+    'Carpet',
+    3,
+    '2026-01-01',
+    '',
+    'All Properties',
+    'Active',
+  ]);
+  rateSh.appendRow([
+    'RATE-SBU-SHORT',
+    'SBU Maintenance',
+    'Area x Rate',
+    'Super_Built-up',
+    2.5,
+    '2026-01-01',
+    '',
+    'All Properties',
+    'Active',
+  ]);
+
+  const res = callPost({
+    action: 'generateInvoicesBatch',
+    token: admToken,
+    requestId: 'op-area-basis-aliases',
+    items: [
+      {
+        propertyId: 'PROP-001',
+        rateId: 'RATE-CARPET',
+        billPeriodFrom: '2026-07-01',
+        billPeriodTo: '2026-07-31',
+        dueDate: '2026-08-10',
+      },
+      {
+        propertyId: 'PROP-002',
+        rateId: 'RATE-SBU-SHORT',
+        billPeriodFrom: '2026-07-01',
+        billPeriodTo: '2026-07-31',
+        dueDate: '2026-08-10',
+      },
+    ],
+  });
+  assert.equal(res.status, 'success', res.message);
+  assert.equal(res.data.summary.successCount, 2);
+
+  const carpetInv = res.data.generatedInvoices[0];
+  assert.equal(carpetInv.Area_Basis, 'Carpet_Area');
+  assert.equal(carpetInv.Unit_Of_Measure, 'Sq.Ft.');
+  assert.equal(carpetInv.Area_SqFt, 800);
+  assert.equal(carpetInv.Charge_Amount, 2400);
+
+  const sbuInv = res.data.generatedInvoices[1];
+  assert.equal(sbuInv.Area_Basis, 'Super_Built-up_Area');
+  assert.equal(sbuInv.Unit_Of_Measure, 'Sq.Ft.');
+  assert.equal(sbuInv.Area_SqFt, 1050);
+  assert.equal(sbuInv.Charge_Amount, 2625);
+});
