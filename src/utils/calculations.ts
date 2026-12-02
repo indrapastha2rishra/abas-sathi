@@ -55,6 +55,57 @@ export function calculateNetChargeAmount(
   return Math.max(0, Math.round(net * 100) / 100);
 }
 
+export function isElectricityPurpose(purpose: unknown): boolean {
+  return /electric/i.test(String(purpose ?? '').trim());
+}
+
+export function calculateElectricityConsumption(
+  currentReading: number,
+  previousReading: number
+): number {
+  if (!Number.isFinite(currentReading) || !Number.isFinite(previousReading)) return 0;
+  return roundMoney(currentReading - previousReading);
+}
+
+export function calculateRawNetChargeAmount(
+  chargeAmount: number,
+  lateFee: number = 0,
+  discountAmount: number = 0,
+  adjustmentAmount: number = 0
+): number {
+  const base = Number.isFinite(chargeAmount) ? chargeAmount : 0;
+  const late = Number.isFinite(lateFee) ? lateFee : 0;
+  const disc = Number.isFinite(discountAmount) ? discountAmount : 0;
+  const adj = Number.isFinite(adjustmentAmount) ? adjustmentAmount : 0;
+  return roundMoney(base + late - disc + adj);
+}
+
+export function validateInvoiceFinancialInputs(params: {
+  chargeAmount: number;
+  lateFee: number;
+  discountAmount: number;
+  adjustmentAmount: number;
+}): { valid: boolean; error?: string; netChargeAmount: number } {
+  const { chargeAmount, lateFee, discountAmount, adjustmentAmount } = params;
+  if (!Number.isFinite(chargeAmount) || chargeAmount < 0) {
+    return { valid: false, error: 'Charge amount must be a valid non-negative number.', netChargeAmount: 0 };
+  }
+  if (!Number.isFinite(lateFee) || lateFee < 0) {
+    return { valid: false, error: 'Late Fee cannot be negative.', netChargeAmount: 0 };
+  }
+  if (!Number.isFinite(discountAmount) || discountAmount < 0) {
+    return { valid: false, error: 'Discount cannot be negative.', netChargeAmount: 0 };
+  }
+  if (!Number.isFinite(adjustmentAmount)) {
+    return { valid: false, error: 'Adjustment amount must be a valid number.', netChargeAmount: 0 };
+  }
+  const rawNet = calculateRawNetChargeAmount(chargeAmount, lateFee, discountAmount, adjustmentAmount);
+  if (rawNet < 0) {
+    return { valid: false, error: 'Net invoice amount cannot be negative.', netChargeAmount: rawNet };
+  }
+  return { valid: true, netChargeAmount: rawNet };
+}
+
 /**
  * Allocates an incoming payment to an invoice safely.
  * Returns the allocated bill detail record, and updated invoice and receipt amounts.

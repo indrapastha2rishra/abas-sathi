@@ -12,6 +12,7 @@ import {
   OwnershipHistory,
   TenantMaster,
   RateMaster,
+  RatePropertyMapping,
   InvoiceRegister,
   FundInflowRegister,
   BillWiseDetails,
@@ -29,6 +30,10 @@ import {
   PropertyUtilityDetails,
   PaymentMode,
 } from '../types/database';
+import {
+  extractLatestElectricityReadingsFromInvoices,
+  type ElectricityReadingSnapshot,
+} from '../utils/invoiceGenerationHelpers';
 
 import { Language, translations } from '../utils/i18n';
 import { authRequest, BackendRequestError } from '../utils/authClient';
@@ -124,6 +129,9 @@ const normalizeModuleRows = (rows: any[]) => (Array.isArray(rows) ? rows : []).m
       OS_After: 'Outstanding_After', O_S_After: 'Outstanding_After',
       Prev_Paid: 'Previously_Paid',
       Net_Charge: 'Net_Charge_Amount', Net_Amount: 'Net_Charge_Amount',
+      Rate_Status: 'Status',
+      Electricity_Meter_Reading: 'Electricity_Meter_Reading',
+      Electricity_Meter_Reading_Date: 'Electricity_Meter_Reading_Date',
     };
     normalized = aliases[normalized] || normalized;
     let value = row[key];
@@ -132,9 +140,10 @@ const normalizeModuleRows = (rows: any[]) => (Array.isArray(rows) ? rows : []).m
       const basisAliases: Record<string, string> = {
         'cover area': 'Carpet_Area', 'cover': 'Carpet_Area',
         'corridor area': 'Allocated_Common_Area', 'corridor': 'Allocated_Common_Area',
-        'super builtup area': 'Structural_Area', 'super built up area': 'Structural_Area',
-        'structural area': 'Structural_Area', 'super built-up area': 'Super_Built_up_Area',
-        'total area': 'Super_Built_up_Area', 'allocated common area': 'Allocated_Common_Area',
+        'super builtup area': 'Structural_Area', 'super buildup area': 'Structural_Area',
+        'structural area': 'Structural_Area',
+        'super built up area': 'Super_Built-up_Area', 'super built-up area': 'Super_Built-up_Area',
+        'total area': 'Super_Built-up_Area', 'allocated common area': 'Allocated_Common_Area',
         'carpet area': 'Carpet_Area', 'not applicable': 'None', 'none': 'None',
       };
       value = basisAliases[basis] || value;
@@ -181,6 +190,7 @@ interface AppContextType {
   ownerships: OwnershipHistory[];
   tenants: TenantMaster[];
   rates: RateMaster[];
+  ratePropertyMappings: RatePropertyMapping[];
   invoices: InvoiceRegister[];
   receipts: FundInflowRegister[];
   billAllocations: BillWiseDetails[];
@@ -218,14 +228,54 @@ interface AppContextType {
   generateInvoice: (params: {
     propertyId: string;
     rateId: string;
+    billingDate?: string;
     billPeriodFrom: string;
     billPeriodTo: string;
     dueDate: string;
     lateFee?: number;
     discount?: number;
     adjustment?: number;
+    invoiceDescription?: string;
     remarks?: string;
+    quantity?: number;
+    electricityMeterReading?: number;
+    electricityMeterReadingDate?: string;
+    previousMeterReading?: number;
+    meterResetApproved?: boolean;
+    meterResetReason?: string;
   }) => Promise<InvoiceRegister>;
+  generateInvoicesBatch: (items: Array<{
+    propertyId: string;
+    flatNo?: string;
+    rateId: string;
+    billingDate?: string;
+    billPeriodFrom: string;
+    billPeriodTo: string;
+    dueDate: string;
+    lateFee?: number;
+    discount?: number;
+    adjustment?: number;
+    invoiceDescription?: string;
+    remarks?: string;
+    quantity?: number;
+    electricityMeterReading?: number;
+    electricityMeterReadingDate?: string;
+    previousMeterReading?: number;
+    meterResetApproved?: boolean;
+    meterResetReason?: string;
+  }>) => Promise<{
+    summary: {
+      totalSelected: number;
+      successCount: number;
+      failedCount: number;
+      duplicateCount: number;
+      totalAmount: number;
+    };
+    generatedInvoices: InvoiceRegister[];
+    failures: Array<{ propertyId: string; flatNo: string; reason: string }>;
+    duplicates: Array<{ propertyId: string; flatNo: string; reason: string }>;
+  }>;
+  fetchElectricityPreviousReadings: () => Promise<Record<string, ElectricityReadingSnapshot>>;
 
   submitResidentPayment: (params: {
     invoiceIds: string[];
@@ -319,6 +369,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
   const [ownerships, setOwnerships] = useState<OwnershipHistory[]>(() => (initialModules.ownershipHistory?.data || []) as OwnershipHistory[]);
   const [tenants, setTenants] = useState<TenantMaster[]>(() => (initialModules.tenants?.data || []) as TenantMaster[]);
   const [rates, setRates] = useState<RateMaster[]>(() => (initialModules.rates?.data || []) as RateMaster[]);
+  const [ratePropertyMappings, setRatePropertyMappings] = useState<RatePropertyMapping[]>(() => (initialModules.ratePropertyMapping?.data || []) as RatePropertyMapping[]);
   const [invoices, setInvoices] = useState<InvoiceRegister[]>(() => (initialModules.invoices?.data || []) as InvoiceRegister[]);
   const [receipts, setReceipts] = useState<FundInflowRegister[]>(() => (initialModules.receipts?.data || []) as FundInflowRegister[]);
   const [billAllocations, setBillAllocations] = useState<BillWiseDetails[]>(() => (initialModules.billWiseDetails?.data || []) as BillWiseDetails[]);
@@ -488,12 +539,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     // Only retry writes whose backend handlers persist requestId in the operation
     // ledger. Reusing the same ID makes an ambiguous network retry idempotent.
     const idempotentActions = new Set([
-      'createRecord','updateRecord','cancelRecord','generateInvoice','cancelInvoice',
+      'createRecord','updateRecord','cancelRecord','generateInvoice','generateInvoicesBatch','cancelInvoice',
       'submitPayment','confirmPayment','rejectPayment','allocatePayment','createExpense',
       'approveExpense','markExpensePaid','cancelExpense',
       'postOpeningBalances','finalizeYearEndClosing'
     ]);
-    const readActions = new Set(['getModuleData','getMyPermissions','getDashboardData','getRoleDashboardData','getDashboardSummary','getReports','getFundBalanceSummary','getYearEndClosingPreview','listReportSnapshots']);
+    const readActions = new Set(['getModuleData','getMyPermissions','getDashboardData','getRoleDashboardData','getDashboardSummary','getReports','getFundBalanceSummary','getYearEndClosingPreview','listReportSnapshots','getElectricityPreviousReadings']);
     const heavyReadActions = new Set(['getDashboardSummary','getRoleDashboardData','getDashboardData','getReports','getFundBalanceSummary','getYearEndClosingPreview']);
     const requestTimeoutMs = action === 'uploadPrivateFile' ? 60000 : heavyReadActions.has(action) ? 45000 : 30000;
     try {
@@ -523,7 +574,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
           moduleDataCache.current.clear();
           invalidateScopedSnapshotModules(scopeKey);
           clearPeriodPageCache();
-          if (['generateInvoice', 'cancelInvoice', 'submitPayment', 'confirmPayment', 'rejectPayment', 'allocatePayment', 'createExpense', 'approveExpense', 'markExpensePaid', 'cancelExpense'].includes(action)) {
+          if (['generateInvoice', 'generateInvoicesBatch', 'cancelInvoice', 'submitPayment', 'confirmPayment', 'rejectPayment', 'allocatePayment', 'createExpense', 'approveExpense', 'markExpensePaid', 'cancelExpense'].includes(action)) {
             setPeriodDataRevision((v) => v + 1);
           }
         }
@@ -601,6 +652,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         case 'ownershipHistory': setOwnerships(normalizedRows as OwnershipHistory[]); break;
         case 'tenants': setTenants(normalizedRows as TenantMaster[]); break;
         case 'rates': setRates(normalizedRows as RateMaster[]); break;
+        case 'ratePropertyMapping': setRatePropertyMappings(normalizedRows as RatePropertyMapping[]); break;
         case 'invoices': setInvoices(normalizedRows as InvoiceRegister[]); break;
         case 'receipts': setReceipts(normalizedRows as FundInflowRegister[]); break;
         case 'billWiseDetails': setBillAllocations(normalizedRows as BillWiseDetails[]); break;
@@ -1541,14 +1593,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
 
   // Generate invoice on the server; UI state changes only after server confirmation.
   const generateInvoice = async (params: {
-    propertyId: string; rateId: string; billPeriodFrom: string; billPeriodTo: string; dueDate: string;
-    lateFee?: number; discount?: number; adjustment?: number; remarks?: string;
+    propertyId: string; rateId: string; billingDate?: string; billPeriodFrom: string; billPeriodTo: string; dueDate: string;
+    lateFee?: number; discount?: number; adjustment?: number; invoiceDescription?: string; remarks?: string; quantity?: number;
+    electricityMeterReading?: number; electricityMeterReadingDate?: string; previousMeterReading?: number;
+    meterResetApproved?: boolean; meterResetReason?: string;
   }): Promise<InvoiceRegister> => {
     const result: any = await apiCall('generateInvoice', { ...params });
-    const invoice = result.data?.invoice as InvoiceRegister | undefined;
+    const rawInvoice = result.data?.invoice;
+    const invoice = rawInvoice ? (normalizeModuleRows([rawInvoice])[0] as InvoiceRegister) : undefined;
     if (!invoice) throw new Error('The server did not return the generated invoice. Refresh the invoice register before retrying.');
     setInvoices(prev => [invoice, ...prev.filter(x => x.InvoiceID !== invoice.InvoiceID)]);
     return invoice;
+  };
+
+  const generateInvoicesBatch = async (items: Array<{
+    propertyId: string; flatNo?: string; rateId: string; billingDate?: string; billPeriodFrom: string; billPeriodTo: string; dueDate: string;
+    lateFee?: number; discount?: number; adjustment?: number; invoiceDescription?: string; remarks?: string; quantity?: number;
+    electricityMeterReading?: number; electricityMeterReadingDate?: string; previousMeterReading?: number;
+    meterResetApproved?: boolean; meterResetReason?: string;
+  }>) => {
+    const result: any = await apiCall('generateInvoicesBatch', { items });
+    const rawGenerated = Array.isArray(result.data?.generatedInvoices) ? result.data.generatedInvoices : [];
+    const generatedInvoices = normalizeModuleRows(rawGenerated) as InvoiceRegister[];
+    if (generatedInvoices.length > 0) {
+      const seen = new Set(generatedInvoices.map((inv) => inv.InvoiceID));
+      setInvoices((prev) => [...generatedInvoices, ...prev.filter((x) => !seen.has(x.InvoiceID))]);
+    }
+    return {
+      summary: result.data?.summary || {
+        totalSelected: items.length,
+        successCount: generatedInvoices.length,
+        failedCount: 0,
+        duplicateCount: 0,
+        totalAmount: generatedInvoices.reduce((s, inv) => s + toInvoiceAmount(inv.Net_Charge_Amount), 0),
+      },
+      generatedInvoices,
+      failures: Array.isArray(result.data?.failures) ? result.data.failures : [],
+      duplicates: Array.isArray(result.data?.duplicates) ? result.data.duplicates : [],
+    };
+  };
+
+  const fetchElectricityPreviousReadings = async (): Promise<Record<string, ElectricityReadingSnapshot>> => {
+    let saved: any = {};
+    try { saved = JSON.parse(localStorage.getItem('abasSathiSession') || '{}'); } catch {}
+    const baseUrl = googleConfig.appsScriptWebAppUrl.trim();
+    if (!saved.token || !baseUrl) {
+      return extractLatestElectricityReadingsFromInvoices(invoices);
+    }
+    const result: any = await apiCall('getElectricityPreviousReadings');
+    const rawMap = result?.data && typeof result.data === 'object' ? result.data : {};
+    const out: Record<string, ElectricityReadingSnapshot> = {};
+    Object.entries(rawMap).forEach(([k, val]: [string, any]) => {
+      if (!val || typeof val !== 'object') return;
+      out[String(k).toUpperCase()] = {
+        propertyId: String(val.propertyId || ''),
+        ownershipId: String(val.ownershipId || ''),
+        reading: Number(val.reading || 0),
+        readingDate: String(val.readingDate || ''),
+        invoiceNumber: String(val.invoiceNumber || ''),
+        billPeriodTo: String(val.billPeriodTo || ''),
+        billingDate: String(val.billingDate || ''),
+      };
+    });
+    return out;
   };
 
   // Submit resident payment to the server. No local receipt is created before confirmation.
@@ -1769,6 +1876,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         ownerships,
         tenants,
         rates,
+        ratePropertyMappings,
         invoices,
         receipts,
         billAllocations,
@@ -1799,6 +1907,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         previewVoucher,
         setPreviewVoucher,
         generateInvoice,
+        generateInvoicesBatch,
+        fetchElectricityPreviousReadings,
         cancelInvoice,
         submitResidentPayment,
         confirmAndAllocatePayment,

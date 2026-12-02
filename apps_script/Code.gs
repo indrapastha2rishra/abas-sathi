@@ -128,6 +128,8 @@ function doPost(e) {
       case "rejectPayment": return rejectPayment_(session,body);
       case "allocatePayment": return allocatePayment_(session,body);
       case "generateInvoice": return generateInvoice_(session,body);
+      case "generateInvoicesBatch": return generateInvoicesBatch_(session,body);
+      case "getElectricityPreviousReadings": return getElectricityPreviousReadings_(session,body);
       case "cancelInvoice": return cancelInvoice_(session,body);
       case "createExpense": return createExpense_(session,body);
       case "approveExpense": return approveExpense_(session,body);
@@ -2742,7 +2744,7 @@ const CRUD_MODULES = {
   accountHeads:{sheet:"Account Head Master",id:"Account_ID",roles:["Admin","Accountant"],resident:false},
   rolePermissions:{sheet:"Role_Permission",id:"Permission_ID",roles:["Admin"],resident:false}
 };
-const FINANCE_ROLES={invoice:["Admin"],paymentSubmit:["Admin","Accountant","Resident"],paymentVerify:["Admin","Accountant"],expenseCreate:["Admin","Accountant"],expenseApprove:["Admin","Committee"],expensePay:["Admin","Accountant"]};
+const FINANCE_ROLES={invoice:["Admin","Accountant"],paymentSubmit:["Admin","Accountant","Resident"],paymentVerify:["Admin","Accountant"],expenseCreate:["Admin","Accountant"],expenseApprove:["Admin","Committee"],expensePay:["Admin","Accountant"]};
 
 function societySheet_(session,name){
   const ss=SpreadsheetApp.openById(session.databaseId);
@@ -2929,20 +2931,317 @@ function cancelRecord_(session,body){
     writeOperation_(ledger,id,"cancelRecord",recordId,"STARTED",{});const patch={};patch[statusKey]=target?target[1]:"Cancelled";
     if(mod==="ownershipHistory")patch.Ownership_End_Date=new Date();if(h.includes("Cancellation_Reason"))patch.Cancellation_Reason=reason;if(h.includes("Cancelled_By"))patch.Cancelled_By=session.userId;if(h.includes("Cancelled_At"))patch.Cancelled_At=new Date();updateByHeaders_(sh,found.row,patch,[cfg.id,"Created_By","Created_At"]);auditEvent_(session,"CANCEL",cfg.sheet,recordId,reason,objectFromRow_(found.headers,found.values),patch);writeOperation_(ledger,id,"cancelRecord",recordId,"DONE",{recordId});bumpDashboardCacheVersion_(session.societyCode);return json_({status:"success",data:{recordId}});}finally{lock.releaseLock();}
 }
+function isElectricityPurpose_(purpose){
+  return /electric/i.test(String(purpose||"").trim());
+}
+function nextInvoiceSeed_(sh, year){
+  const headers=headerMap_(sh),col=headers.indexOf("Invoice_Number"),prefix="INV-"+year+"-";
+  let max=0;
+  if(col>=0&&sh.getLastRow()>1){
+    const vals=sh.getRange(2,col+1,sh.getLastRow()-1,1).getDisplayValues();
+    vals.forEach(r=>{
+      const v=String(r[0]||"").trim();
+      if(v.indexOf(prefix)===0){
+        const n=parseInt(v.slice(prefix.length),10);
+        if(Number.isFinite(n))max=Math.max(max,n);
+      }
+    });
+  }
+  return Math.max(max, Math.max(0, sh.getLastRow()-1));
+}
+function findLatestElectricityReading_(invoiceRows, propertyId, ownershipId){
+  const norm=v=>String(v==null?"":v).trim().toUpperCase();
+  const propKey=norm(propertyId),ownKey=norm(ownershipId);
+  if(!propKey||!ownKey)return null;
+  const candidates=(invoiceRows||[]).filter(x=>{
+    if(String(x.Invoice_Status||"").trim().toLowerCase()==="cancelled")return false;
+    if(!isElectricityPurpose_(x.Purpose))return false;
+    if(norm(rowField_(x,["PropertyID","Property_ID","Property ID"]))!==propKey)return false;
+    if(norm(rowField_(x,["Ownership_ID","OwnershipID","Ownership ID"]))!==ownKey)return false;
+    const raw=rowField_(x,["Electricity_Meter_Reading","Electricity Meter Reading"]);
+    return raw!==""&&raw!==null&&raw!==undefined&&isFinite(Number(raw));
+  });
+  if(!candidates.length)return null;
+  candidates.sort((a,b)=>{
+    const ad=fundDateKey_(rowField_(a,["Electricity_Meter_Reading_Date","Electricity Meter Reading Date"]))||"";
+    const bd=fundDateKey_(rowField_(b,["Electricity_Meter_Reading_Date","Electricity Meter Reading Date"]))||"";
+    if(ad!==bd)return bd.localeCompare(ad);
+    const apt=fundDateKey_(a.Bill_Period_To)||"";
+    const bpt=fundDateKey_(b.Bill_Period_To)||"";
+    if(apt!==bpt)return bpt.localeCompare(apt);
+    const abd=fundDateKey_(a.Billing_Date)||"";
+    const bbd=fundDateKey_(b.Billing_Date)||"";
+    if(abd!==bbd)return bbd.localeCompare(abd);
+    return String(b.Created_At||"").localeCompare(String(a.Created_At||""));
+  });
+  const latest=candidates[0];
+  return {
+    propertyId:String(rowField_(latest,["PropertyID","Property_ID","Property ID"])||"").trim(),
+    ownershipId:String(rowField_(latest,["Ownership_ID","OwnershipID","Ownership ID"])||"").trim(),
+    reading:Math.round(Number(rowField_(latest,["Electricity_Meter_Reading","Electricity Meter Reading"]))*100)/100,
+    readingDate:fundDateKey_(rowField_(latest,["Electricity_Meter_Reading_Date","Electricity Meter Reading Date"]))||fundDateKey_(latest.Bill_Period_To)||"",
+    invoiceNumber:String(latest.Invoice_Number||latest.InvoiceID||"").trim(),
+    billPeriodTo:fundDateKey_(latest.Bill_Period_To)||""
+  };
+}
+function getElectricityPreviousReadings_(session){
+  requireRole_(session,FINANCE_ROLES.invoice);
+  requirePermission_(session,"Maintenance & Invoices","Can_View");
+  const {sh}=societySheet_(session,"Invoice_Register");
+  const invoiceRows=sheetObjects_(sh);
+  const norm=v=>String(v==null?"":v).trim().toUpperCase();
+  const seen={};
+  invoiceRows.forEach(inv=>{
+    const prop=String(rowField_(inv,["PropertyID","Property_ID","Property ID"])||"").trim();
+    const own=String(rowField_(inv,["Ownership_ID","OwnershipID","Ownership ID"])||"").trim();
+    if(!prop||!own)return;
+    const key=norm(prop)+"|"+norm(own);
+    if(seen[key])return;
+    const latest=findLatestElectricityReading_(invoiceRows,prop,own);
+    if(latest)seen[key]=latest;
+  });
+  return json_({status:"success",data:seen});
+}
+function processSingleInvoiceItem_(ctx, session, item, invoiceNo){
+  const norm=v=>String(v==null?"":v).trim().toUpperCase();
+  const propertyId=cleanText_(item.propertyId,80),rateId=cleanText_(item.rateId,80);
+  if(!propertyId||!rateId){const err=new Error("Property and Rate are required.");err.isDuplicate=false;throw err;}
+  const prop=ctx.props.find(x=>norm(x.PropertyID)===norm(propertyId)&&String(x.Property_Status||"Active").trim().toLowerCase()==="active");
+  if(!prop)throw new Error("Active property not found.");
+  const from=String(item.billPeriodFrom||"").slice(0,10),to=String(item.billPeriodTo||"").slice(0,10),dueDate=String(item.dueDate||"").slice(0,10);
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(from)||!/^\d{4}-\d{2}-\d{2}$/.test(to)||from>to||!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)||dueDate<from){
+    throw new Error("Invalid billing period or due date.");
+  }
+  const billingDateRaw=String(item.billingDate||"").trim();
+  const billingDate=billingDateRaw?(/^\d{4}-\d{2}-\d{2}$/.test(billingDateRaw.slice(0,10))?billingDateRaw.slice(0,10):null):null;
+  if(billingDateRaw&&!billingDate)throw new Error("Invalid billing date format.");
+  const billingDateVal=billingDate||new Date();
+  const candidates=ctx.ownerships.filter(x=>norm(x.PropertyID)===norm(propertyId)&&(!x.Ownership_Start_Date||String(x.Ownership_Start_Date).slice(0,10)<=from)&&(!x.Ownership_End_Date||String(x.Ownership_End_Date).slice(0,10)>=to));
+  if(candidates.length!==1)throw new Error(candidates.length?"Billing period overlaps multiple/joint ownership rows. Split the period or resolve ownership mapping before invoicing.":"No single ownership record covers the full billing period. Split the billing period at the ownership transfer date.");
+  const own=candidates[0];
+  const owner=ctx.owners.find(x=>norm(x.OwnerID)===norm(own.OwnerID));
+  if(owner&&owner.Owner_Status&&String(owner.Owner_Status).trim().toLowerCase()!=="active")throw new Error("Linked owner account is inactive.");
+  const rate=ctx.rates.find(x=>norm(x.RateID)===norm(rateId)&&String(x.Status||x.Rate_Status||"").trim().toLowerCase()==="active");
+  if(!rate)throw new Error("Active rate not found.");
+  if(String(rate.Applicable_To||"All Properties")!=="All Properties"&&String(rate.Applicable_To)!=="All"&&norm(rate.Applicable_To)!==norm(propertyId)){
+    if(!ctx.mappings.some(m=>norm(m.RateID)===norm(rateId)&&norm(m.PropertyID)===norm(propertyId)&&String(m.Status||"Active").trim().toLowerCase()==="active"&&(!m.Effective_From||String(m.Effective_From).slice(0,10)<=from)&&(!m.Effective_To||String(m.Effective_To).slice(0,10)>=from))){
+      throw new Error("This rate is not mapped to the selected property for the billing period.");
+    }
+  }
+  const rateEffFrom=String(rate.Effective_From||"").slice(0,10),rateEffTo=String(rate.Effective_To||"").slice(0,10);
+  if((rateEffFrom&&rateEffFrom>from)||(rateEffTo&&rateEffTo<from))throw new Error("Rate is not effective for the billing period.");
+  const purposeStr=String(rate.Purpose||"Maintenance").trim();
+  const dup=ctx.existingInvoices.some(x=>norm(x.PropertyID)===norm(propertyId)&&norm(x.Ownership_ID)===norm(own.Ownership_ID)&&String(x.Bill_Period_From||"").slice(0,10)===from&&String(x.Bill_Period_To||"").slice(0,10)===to&&String(x.Invoice_Status||"").trim().toLowerCase()!=="cancelled"&&(norm(x.RateID)===norm(rateId)||String(x.Purpose||"").trim().toLowerCase()===purposeStr.toLowerCase()));
+  if(dup){const err=new Error("An invoice already exists for this property, ownership, purpose and billing period.");err.isDuplicate=true;throw err;}
+
+  const isElectric=isElectricityPurpose_(purposeStr);
+  const basis=String(rate.Area_Basis||"None").trim();
+  const areaAliases=(basis==="Super_Built-up_Area"||basis==="Super_Built_up_Area"||basis==="Super Built-up Area")
+    ? [basis,"Super_Built_up_Area","Super_Built-up_Area","Super Built-up Area","Total_Area"]
+    : (basis==="Structural_Area"||basis==="Structural Area")
+    ? [basis,"Structural_Area","Structural Area"]
+    : (basis==="Carpet_Area"||basis==="Carpet Area")
+    ? [basis,"Carpet_Area","Carpet Area"]
+    : (basis==="Allocated_Common_Area"||basis==="Allocated Common Area")
+    ? [basis,"Allocated_Common_Area","Allocated Common Area"]
+    : [basis];
+  let area=Number(rowField_(prop,areaAliases)||0);
+  let quantity=Number(item.quantity!=null?item.quantity:1);
+  const unitRate=Number(rate.Rate_Per_SqFt_Unit||rate.Rate||0);
+  let method=String(rate.Calculation_Method||"Fixed Amount");
+  if(!isFinite(unitRate)||unitRate<=0)throw new Error("Rate must be a positive valid number.");
+  let charge=0;
+  let meterReadingVal="";
+  let meterReadingDateVal="";
+  let defaultDesc=purposeStr+" for Flat "+String(prop.Flat_No||"")+" ("+from+" to "+to+")";
+  let resetRemark="";
+
+  if(isElectric){
+    const rawCurr=item.electricityMeterReading;
+    const rawReadDate=String(item.electricityMeterReadingDate||"").slice(0,10);
+    if(rawCurr===""||rawCurr===null||rawCurr===undefined||!isFinite(Number(rawCurr))||Number(rawCurr)<0){
+      throw new Error("Valid non-negative Current Electricity Meter Reading is required.");
+    }
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(rawReadDate)){
+      throw new Error("Valid Electricity Meter Reading Date (YYYY-MM-DD) is required.");
+    }
+    const currReading=Math.round(Number(rawCurr)*100)/100;
+    const prevRecord=findLatestElectricityReading_(ctx.existingInvoices,propertyId,own.Ownership_ID);
+    const meterResetApproved=Boolean(item.meterResetApproved);
+    const meterResetReason=cleanText_(item.meterResetReason,200);
+    if(meterResetApproved){
+      if(session.role!=="Admin")throw new Error("Only Admin can approve meter reset or reading correction.");
+      if(!meterResetReason)throw new Error("Meter Reset / Correction reason is required.");
+      resetRemark="Meter Reset/Correction: "+meterResetReason;
+    }
+    let prevReading;
+    if(prevRecord&&!meterResetApproved){
+      prevReading=prevRecord.reading;
+    }else{
+      const rawPrev=item.previousMeterReading;
+      if(rawPrev===""||rawPrev===null||rawPrev===undefined||!isFinite(Number(rawPrev))||Number(rawPrev)<0){
+        throw new Error("Opening / previous meter reading is required when no previous Electricity invoice exists for this ownership.");
+      }
+      prevReading=Math.round(Number(rawPrev)*100)/100;
+    }
+    if(prevRecord&&prevRecord.readingDate&&!meterResetApproved&&rawReadDate<prevRecord.readingDate){
+      throw new Error("Meter Reading Date cannot be earlier than the previous Electricity invoice reading date ("+prevRecord.readingDate+").");
+    }
+    if(!meterResetApproved&&currReading<prevReading){
+      throw new Error("Current meter reading ("+currReading+") cannot be lower than previous reading ("+prevReading+") unless Admin enables Meter Reset.");
+    }
+    const units=(meterResetApproved&&currReading<prevReading)?currReading:Math.round((currReading-prevReading)*100)/100;
+    quantity=units;
+    area=units;
+    method="Quantity × Rate";
+    charge=Math.round(units*unitRate*100)/100;
+    meterReadingVal=currReading;
+    meterReadingDateVal=rawReadDate;
+    defaultDesc="Electricity (Prev: "+prevReading+", Curr: "+currReading+", Units: "+units+" @ ₹"+unitRate+"/Unit) for Flat "+String(prop.Flat_No||"")+" ("+from+" to "+to+")";
+  }else{
+    if(!isFinite(quantity)||quantity<=0)throw new Error("Quantity must be a positive valid number.");
+    if((method==="Area × Rate"||method==="Area x Rate")&&(!isFinite(area)||area<=0))throw new Error("The selected property does not have the required chargeable area.");
+    if(method==="Area × Rate"||method==="Area x Rate")charge=area*unitRate;
+    else if(method==="Quantity × Rate"||method==="Quantity x Rate")charge=quantity*unitRate;
+    else charge=unitRate;
+  }
+
+  const late=Number(item.lateFee||0),discount=Number(item.discount||0),adjust=Number(item.adjustment||0);
+  if(![late,discount,adjust].every(isFinite)||late<0||discount<0)throw new Error("Late fee and discount must be valid non-negative amounts.");
+  charge=Math.round(charge*100)/100;
+  const net=Math.round((charge+late-discount+adjust)*100)/100;
+  if(net<0)throw new Error("Net invoice amount cannot be negative.");
+
+  const invoiceId="INV-ID-"+randomHex_(8).toUpperCase();
+  const customDesc=cleanText_(item.invoiceDescription,300);
+  const userRemarks=cleanText_(item.remarks,300);
+  const combinedRemarks=[userRemarks,resetRemark].filter(Boolean).join(" | ");
+  const record={
+    InvoiceID:invoiceId,
+    Invoice_Number:invoiceNo,
+    Billing_Date:billingDateVal,
+    Bill_Period_From:from,
+    Bill_Period_To:to,
+    Due_Date:dueDate,
+    Ownership_ID:own.Ownership_ID,
+    PropertyID:prop.PropertyID,
+    OwnerID:own.OwnerID,
+    Purpose:purposeStr,
+    Flat_Number:prop.Flat_No,
+    Owner_Name:owner?owner.Owner_Name:"",
+    RateID:rate.RateID,
+    Rate_Per_SqFt_Unit:unitRate,
+    Area_Basis:basis,
+    Area_SqFt:area,
+    Quantity:quantity,
+    Charge_Amount:charge,
+    Late_Fee:Math.round(late*100)/100,
+    Discount_Amount:Math.round(discount*100)/100,
+    Adjustment_Amount:Math.round(adjust*100)/100,
+    Net_Charge_Amount:net,
+    Paid_Amount:0,
+    Outstanding_Amount:net,
+    Calculation_Method:method,
+    Unit_Of_Measure:isElectric?"Unit":((method==="Area × Rate"||method==="Area x Rate")?"Sq.Ft.":"Unit"),
+    Invoice_Description:customDesc||defaultDesc,
+    File_Reference:"",
+    Invoice_Status:"Unpaid",
+    Created_By:session.userId,
+    Created_At:new Date(),
+    Approved_By:session.userId,
+    Approved_At:new Date(),
+    Cancelled_At:"",
+    Cancelled_By:"",
+    Cancellation_Reason:"",
+    Rate_Effective_Date:rate.Effective_From,
+    Remarks:combinedRemarks,
+    Electricity_Meter_Reading:meterReadingVal,
+    Electricity_Meter_Reading_Date:meterReadingDateVal
+  };
+  return {record,net,prop,own,rate};
+}
 function generateInvoice_(session,body){
   requireRole_(session,FINANCE_ROLES.invoice);requirePermission_(session,"Maintenance & Invoices","Can_Create");const opId=requireOperationId_(body),propertyId=cleanText_(body.propertyId,80),rateId=cleanText_(body.rateId,80);if(!propertyId||!rateId)throw new Error("Property and Rate are required.");
   const lock=LockService.getScriptLock();lock.waitLock(20000);try{const {ss,sh}=societySheet_(session,"Invoice_Register"),ledger=operationLedger_(ss),prior=findOperation_(ledger,opId);if(prior&&prior.status==="DONE")return json_({status:"success",duplicate:true,data:JSON.parse(prior.result)});if(prior)throw new Error("A previous invoice generation is incomplete; reconcile it before retrying.");
-    const props=sheetObjects_(societySheet_(session,"Property Master").sh),prop=props.find(x=>String(x.PropertyID)===propertyId&&String(x.Property_Status||"Active")==="Active");if(!prop)throw new Error("Active property not found.");
-    const from=String(body.billPeriodFrom||""),to=String(body.billPeriodTo||""),date=from;if(!/^\d{4}-\d{2}-\d{2}$/.test(from)||!/^\d{4}-\d{2}-\d{2}$/.test(to)||from>to||!/^\d{4}-\d{2}-\d{2}$/.test(String(body.dueDate||""))||String(body.dueDate)<from)throw new Error("Invalid billing period or due date.");
-    const ownerships=sheetObjects_(societySheet_(session,"Ownership History").sh),candidates=ownerships.filter(x=>String(x.PropertyID)===propertyId&&(!x.Ownership_Start_Date||String(x.Ownership_Start_Date).slice(0,10)<=from)&&(!x.Ownership_End_Date||String(x.Ownership_End_Date).slice(0,10)>=to));if(candidates.length!==1)throw new Error(candidates.length?"Billing period overlaps multiple/joint ownership rows. Split the period or resolve ownership mapping before invoicing.":"No single ownership record covers the full billing period. Split the billing period at the ownership transfer date.");const own=candidates[0];
-    const existingInvoices=sheetObjects_(sh);if(existingInvoices.some(x=>String(x.PropertyID)===propertyId&&String(x.RateID)===rateId&&String(x.Bill_Period_From)===from&&String(x.Bill_Period_To)===to&&String(x.Ownership_ID)===String(own.Ownership_ID)&&String(x.Invoice_Status)!=="Cancelled"))throw new Error("An invoice already exists for this property, ownership, rate and billing period.");
-    const rates=sheetObjects_(societySheet_(session,"Rate Master").sh),rate=rates.find(x=>String(x.RateID)===rateId&&String(x.Status||x.Rate_Status)==="Active");if(!rate)throw new Error("Active rate not found.");if(String(rate.Applicable_To||"All Properties")!=="All Properties"&&String(rate.Applicable_To)!=="All"){const mappings=sheetObjects_(societySheet_(session,"Rate Property Mapping").sh);if(!mappings.some(m=>String(m.RateID)===rateId&&String(m.PropertyID)===propertyId&&String(m.Status||"Active")==="Active"&&(!m.Effective_From||String(m.Effective_From).slice(0,10)<=from)&&(!m.Effective_To||String(m.Effective_To).slice(0,10)>=from)))throw new Error("This rate is not mapped to the selected property for the billing period.");}
-    if(String(rate.Effective_From||"")>date||(rate.Effective_To&&String(rate.Effective_To).slice(0,10)<date))throw new Error("Rate is not effective for the billing period.");
-    const basis=String(rate.Area_Basis||"None"),area=Number(prop[basis]||0),quantity=Number(body.quantity||1),unitRate=Number(rate.Rate_Per_SqFt_Unit||rate.Rate||0);let charge=0;const method=String(rate.Calculation_Method||"Fixed Amount");if(!isFinite(unitRate)||unitRate<=0||!isFinite(quantity)||quantity<=0)throw new Error("Rate and quantity must be positive valid numbers.");if((method==="Area × Rate"||method==="Area x Rate")&&(!isFinite(area)||area<=0))throw new Error("The selected property does not have the required chargeable area.");if(method==="Area × Rate"||method==="Area x Rate")charge=area*unitRate;else if(method==="Quantity × Rate"||method==="Quantity x Rate")charge=quantity*unitRate;else charge=unitRate;
-    const late=Number(body.lateFee||0),discount=Number(body.discount||0),adjust=Number(body.adjustment||0);if(![late,discount,adjust].every(isFinite)||late<0||discount<0)throw new Error("Late fee and discount must be valid non-negative amounts.");charge=Math.round(charge*100)/100;const net=Math.round((charge+late-discount+adjust)*100)/100;if(net<0)throw new Error("Net invoice amount cannot be negative.");
-    const invoiceId="INV-ID-"+randomHex_(8).toUpperCase(),invoiceNo="INV-"+new Date().getFullYear()+"-"+String(sh.getLastRow()).padStart(4,"0");const owner=sheetObjects_(societySheet_(session,"Owner Master").sh).find(x=>String(x.OwnerID)===String(own.OwnerID));
-    const record={InvoiceID:invoiceId,Invoice_Number:invoiceNo,Billing_Date:new Date(),Bill_Period_From:from,Bill_Period_To:to,Due_Date:cleanText_(body.dueDate,20),Ownership_ID:own.Ownership_ID,PropertyID:propertyId,OwnerID:own.OwnerID,Purpose:rate.Purpose,Flat_Number:prop.Flat_No,Owner_Name:owner?owner.Owner_Name:"",RateID:rateId,Rate_Per_SqFt_Unit:unitRate,Area_Basis:basis,Area_SqFt:area,Quantity:quantity,Charge_Amount:charge,Late_Fee:late,Discount_Amount:discount,Adjustment_Amount:adjust,Net_Charge_Amount:net,Paid_Amount:0,Outstanding_Amount:net,Calculation_Method:method,Unit_Of_Measure:(method==="Area × Rate"||method==="Area x Rate")?"Sq.Ft.":"Unit",Invoice_Description:String(rate.Purpose||"Charge")+" for Flat "+String(prop.Flat_No||"")+" ("+from+" to "+to+")",File_Reference:"",Invoice_Status:"Unpaid",Created_By:session.userId,Created_At:new Date(),Approved_By:session.userId,Approved_At:new Date(),Cancelled_At:"",Cancelled_By:"",Cancellation_Reason:"",Rate_Effective_Date:rate.Effective_From,Remarks:cleanText_(body.remarks,300)};
-    writeOperation_(ledger,opId,"generateInvoice",invoiceId,"STARTED",{});appendByHeaders_(sh,record);postJournalEntry_(ss,"Invoice",invoiceId,new Date(),[{accountName:"Accounts Receivable",accountType:"Asset",debit:net,credit:0,propertyId,ownershipId:own.Ownership_ID,narration:"Invoice "+invoiceNo},{accountName:String(rate.Purpose||"Maintenance")+" Income",accountType:"Income",debit:0,credit:net,propertyId,ownershipId:own.Ownership_ID,narration:"Invoice "+invoiceNo}],session);auditEvent_(session,"CREATE","Invoice_Register",invoiceId,"Invoice generated; Net amount="+net,"",record);writeOperation_(ledger,opId,"generateInvoice",invoiceId,"DONE",{invoiceId,invoiceNo,net});bumpDashboardCacheVersion_(session.societyCode);return json_({status:"success",data:{invoiceId,invoiceNo,net,invoice:record}});
+    const year=new Date().getFullYear(),seed=nextInvoiceSeed_(sh,year),invoiceNo="INV-"+year+"-"+String(seed+1).padStart(4,"0");
+    const mapSh=ss.getSheetByName("Rate Property Mapping");
+    const ctx={
+      props:sheetObjects_(societySheet_(session,"Property Master").sh),
+      ownerships:sheetObjects_(societySheet_(session,"Ownership History").sh),
+      owners:sheetObjects_(societySheet_(session,"Owner Master").sh),
+      rates:sheetObjects_(societySheet_(session,"Rate Master").sh),
+      mappings:mapSh?sheetObjects_(mapSh):[],
+      existingInvoices:sheetObjects_(sh)
+    };
+    const built=processSingleInvoiceItem_(ctx,session,body,invoiceNo);
+    const record=built.record,net=built.net,own=built.own,rate=built.rate;
+    writeOperation_(ledger,opId,"generateInvoice",record.InvoiceID,"STARTED",{});
+    appendByHeaders_(sh,record);
+    postJournalEntry_(ss,"Invoice",record.InvoiceID,new Date(),[{accountName:"Accounts Receivable",accountType:"Asset",debit:net,credit:0,propertyId:record.PropertyID,ownershipId:own.Ownership_ID,narration:"Invoice "+invoiceNo},{accountName:String(rate.Purpose||"Maintenance")+" Income",accountType:"Income",debit:0,credit:net,propertyId:record.PropertyID,ownershipId:own.Ownership_ID,narration:"Invoice "+invoiceNo}],session);
+    auditEvent_(session,"CREATE","Invoice_Register",record.InvoiceID,"Invoice generated; Net amount="+net,"",record);
+    writeOperation_(ledger,opId,"generateInvoice",record.InvoiceID,"DONE",{invoiceId:record.InvoiceID,invoiceNo,net,invoice:record});
+    bumpDashboardCacheVersion_(session.societyCode);
+    return json_({status:"success",data:{invoiceId:record.InvoiceID,invoiceNo,net,invoice:record}});
+  }finally{lock.releaseLock();}
+}
+function generateInvoicesBatch_(session,body){
+  requireRole_(session,FINANCE_ROLES.invoice);requirePermission_(session,"Maintenance & Invoices","Can_Create");
+  const opId=requireOperationId_(body);
+  const items=Array.isArray(body.items)?body.items:[];
+  if(!items.length)throw new Error("Select at least one property to generate invoices.");
+  if(items.length>250)throw new Error("Maximum 250 properties can be processed in a single batch.");
+  const lock=LockService.getScriptLock();lock.waitLock(30000);
+  try{
+    const {ss,sh}=societySheet_(session,"Invoice_Register"),ledger=operationLedger_(ss),prior=findOperation_(ledger,opId);
+    if(prior&&prior.status==="DONE")return json_({status:"success",duplicate:true,data:JSON.parse(prior.result)});
+    if(prior)throw new Error("A previous batch invoice generation is incomplete; reconcile it before retrying.");
+    writeOperation_(ledger,opId,"generateInvoicesBatch","BATCH-"+opId.slice(0,12),"STARTED",{});
+    const mapSh=ss.getSheetByName("Rate Property Mapping");
+    const ctx={
+      props:sheetObjects_(societySheet_(session,"Property Master").sh),
+      ownerships:sheetObjects_(societySheet_(session,"Ownership History").sh),
+      owners:sheetObjects_(societySheet_(session,"Owner Master").sh),
+      rates:sheetObjects_(societySheet_(session,"Rate Master").sh),
+      mappings:mapSh?sheetObjects_(mapSh):[],
+      existingInvoices:sheetObjects_(sh)
+    };
+    const year=new Date().getFullYear();
+    let seq=nextInvoiceSeed_(sh,year);
+    const generatedInvoices=[],failures=[],duplicates=[];
+    let totalAmount=0;
+    const norm=v=>String(v==null?"":v).trim().toUpperCase();
+    items.forEach(item=>{
+      const flatLookup=ctx.props.find(p=>norm(p.PropertyID)===norm(item&&item.propertyId));
+      const flatNo=String((item&&item.flatNo)||(flatLookup&&flatLookup.Flat_No)||(item&&item.propertyId)||"").trim();
+      try{
+        const nextSeq=seq+1;
+        const invoiceNo="INV-"+year+"-"+String(nextSeq).padStart(4,"0");
+        const built=processSingleInvoiceItem_(ctx,session,item||{},invoiceNo);
+        seq=nextSeq;
+        appendByHeaders_(sh,built.record);
+        ctx.existingInvoices.push(built.record);
+        postJournalEntry_(ss,"Invoice",built.record.InvoiceID,new Date(),[{accountName:"Accounts Receivable",accountType:"Asset",debit:built.net,credit:0,propertyId:built.record.PropertyID,ownershipId:built.own.Ownership_ID,narration:"Invoice "+invoiceNo},{accountName:String(built.rate.Purpose||"Maintenance")+" Income",accountType:"Income",debit:0,credit:built.net,propertyId:built.record.PropertyID,ownershipId:built.own.Ownership_ID,narration:"Invoice "+invoiceNo}],session);
+        auditEvent_(session,"CREATE","Invoice_Register",built.record.InvoiceID,"Batch invoice generated; Net amount="+built.net,"",built.record);
+        generatedInvoices.push(built.record);
+        totalAmount=Math.round((totalAmount+built.net)*100)/100;
+      }catch(err){
+        const msg=safeError_(err);
+        const entry={propertyId:String(item&&item.propertyId||""),flatNo,reason:msg};
+        if(err&&err.isDuplicate)duplicates.push(entry);
+        else failures.push(entry);
+      }
+    });
+    const summary={
+      totalSelected:items.length,
+      successCount:generatedInvoices.length,
+      failedCount:failures.length,
+      duplicateCount:duplicates.length,
+      totalAmount:totalAmount
+    };
+    const payload={summary,generatedInvoices,failures,duplicates};
+    writeOperation_(ledger,opId,"generateInvoicesBatch","BATCH-"+opId.slice(0,12),"DONE",payload);
+    if(generatedInvoices.length>0)bumpDashboardCacheVersion_(session.societyCode);
+    return json_({status:"success",data:payload});
   }finally{lock.releaseLock();}
 }
 function cancelInvoice_(session,body){

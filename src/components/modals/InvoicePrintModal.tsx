@@ -22,6 +22,9 @@ import {
 } from '../../utils/whatsappHelpers';
 import { generateInvoicePdfFile } from '../../utils/pdfDocumentGenerator';
 import { resolveStrictOwnerDetails } from '../../utils/receiptPrintHelpers';
+import { isElectricityPurpose } from '../../utils/calculations';
+import { roundMoney } from '../../utils/invoiceOutstanding';
+import { toIsoDateOnly } from '../../utils/invoiceGenerationHelpers';
 
 function mergeByKey<T>(primary: T[], secondary: T[], keyFn: (item: T) => string): T[] {
   const map = new Map<string, T>();
@@ -151,6 +154,88 @@ export const InvoicePrintModal: React.FC = () => {
     [previewInvoice, owners, ownerships]
   );
 
+  const electricitySummary = useMemo(() => {
+    if (!previewInvoice) return null;
+    const rawReading = previewInvoice.Electricity_Meter_Reading;
+    const hasCurrentReading =
+      rawReading !== undefined &&
+      rawReading !== null &&
+      String(rawReading).trim() !== '' &&
+      Number.isFinite(Number(rawReading));
+    const isElectric = isElectricityPurpose(previewInvoice.Purpose) || hasCurrentReading;
+    if (!isElectric) return null;
+
+    const currentReading = hasCurrentReading ? roundMoney(Number(rawReading)) : null;
+    const rawQty = Number(previewInvoice.Quantity);
+    const rawArea = Number(previewInvoice.Area_SqFt);
+    const unitsConsumed =
+      Number.isFinite(rawQty) && (rawQty > 0 || (previewInvoice.Quantity !== undefined && previewInvoice.Quantity !== null && String(previewInvoice.Quantity).trim() !== ''))
+        ? roundMoney(rawQty)
+        : Number.isFinite(rawArea)
+        ? roundMoney(rawArea)
+        : null;
+
+    const targetProp = String(previewInvoice.PropertyID || '').trim().toUpperCase();
+    const targetOwn = String(previewInvoice.Ownership_ID || '').trim().toUpperCase();
+    const targetId = String(previewInvoice.InvoiceID || '').trim().toUpperCase();
+    const targetNo = String(previewInvoice.Invoice_Number || '').trim().toUpperCase();
+    const currKeyDate =
+      toIsoDateOnly(previewInvoice.Electricity_Meter_Reading_Date) ||
+      toIsoDateOnly(previewInvoice.Bill_Period_To) ||
+      toIsoDateOnly(previewInvoice.Billing_Date) ||
+      '9999-12-31';
+
+    const priorReadingInvoice = effectiveInvoices
+      .filter((inv) => {
+        if (String(inv.Invoice_Status || '').trim().toLowerCase() === 'cancelled') return false;
+        if (!isElectricityPurpose(inv.Purpose)) return false;
+        if (String(inv.PropertyID || '').trim().toUpperCase() !== targetProp) return false;
+        if (targetOwn && String(inv.Ownership_ID || '').trim().toUpperCase() !== targetOwn) return false;
+        const invId = String(inv.InvoiceID || '').trim().toUpperCase();
+        const invNo = String(inv.Invoice_Number || '').trim().toUpperCase();
+        if ((targetId && invId === targetId) || (targetNo && invNo === targetNo)) return false;
+        const val = inv.Electricity_Meter_Reading;
+        if (val === undefined || val === null || String(val).trim() === '' || !Number.isFinite(Number(val))) return false;
+        const d =
+          toIsoDateOnly(inv.Electricity_Meter_Reading_Date) ||
+          toIsoDateOnly(inv.Bill_Period_To) ||
+          toIsoDateOnly(inv.Billing_Date) ||
+          '';
+        return !d || d <= currKeyDate;
+      })
+      .sort((a, b) => {
+        const da =
+          toIsoDateOnly(a.Electricity_Meter_Reading_Date) ||
+          toIsoDateOnly(a.Bill_Period_To) ||
+          toIsoDateOnly(a.Billing_Date) ||
+          '';
+        const db =
+          toIsoDateOnly(b.Electricity_Meter_Reading_Date) ||
+          toIsoDateOnly(b.Bill_Period_To) ||
+          toIsoDateOnly(b.Billing_Date) ||
+          '';
+        if (da !== db) return db.localeCompare(da);
+        return String(b.Created_At || '').localeCompare(String(a.Created_At || ''));
+      })[0];
+
+    const previousReading = priorReadingInvoice
+      ? roundMoney(Number(priorReadingInvoice.Electricity_Meter_Reading))
+      : currentReading !== null && unitsConsumed !== null && currentReading >= unitsConsumed
+      ? roundMoney(currentReading - unitsConsumed)
+      : null;
+
+    return {
+      isElectric: true,
+      currentReading,
+      previousReading,
+      unitsConsumed,
+      readingDateDisplay: previewInvoice.Electricity_Meter_Reading_Date
+        ? formatDateDisplay(previewInvoice.Electricity_Meter_Reading_Date, '—')
+        : '—',
+      unitLabel: String(previewInvoice.Unit_Of_Measure || 'Unit').trim() || 'Unit',
+    };
+  }, [previewInvoice, effectiveInvoices]);
+
   if (!previewInvoice || !historicalAmounts) return null;
 
   const societyName = societySettings.societyName || '[Society Name]';
@@ -211,6 +296,7 @@ export const InvoicePrintModal: React.FC = () => {
       historicalAmounts,
       lastPayment,
       outstandingBillsAsOn,
+      previousMeterReading: electricitySummary?.previousReading ?? null,
     });
     const url = URL.createObjectURL(pdf.blob);
     const link = document.createElement('a');
@@ -401,12 +487,41 @@ export const InvoicePrintModal: React.FC = () => {
                       <span className="font-medium text-[#536B4D]">Invoice Description:</span>{' '}
                       <span>{invoiceDescriptionDisplay}</span>
                     </p>
+                    {electricitySummary && (
+                      <div
+                        data-testid="invoice-electricity-meter-details"
+                        className="mt-1.5 rounded-lg border border-[#E8E1D4] bg-[#F7F4EC]/70 px-2.5 py-1.5 text-[11px] text-[#29352D] grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-x-4 gap-y-0.5"
+                      >
+                        <div>
+                          <span className="font-medium text-[#536B4D]">Previous Meter Reading:</span>{' '}
+                          <strong>{electricitySummary.previousReading ?? '—'}</strong>
+                        </div>
+                        <div>
+                          <span className="font-medium text-[#536B4D]">Current Meter Reading:</span>{' '}
+                          <strong>{electricitySummary.currentReading ?? '—'}</strong>
+                        </div>
+                        <div>
+                          <span className="font-medium text-[#536B4D]">Meter Reading Date:</span>{' '}
+                          <strong>{electricitySummary.readingDateDisplay}</strong>
+                        </div>
+                        <div>
+                          <span className="font-medium text-[#536B4D]">Units Consumed:</span>{' '}
+                          <strong>
+                            {electricitySummary.unitsConsumed ?? '—'} {electricitySummary.unitLabel}
+                          </strong>
+                        </div>
+                      </div>
+                    )}
                   </td>
                   <td className="px-3 py-2 text-right align-top whitespace-nowrap">
-                    {previewInvoice.Area_SqFt} {previewInvoice.Unit_Of_Measure}
+                    {electricitySummary
+                      ? `${electricitySummary.unitsConsumed ?? 0} ${electricitySummary.unitLabel}`
+                      : `${previewInvoice.Area_SqFt} ${previewInvoice.Unit_Of_Measure}`}
                   </td>
                   <td className="px-3 py-2 text-right align-top whitespace-nowrap">
-                    ₹{Number(previewInvoice.Rate_Per_SqFt_Unit || 0).toFixed(2)} / {previewInvoice.Unit_Of_Measure}
+                    {electricitySummary
+                      ? `₹${Number(previewInvoice.Rate_Per_SqFt_Unit || 0).toFixed(2)} / ${electricitySummary.unitLabel}`
+                      : `₹${Number(previewInvoice.Rate_Per_SqFt_Unit || 0).toFixed(2)} / ${previewInvoice.Unit_Of_Measure}`}
                   </td>
                   <td className="px-3 py-2 text-right font-medium align-top whitespace-nowrap">₹{Number(previewInvoice.Charge_Amount || 0).toFixed(2)}</td>
                 </tr>
@@ -594,6 +709,8 @@ export const InvoicePrintModal: React.FC = () => {
               paidAmount: historicalAmounts.paidSoFar,
               outstandingAmount: historicalAmounts.outstanding,
               totalOutstandingAsOnBillingDate: outstandingBillsAsOn.totalOutstanding,
+              previousMeterReading: electricitySummary?.previousReading ?? null,
+              unitsConsumed: electricitySummary?.unitsConsumed ?? null,
             })}
             createPdf={() =>
               generateInvoicePdfFile({
@@ -608,6 +725,7 @@ export const InvoicePrintModal: React.FC = () => {
                 historicalAmounts,
                 lastPayment,
                 outstandingBillsAsOn,
+                previousMeterReading: electricitySummary?.previousReading ?? null,
               })
             }
           />

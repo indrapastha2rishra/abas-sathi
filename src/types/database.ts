@@ -33,6 +33,7 @@ export interface OwnerMaster {
   Emergency_Contact: string;
   Owner_Address: string;
   Remarks: string;
+  Owner_Status?: 'Active' | 'Inactive';
   Created_By: string;
   Created_At: string;
 }
@@ -119,6 +120,8 @@ export interface InvoiceRegister {
   Cancelled_By: string | null;
   Cancellation_Reason: string | null;
   Rate_Effective_Date: string;
+  Electricity_Meter_Reading?: number | string | null;
+  Electricity_Meter_Reading_Date?: string | null;
 }
 
 export type PaymentMode = 'UPI' | 'NEFT' | 'IMPS' | 'Cheque' | 'Cash' | 'Card';

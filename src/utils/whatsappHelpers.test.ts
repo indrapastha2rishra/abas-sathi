@@ -11,7 +11,9 @@ import {
   buildWhatsAppShareUrl,
   canUseWhatsAppMessaging,
   normalizeWhatsAppPhone,
+  prepareBulkWhatsAppRecipients,
   resolveOwnerContactForRecord,
+  validateIndianMobileNumber,
 } from './whatsappHelpers';
 import type { BillWiseDetails, FundInflowRegister, InvoiceRegister, OwnerMaster, OwnershipHistory } from '../types/database';
 
@@ -150,3 +152,92 @@ test('buildInvoiceWhatsAppMessage and buildReceiptWhatsAppMessage format society
   const fallbackUrl = buildWhatsAppShareUrl('', recMsg);
   assert.ok(fallbackUrl.startsWith('https://wa.me/?text='));
 });
+
+test('validateIndianMobileNumber, Electricity invoice message, and prepareBulkWhatsAppRecipients work cleanly', () => {
+  assert.deepEqual(validateIndianMobileNumber('+91 98300-11111'), {
+    valid: true,
+    normalized: '919830011111',
+    display: '+91 9830011111',
+  });
+  assert.equal(validateIndianMobileNumber('1234567890').valid, false);
+  assert.equal(validateIndianMobileNumber('').valid, false);
+
+  const elecMsg = buildInvoiceWhatsAppMessage({
+    invoice: {
+      InvoiceID: 'INV-E1',
+      Invoice_Number: 'INV-2026-0050',
+      Flat_Number: 'B-202',
+      Owner_Name: 'Meghnath Subuddhi',
+      Purpose: 'Electricity',
+      Billing_Date: '2026-05-31',
+      Bill_Period_From: '2026-05-01',
+      Bill_Period_To: '2026-05-31',
+      Due_Date: '2026-06-30',
+      Quantity: 150,
+      Rate_Per_SqFt_Unit: 8.5,
+      Charge_Amount: 1275,
+      Late_Fee: 50,
+      Discount_Amount: 25,
+      Adjustment_Amount: -100,
+      Net_Charge_Amount: 1200,
+      Paid_Amount: 0,
+      Outstanding_Amount: 1200,
+      Invoice_Status: 'Unpaid',
+      Electricity_Meter_Reading: 1400,
+      Electricity_Meter_Reading_Date: '2026-05-31',
+    },
+    societyName: 'ABAS SATHI',
+    previousMeterReading: 1250,
+  });
+  assert.match(elecMsg, /Previous Meter Reading: 1250/);
+  assert.match(elecMsg, /Current Meter Reading: \*1400\*/);
+  assert.match(elecMsg, /Units Consumed: \*150 Units\*/);
+  assert.match(elecMsg, /Rate per Unit: ₹8\.50 \/ Unit/);
+  assert.match(elecMsg, /Basic Electricity Charge: ₹1,275\.00/);
+  assert.match(elecMsg, /Total Net Amount: \*₹1,200\.00\*/);
+
+  const nonElecMsg = buildInvoiceWhatsAppMessage({
+    invoice: {
+      InvoiceID: 'INV-M1',
+      Invoice_Number: 'INV-2026-0051',
+      Flat_Number: 'B-202',
+      Owner_Name: 'Meghnath Subuddhi',
+      Purpose: 'Puja Fund',
+      Billing_Date: '2026-05-31',
+      Bill_Period_From: '2026-05-01',
+      Bill_Period_To: '2026-05-31',
+      Due_Date: '2026-06-30',
+      Charge_Amount: 500,
+      Net_Charge_Amount: 500,
+      Paid_Amount: 0,
+      Outstanding_Amount: 500,
+    },
+    societyName: 'ABAS SATHI',
+  });
+  assert.ok(!nonElecMsg.includes('Meter Reading'));
+
+  const bulk = prepareBulkWhatsAppRecipients([
+    {
+      id: '1',
+      invoice: { InvoiceID: 'INV-1', Invoice_Number: 'INV-1' },
+      recipientName: 'Owner 1',
+      flatNo: 'A-101',
+      initialPhone: '9830011111',
+      initialMessage: 'Hello 1',
+    },
+    {
+      id: '2',
+      invoice: { InvoiceID: 'INV-2', Invoice_Number: 'INV-2' },
+      recipientName: 'Owner 2',
+      flatNo: 'A-102',
+      initialPhone: 'invalid',
+      initialMessage: 'Hello 2',
+    },
+  ]);
+  assert.equal(bulk[0].selected, true);
+  assert.equal(bulk[0].phoneValid, true);
+  assert.equal(bulk[0].status, 'Pending');
+  assert.equal(bulk[1].selected, false);
+  assert.equal(bulk[1].phoneValid, false);
+});
+

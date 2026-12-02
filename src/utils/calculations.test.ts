@@ -7,12 +7,58 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   calculateChargeAmount,
+  calculateElectricityConsumption,
   calculateNetChargeAmount,
+  calculateRawNetChargeAmount,
   allocatePaymentToInvoice,
   hasPermission,
   generateNextCode,
   calculateFundSummary,
+  isElectricityPurpose,
+  validateInvoiceFinancialInputs,
 } from './calculations';
+
+test('isElectricityPurpose, calculateElectricityConsumption, and validateInvoiceFinancialInputs enforce exact formulas and non-negative validation', () => {
+  assert.equal(isElectricityPurpose('Electricity'), true);
+  assert.equal(isElectricityPurpose('electricity charges'), true);
+  assert.equal(isElectricityPurpose('Maintenance'), false);
+
+  assert.equal(calculateElectricityConsumption(1450.5, 1300), 150.5);
+  assert.equal(calculateRawNetChargeAmount(1000, 0, 1200, 0), -200);
+
+  const negLate = validateInvoiceFinancialInputs({
+    chargeAmount: 1000,
+    lateFee: -10,
+    discountAmount: 0,
+    adjustmentAmount: 0,
+  });
+  assert.equal(negLate.valid, false);
+
+  const negDiscount = validateInvoiceFinancialInputs({
+    chargeAmount: 1000,
+    lateFee: 0,
+    discountAmount: -25,
+    adjustmentAmount: 0,
+  });
+  assert.equal(negDiscount.valid, false);
+
+  const negNet = validateInvoiceFinancialInputs({
+    chargeAmount: 1000,
+    lateFee: 0,
+    discountAmount: 1100,
+    adjustmentAmount: 0,
+  });
+  assert.equal(negNet.valid, false);
+
+  const valid = validateInvoiceFinancialInputs({
+    chargeAmount: 1000,
+    lateFee: 50,
+    discountAmount: 25,
+    adjustmentAmount: -100,
+  });
+  assert.equal(valid.valid, true);
+  assert.equal(valid.netChargeAmount, 925);
+});
 
 test('calculateFundSummary computes FY fund balance, utilization, and available funds accurately', () => {
   const openingBalance = 1735000; // e.g. 485,000 SBI + 1,250,000 HDFC

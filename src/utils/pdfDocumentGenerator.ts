@@ -147,6 +147,7 @@ export function generateInvoicePdfFile(params: {
   historicalAmounts?: HistoricalInvoiceAmounts | null;
   lastPayment?: LastPaymentDetails | null;
   outstandingBillsAsOn?: HistoricalOutstandingBillsResult | null;
+  previousMeterReading?: number | null;
 }): GeneratedPdfDocument {
   const {
     invoice,
@@ -160,6 +161,7 @@ export function generateInvoicePdfFile(params: {
     historicalAmounts,
     lastPayment,
     outstandingBillsAsOn,
+    previousMeterReading,
   } = params;
 
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
@@ -364,10 +366,48 @@ export function generateInvoicePdfFile(params: {
 
   const method = String(invoice.Calculation_Method || matchedRate?.Calculation_Method || '').trim() || '-';
   const desc = String(invoice.Invoice_Description || '').trim() || '-';
-  const partLines = doc.splitTextToSize(
-    `${sanitizePdfText(invoice.Purpose || 'Maintenance')}\nCalculation Method: ${sanitizePdfText(method)}\nInvoice Description: ${sanitizePdfText(desc)}`,
-    84
-  );
+  const isElectric = /electric/i.test(String(invoice.Purpose || '').trim());
+  const rawReading = invoice.Electricity_Meter_Reading;
+  const currentReading =
+    rawReading !== '' && rawReading !== null && rawReading !== undefined && Number.isFinite(Number(rawReading))
+      ? roundMoney(Number(rawReading))
+      : null;
+  const readingDateStr = invoice.Electricity_Meter_Reading_Date
+    ? formatDateDisplay(invoice.Electricity_Meter_Reading_Date, '')
+    : '';
+  const unitsConsumed =
+    isElectric && Number.isFinite(Number(invoice.Quantity)) && Number(invoice.Quantity) > 0
+      ? roundMoney(Number(invoice.Quantity))
+      : isElectric
+        ? roundMoney(toInvoiceAmount(invoice.Area_SqFt))
+        : null;
+  const prevReading =
+    typeof previousMeterReading === 'number' && Number.isFinite(previousMeterReading)
+      ? roundMoney(previousMeterReading)
+      : currentReading !== null && unitsConsumed !== null && currentReading >= unitsConsumed
+        ? roundMoney(currentReading - unitsConsumed)
+        : null;
+
+  const meterExtraLines: string[] = [];
+  if (isElectric || currentReading !== null) {
+    const readingParts: string[] = [];
+    if (prevReading !== null) readingParts.push(`Prev Reading: ${prevReading}`);
+    if (currentReading !== null) readingParts.push(`Meter Reading: ${currentReading}`);
+    if (readingParts.length) meterExtraLines.push(readingParts.join(' | '));
+    const dateParts: string[] = [];
+    if (readingDateStr) dateParts.push(`Reading Date: ${readingDateStr}`);
+    if (unitsConsumed !== null) dateParts.push(`Units Consumed: ${unitsConsumed} Unit`);
+    if (dateParts.length) meterExtraLines.push(dateParts.join(' | '));
+  }
+
+  const partText = [
+    sanitizePdfText(invoice.Purpose || 'Maintenance'),
+    `Calculation Method: ${sanitizePdfText(method)}`,
+    `Invoice Description: ${sanitizePdfText(desc)}`,
+    ...meterExtraLines,
+  ].join('\n');
+
+  const partLines = doc.splitTextToSize(partText, 84);
   const rowH = Math.max(12, partLines.length * 4 + 3.5);
   doc.setDrawColor(232, 225, 212);
   doc.rect(margin, y, contentW, rowH, 'S');
@@ -376,14 +416,20 @@ export function generateInvoicePdfFile(params: {
   doc.setTextColor(41, 53, 45);
   doc.text('1', margin + 3, y + 4.5);
   doc.text(partLines, margin + 12, y + 4.5);
+  const basisQuantityDisplay = isElectric && unitsConsumed !== null
+    ? `${unitsConsumed} ${sanitizePdfText(invoice.Unit_Of_Measure, 'Unit')}`
+    : `${toInvoiceAmount(invoice.Area_SqFt)} ${sanitizePdfText(invoice.Unit_Of_Measure, 'Sq.Ft.')}`;
+  const rateUnitDisplay = isElectric
+    ? `${fmtPdfINR(invoice.Rate_Per_SqFt_Unit)} / ${sanitizePdfText(invoice.Unit_Of_Measure, 'Unit')}`
+    : `${fmtPdfINR(invoice.Rate_Per_SqFt_Unit)} / ${sanitizePdfText(invoice.Unit_Of_Measure, 'Sq.Ft.')}`;
   doc.text(
-    `${toInvoiceAmount(invoice.Area_SqFt)} ${sanitizePdfText(invoice.Unit_Of_Measure, 'Sq.Ft.')}`,
+    basisQuantityDisplay,
     margin + 120,
     y + 4.5,
     { align: 'right' }
   );
   doc.text(
-    `${fmtPdfINR(invoice.Rate_Per_SqFt_Unit)} / ${sanitizePdfText(invoice.Unit_Of_Measure, 'Sq.Ft.')}`,
+    rateUnitDisplay,
     margin + 150,
     y + 4.5,
     { align: 'right' }

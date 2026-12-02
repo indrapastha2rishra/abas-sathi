@@ -6,32 +6,33 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import {
-  Receipt,
-  PlusCircle,
-  Search,
-  Filter,
-  Printer,
-  Calendar,
   AlertCircle,
-  CheckCircle,
-  FileText,
-  Calculator,
-  CreditCard,
-  RefreshCw,
-  MessageCircle,
-  RotateCcw,
+  Calendar,
   ChevronLeft,
   ChevronRight,
+  CreditCard,
+  Filter,
   Loader2,
+  MessageCircle,
+  PlusCircle,
+  Printer,
+  Receipt,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  X,
 } from 'lucide-react';
 import { WhatsAppShareModal } from '../modals/WhatsAppShareModal';
+import { BatchInvoiceGenerator } from './BatchInvoiceGenerator';
 import {
+  BulkWhatsAppRecipientInput,
   buildInvoiceWhatsAppMessage,
   canUseWhatsAppMessaging,
   resolveOwnerContactForRecord,
 } from '../../utils/whatsappHelpers';
 import { generateInvoicePdfFile } from '../../utils/pdfDocumentGenerator';
-import { calculateChargeAmount, calculateNetChargeAmount } from '../../utils/calculations';
+import { isElectricityPurpose } from '../../utils/calculations';
+import { lookupLatestElectricityReading } from '../../utils/invoiceGenerationHelpers';
 import type { InvoiceRegister } from '../../types/database';
 import { calculateResidentInvoiceMetrics } from '../../utils/residentBilling';
 import {
@@ -84,7 +85,6 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
     rates,
     financialYears,
     societySettings,
-    generateInvoice,
     cancelInvoice,
     setPreviewInvoice,
     activeRole,
@@ -101,6 +101,18 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
     t,
   } = useApp();
   const [whatsappInvoice, setWhatsappInvoice] = useState<any | null>(null);
+  const [bulkWhatsappState, setBulkWhatsappState] = useState<{
+    title: string;
+    items: BulkWhatsAppRecipientInput[];
+    previousReadingByInvoiceId?: Record<string, number | null>;
+  } | null>(null);
+  const [selectedRegisterInvoiceIds, setSelectedRegisterInvoiceIds] = useState<string[]>([]);
+  const [cancelModalState, setCancelModalState] = useState<{
+    invoice: InvoiceRegister;
+    reason: string;
+    error: string;
+    submitting: boolean;
+  } | null>(null);
 
   const residentSafeTab = activeRole === 'Resident' ? 'register' : initialTab;
   const [activeSubTab, setActiveSubTab] = useState<'register' | 'generate' | 'rates' | 'outstanding'>(residentSafeTab);
@@ -233,53 +245,28 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
     setRegisterPage(1);
   };
 
-  // Generator form state
-  const [selectedPropertyId, setSelectedPropertyId] = useState(properties[0]?.PropertyID || '');
-  const [selectedRateId, setSelectedRateId] = useState(rates[0]?.RateID || '');
-  const [billPeriodFrom, setBillPeriodFrom] = useState(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-01`; });
-  const [billPeriodTo, setBillPeriodTo] = useState(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(new Date(d.getFullYear(),d.getMonth()+1,0).getDate()).padStart(2,'0')}`; });
-  const [dueDate, setDueDate] = useState(() => { const d = new Date(); d.setDate(d.getDate()+30); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; });
-  const [lateFee, setLateFee] = useState(0);
-  const [discount, setDiscount] = useState(0);
-  const [adjustment, setAdjustment] = useState(0);
-  const [remarks, setRemarks] = useState('');
-  const [successMessage, setSuccessMessage] = useState('');
-
-  useEffect(() => {
-    if (!selectedPropertyId && properties.length) setSelectedPropertyId(properties[0].PropertyID);
-    if (!selectedRateId && rates.length) setSelectedRateId(rates[0].RateID);
-  }, [properties, rates, selectedPropertyId, selectedRateId]);
-
-  // Selected property & rate for calculation preview
-  const currentProperty = properties.find((p) => p.PropertyID === selectedPropertyId) || properties[0];
-  const currentRate = rates.find((r) => r.RateID === selectedRateId) || rates[0];
-
-  const previewArea = currentRate?.Area_Basis === 'Structural_Area' ? currentProperty?.Structural_Area || 0
-    : currentRate?.Area_Basis === 'Carpet_Area' ? currentProperty?.Carpet_Area || 0
-    : currentRate?.Area_Basis === 'Allocated_Common_Area' ? currentProperty?.Allocated_Common_Area || 0
-    : currentRate?.Area_Basis === 'Super_Built-up_Area' ? currentProperty?.Super_Built_up_Area || 0 : 1;
-
-  const baseCharge = currentRate
-    ? calculateChargeAmount(currentRate.Calculation_Method, currentRate.Rate_Per_SqFt_Unit, previewArea, 1)
-    : 0;
-
-  const netCharge = calculateNetChargeAmount(baseCharge, lateFee, discount, adjustment);
-
-  const handleCreateInvoice = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-    const newInv = await generateInvoice({
-      propertyId: selectedPropertyId, rateId: selectedRateId, billPeriodFrom, billPeriodTo, dueDate,
-      lateFee: Number(lateFee), discount: Number(discount), adjustment: Number(adjustment), remarks,
+  const resolvePreviousReadingForInvoice = (inv: Partial<InvoiceRegister>): number | null => {
+    if (!isElectricityPurpose(inv.Purpose)) return null;
+    const rawReading = inv.Electricity_Meter_Reading;
+    const currentReading =
+      rawReading !== undefined && rawReading !== null && String(rawReading).trim() !== '' && Number.isFinite(Number(rawReading))
+        ? roundMoney(Number(rawReading))
+        : null;
+    const units = Number.isFinite(Number(inv.Quantity)) ? roundMoney(Number(inv.Quantity)) : null;
+    const prior = lookupLatestElectricityReading({
+      propertyId: String(inv.PropertyID || ''),
+      ownershipId: String(inv.Ownership_ID || ''),
+      invoices: [...invoices, ...registerInvoices].filter(
+        (x) =>
+          String(x.InvoiceID || '') !== String(inv.InvoiceID || '') &&
+          String(x.Invoice_Number || '') !== String(inv.Invoice_Number || '')
+      ),
     });
-
-    setSuccessMessage(`Invoice ${newInv.Invoice_Number} generated successfully for Flat ${newInv.Flat_Number}!`);
-    setTimeout(() => {
-      setSuccessMessage('');
-      setPreviewInvoice(newInv);
-      handleSelectSubTab('register');
-    }, 1200);
-    } catch (error:any) { window.alert(error?.message || 'Invoice could not be saved. Please retry.'); }
+    if (prior.found && prior.reading !== null) return prior.reading;
+    if (currentReading !== null && units !== null && currentReading >= units) {
+      return roundMoney(currentReading - units);
+    }
+    return null;
   };
 
   // Resident scope: only the authenticated flat & ownership for the selected FY & Month.
@@ -628,7 +615,59 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
               />
             </div>
 
-            <div className="flex items-center gap-2 w-full sm:w-auto">
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              {canUseWhatsAppMessaging(activeRole) && selectedRegisterInvoiceIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const chosen = filteredInvoices.filter(
+                      (inv) =>
+                        inv.InvoiceID &&
+                        selectedRegisterInvoiceIds.includes(inv.InvoiceID) &&
+                        inv.Invoice_Status !== 'Cancelled'
+                    );
+                    if (!chosen.length) return;
+                    const socName = societySettings.societyName || t.apartmentName;
+                    const prevMap: Record<string, number | null> = {};
+                    const items: BulkWhatsAppRecipientInput[] = chosen.map((inv, idx) => {
+                      const contact = resolveOwnerContactForRecord(inv, owners, ownerships);
+                      const prevReading = resolvePreviousReadingForInvoice(inv);
+                      const id = String(inv.InvoiceID || inv.Invoice_Number || `sel-${idx}`);
+                      prevMap[id] = prevReading;
+                      const units =
+                        isElectricityPurpose(inv.Purpose) && Number.isFinite(Number(inv.Quantity))
+                          ? roundMoney(Number(inv.Quantity))
+                          : null;
+                      return {
+                        id,
+                        invoice: inv,
+                        recipientName: contact.ownerName,
+                        flatNo: String(inv.Flat_Number || inv.PropertyID || ''),
+                        initialPhone: contact.mobileNo,
+                        initialMessage: buildInvoiceWhatsAppMessage({
+                          invoice: inv,
+                          societyName: socName,
+                          ownerName: contact.ownerName,
+                          paidAmount: toInvoiceAmount(inv.Paid_Amount),
+                          outstandingAmount: getInvoiceOutstanding(inv as any),
+                          previousMeterReading: prevReading,
+                          unitsConsumed: units,
+                        }),
+                        previousMeterReading: prevReading,
+                      };
+                    });
+                    setBulkWhatsappState({
+                      title: `Send Selected Invoices via WhatsApp (${items.length})`,
+                      items,
+                      previousReadingByInvoiceId: prevMap,
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700 shadow-xs cursor-pointer"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  <span>Send Selected via WhatsApp ({selectedRegisterInvoiceIds.length})</span>
+                </button>
+              )}
               <Filter className="h-4 w-4 text-gray-400" />
               <select
                 aria-label="Status Filter"
@@ -652,6 +691,35 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
               <table className="w-full text-left text-xs">
                 <thead className="bg-[#536B4D] text-white">
                   <tr>
+                    {canUseWhatsAppMessaging(activeRole) && (
+                      <th className="px-3 py-3 font-semibold w-8">
+                        <input
+                          type="checkbox"
+                          aria-label="Select all active invoices on page"
+                          checked={
+                            filteredInvoices.some((inv) => inv.InvoiceID && inv.Invoice_Status !== 'Cancelled') &&
+                            filteredInvoices
+                              .filter((inv) => inv.InvoiceID && inv.Invoice_Status !== 'Cancelled')
+                              .every((inv) => selectedRegisterInvoiceIds.includes(inv.InvoiceID!))
+                          }
+                          onChange={(e) => {
+                            const activeIds = filteredInvoices
+                              .filter((inv) => inv.InvoiceID && inv.Invoice_Status !== 'Cancelled')
+                              .map((inv) => inv.InvoiceID!);
+                            if (e.target.checked) {
+                              setSelectedRegisterInvoiceIds((prev) =>
+                                Array.from(new Set([...prev, ...activeIds]))
+                              );
+                            } else {
+                              setSelectedRegisterInvoiceIds((prev) =>
+                                prev.filter((id) => !activeIds.includes(id))
+                              );
+                            }
+                          }}
+                          className="h-3.5 w-3.5 accent-white cursor-pointer"
+                        />
+                      </th>
+                    )}
                     <th className="px-4 py-3 font-semibold">Invoice No</th>
                     {activeRole !== 'Resident' && <th className="px-4 py-3 font-semibold">Flat No</th>}
                     {activeRole !== 'Resident' && <th className="px-4 py-3 font-semibold">Owner Name</th>}
@@ -674,6 +742,27 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                 <tbody className="divide-y divide-[#E8E1D4]">
                   {filteredInvoices.map((inv, idx) => (
                     <tr key={`${inv.InvoiceID || inv.Invoice_Number || 'inv'}-${idx}`} className="hover:bg-neutral-50 transition-colors">
+                      {canUseWhatsAppMessaging(activeRole) && (
+                        <td className="px-3 py-3">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select invoice ${inv.Invoice_Number}`}
+                            disabled={!inv.InvoiceID || inv.Invoice_Status === 'Cancelled'}
+                            checked={Boolean(inv.InvoiceID && selectedRegisterInvoiceIds.includes(inv.InvoiceID))}
+                            onChange={(e) => {
+                              if (!inv.InvoiceID) return;
+                              setSelectedRegisterInvoiceIds((prev) =>
+                                e.target.checked
+                                  ? prev.includes(inv.InvoiceID!)
+                                    ? prev
+                                    : [...prev, inv.InvoiceID!]
+                                  : prev.filter((id) => id !== inv.InvoiceID)
+                              );
+                            }}
+                            className="h-3.5 w-3.5 accent-[#536B4D] cursor-pointer disabled:opacity-40"
+                          />
+                        </td>
+                      )}
                       <td className="px-4 py-3 font-bold text-[#29352D]">{inv.Invoice_Number}</td>
                       {activeRole !== 'Resident' && <td className="px-4 py-3 font-bold text-[#536B4D]">{inv.Flat_Number}</td>}
                       {activeRole !== 'Resident' && <td className="px-4 py-3 font-medium">{inv.Owner_Name || '—'}</td>}
@@ -720,14 +809,14 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                               <span>WhatsApp</span>
                             </button>
                           )}
-                          {activeRole==='Admin'&&hasPermission('Maintenance & Invoices','Can_Delete')&&inv.Invoice_Status!=='Cancelled'&&Number(inv.Paid_Amount||0)===0&&inv.InvoiceID&&<button onClick={async()=>{const reason=window.prompt('Invoice cancellation reason:');if(!reason?.trim()||!inv.InvoiceID)return;try{await cancelInvoice(inv.InvoiceID,reason);}catch(e:any){window.alert(e?.message||'Invoice cancellation failed.');}}} className="text-xs font-semibold text-red-700 hover:underline">Cancel</button>}
+                          {activeRole==='Admin'&&hasPermission('Maintenance & Invoices','Can_Delete')&&inv.Invoice_Status!=='Cancelled'&&Number(inv.Paid_Amount||0)===0&&inv.InvoiceID&&<button type="button" onClick={()=>setCancelModalState({invoice:inv as any,reason:'',error:'',submitting:false})} className="text-xs font-semibold text-red-700 hover:underline cursor-pointer">Cancel</button>}
                         </div>
                       </td>
                     </tr>
                   ))}
                   {isPeriodFilteredRegister && registerLoading && filteredInvoices.length === 0 && (
                     <tr>
-                      <td colSpan={activeRole === 'Resident' ? 10 : 17} className="p-8 text-center text-[#536B4D]">
+                      <td colSpan={activeRole === 'Resident' ? 10 : 18} className="p-8 text-center text-[#536B4D]">
                         <div className="inline-flex items-center gap-2 font-medium">
                           <Loader2 className="h-4 w-4 animate-spin" />
                           <span>Loading {activeRole === 'Resident' ? 'bills' : 'invoices'} for {getMonthLabel(selectedMonth)} (FY {activeFyOption?.label || '—'})...</span>
@@ -737,7 +826,7 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                   )}
                   {!(isPeriodFilteredRegister && registerLoading) && filteredInvoices.length === 0 && (
                     <tr>
-                      <td colSpan={activeRole === 'Resident' ? 10 : 17} className="p-8 text-center text-gray-500 italic">
+                      <td colSpan={activeRole === 'Resident' ? 10 : 18} className="p-8 text-center text-gray-500 italic">
                         {isPeriodFilteredRegister
                           ? (activeRole === 'Resident'
                               ? (residentMetrics.length === 0
@@ -793,193 +882,22 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
         );
       })()}
 
-      {/* SUBTAB 2: GENERATE INVOICE FORM */}
+      {/* SUBTAB 2: GENERATE INVOICE (4-STEP BATCH & ELECTRICITY WORKFLOW) */}
       {activeSubTab === 'generate' && (
-        <div className="max-w-3xl mx-auto rounded-2xl border border-[#E8E1D4] bg-white p-6 shadow-2xs">
-          <div className="border-b border-[#E8E1D4] pb-3 mb-6">
-            <h2 className="text-lg font-bold text-[#29352D] flex items-center gap-2">
-              <Calculator className="h-5 w-5 text-[#536B4D]" />
-              Generate Society Maintenance Invoice / নতুন ইনভয়েস তৈরি
-            </h2>
-            <p className="text-xs text-gray-500 mt-1">
-              Select flat and approved rate to automatically snapshot property area and calculate net charges.
-            </p>
-          </div>
-
-          {successMessage && (
-            <div className="mb-6 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2">
-              <CheckCircle className="h-4 w-4" />
-              {successMessage}
-            </div>
-          )}
-
-          <form onSubmit={handleCreateInvoice} className="space-y-5 text-xs">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {/* Select Property */}
-              <div>
-                <label className="block font-semibold text-[#29352D] mb-1">
-                  Select Flat / ফ্ল্যাট নির্বাচন:
-                </label>
-                <select
-                  value={selectedPropertyId}
-                  onChange={(e) => setSelectedPropertyId(e.target.value)}
-                  className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2.5 font-medium text-[#29352D] focus:border-[#536B4D] focus:outline-hidden"
-                  required
-                >
-                  {properties.map((p) => (
-                    <option key={p.PropertyID} value={p.PropertyID}>
-                      Flat {p.Flat_No} ({p.Block_Tower}) - {p.Super_Built_up_Area} sq.ft
-                    </option>
-                  ))}
-                </select>
-                <p className="text-[10px] text-gray-500 mt-1">
-                  Super Built-up Area: {currentProperty?.Super_Built_up_Area} | Structural Area: {currentProperty?.Structural_Area} sq.ft | Floor: {currentProperty?.Floor_No}
-                </p>
-              </div>
-
-              {/* Select Rate Master */}
-              <div>
-                <label className="block font-semibold text-[#29352D] mb-1">
-                  Approved Rate Schedule / রেট নির্বাচন:
-                </label>
-                <select
-                  value={selectedRateId}
-                  onChange={(e) => setSelectedRateId(e.target.value)}
-                  className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2.5 font-medium text-[#29352D] focus:border-[#536B4D] focus:outline-hidden"
-                  required
-                >
-                  {rates.map((r) => (
-                    <option key={r.RateID} value={r.RateID}>
-                      {r.Purpose} ({r.Calculation_Method} @ ₹{r.Rate_Per_SqFt_Unit})
-                    </option>
-                  ))}
-                </select>
-                <p className="text-[10px] text-gray-500 mt-1">
-                  Method: {currentRate?.Calculation_Method} | Basis: {currentRate?.Area_Basis}
-                </p>
-              </div>
-            </div>
-
-            {/* Billing Period Dates */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div>
-                <label className="block font-semibold text-[#29352D] mb-1">Period From:</label>
-                <input
-                  type="date"
-                  value={billPeriodFrom}
-                  onChange={(e) => setBillPeriodFrom(e.target.value)}
-                  className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D]"
-                  required
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-[#29352D] mb-1">Period To:</label>
-                <input
-                  type="date"
-                  value={billPeriodTo}
-                  onChange={(e) => setBillPeriodTo(e.target.value)}
-                  className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D]"
-                  required
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-[#29352D] mb-1">Due Date:</label>
-                <input
-                  type="date"
-                  value={dueDate}
-                  onChange={(e) => setDueDate(e.target.value)}
-                  className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D]"
-                  required
-                />
-              </div>
-            </div>
-
-            {/* Financial Adjustments */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-4 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4]">
-              <div>
-                <label className="block font-semibold text-[#29352D] mb-1">Late Fee (₹):</label>
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  value={lateFee}
-                  onChange={(e) => setLateFee(Number(e.target.value))}
-                  className="w-full rounded-xl border border-[#E8E1D4] bg-white px-3 py-2 text-[#29352D]"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-[#29352D] mb-1">Discount (₹):</label>
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  value={discount}
-                  onChange={(e) => setDiscount(Number(e.target.value))}
-                  className="w-full rounded-xl border border-[#E8E1D4] bg-white px-3 py-2 text-[#29352D]"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-[#29352D] mb-1">
-                  Adjustment (₹): <span className="text-[10px] text-gray-500">(+debit, -credit)</span>
-                </label>
-                <input
-                  type="number"
-                  step="1"
-                  value={adjustment}
-                  onChange={(e) => setAdjustment(Number(e.target.value))}
-                  className="w-full rounded-xl border border-[#E8E1D4] bg-white px-3 py-2 text-[#29352D]"
-                />
-              </div>
-            </div>
-
-            {/* Live Calculation Preview Card */}
-            <div className="p-4 rounded-xl bg-[#536B4D]/5 border border-[#536B4D]/30 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-              <div>
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[#536B4D] block">
-                  Calculation Snapshot Preview
-                </span>
-                <p className="text-xs text-[#29352D] mt-0.5">
-                  Base Charge ({previewArea} sq.ft × ₹{Number(currentRate?.Rate_Per_SqFt_Unit || 0)}): <strong>₹{baseCharge.toFixed(2)}</strong>
-                </p>
-                <p className="text-[11px] text-gray-500">
-                  Late Fee (+₹{lateFee}) - Discount (-₹{discount}) + Adjustment (₹{adjustment})
-                </p>
-              </div>
-              <div className="text-right">
-                <span className="text-xs text-gray-500 block">Total Net Charge:</span>
-                <span className="text-2xl font-bold text-[#536B4D]">₹{netCharge.toFixed(2)}</span>
-              </div>
-            </div>
-
-            {/* Remarks */}
-            <div>
-              <label className="block font-semibold text-[#29352D] mb-1">Remarks / বিবরণ:</label>
-              <input
-                type="text"
-                placeholder="Optional notes or special resolution reference..."
-                value={remarks}
-                onChange={(e) => setRemarks(e.target.value)}
-                className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D]"
-              />
-            </div>
-
-            <div className="flex justify-end gap-3 pt-3 border-t border-[#E8E1D4]">
-              <button
-                type="button"
-                onClick={() => handleSelectSubTab('register')}
-                className="rounded-xl border border-[#E8E1D4] px-4 py-2.5 text-xs font-semibold text-[#29352D] hover:bg-neutral-100 transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="rounded-xl bg-[#536B4D] px-6 py-2.5 text-xs font-bold text-white hover:bg-[#3F523A] transition-colors shadow-xs cursor-pointer"
-              >
-                Issue Invoice & Save Snapshot
-              </button>
-            </div>
-          </form>
-        </div>
+        <BatchInvoiceGenerator
+          onCancel={() => handleSelectSubTab('register')}
+          onInvoicesGenerated={() => {
+            forceNextFetchRef.current = true;
+            setManualReloadTick((n) => n + 1);
+          }}
+          onOpenBulkWhatsApp={(items, title, previousReadingByInvoiceId) =>
+            setBulkWhatsappState({
+              title,
+              items,
+              previousReadingByInvoiceId,
+            })
+          }
+        />
       )}
 
       {/* SUBTAB 3: MAINTENANCE RATE MASTER */}
@@ -1037,6 +955,11 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
         const contact = resolveOwnerContactForRecord(whatsappInvoice, owners, ownerships);
         const outstandingAmt = getInvoiceOutstanding(whatsappInvoice);
         const paidAmt = toInvoiceAmount(whatsappInvoice.Paid_Amount);
+        const prevReading = resolvePreviousReadingForInvoice(whatsappInvoice);
+        const units =
+          isElectricityPurpose(whatsappInvoice.Purpose) && Number.isFinite(Number(whatsappInvoice.Quantity))
+            ? roundMoney(Number(whatsappInvoice.Quantity))
+            : null;
         const matchedProperty =
           properties.find((p) => String(p.PropertyID || '').trim().toUpperCase() === String(whatsappInvoice.PropertyID || '').trim().toUpperCase()) ||
           properties.find((p) => String(p.Flat_No || '').trim().toUpperCase() === String(whatsappInvoice.Flat_Number || '').trim().toUpperCase()) ||
@@ -1059,6 +982,8 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
               ownerName: contact.ownerName,
               paidAmount: paidAmt,
               outstandingAmount: outstandingAmt,
+              previousMeterReading: prevReading,
+              unitsConsumed: units,
             })}
             createPdf={() =>
               generateInvoicePdfFile({
@@ -1070,11 +995,133 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                 matchedRate,
                 owners,
                 ownerships,
+                previousMeterReading: prevReading,
               })
             }
           />
         );
       })()}
+      {bulkWhatsappState && (
+        <WhatsAppShareModal
+          isOpen={Boolean(bulkWhatsappState)}
+          onClose={() => setBulkWhatsappState(null)}
+          activeRole={activeRole}
+          title={bulkWhatsappState.title}
+          bulkItems={bulkWhatsappState.items}
+          createPdfForItem={(item) => {
+            const matchedProperty =
+              properties.find((p) => String(p.PropertyID || '').trim().toUpperCase() === String(item.invoice.PropertyID || '').trim().toUpperCase()) ||
+              properties.find((p) => String(p.Flat_No || '').trim().toUpperCase() === String(item.invoice.Flat_Number || '').trim().toUpperCase()) ||
+              null;
+            const matchedRate =
+              rates.find((r) => String(r.RateID || '').trim().toUpperCase() === String(item.invoice.RateID || '').trim().toUpperCase()) ||
+              null;
+            return generateInvoicePdfFile({
+              invoice: item.invoice,
+              societyName: societySettings.societyName || t.apartmentName,
+              societyAddress: societySettings.societyAddress,
+              societyRegistrationNo: societySettings.societyRegistrationNo,
+              matchedProperty,
+              matchedRate,
+              owners,
+              ownerships,
+              previousMeterReading:
+                item.previousMeterReading ??
+                bulkWhatsappState.previousReadingByInvoiceId?.[item.id] ??
+                null,
+            });
+          }}
+        />
+      )}
+      {cancelModalState && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cancel-invoice-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-[#E8E1D4] bg-white p-5 shadow-2xl space-y-4 text-xs">
+            <div className="flex items-center justify-between border-b border-[#E8E1D4] pb-3">
+              <h3 id="cancel-invoice-modal-title" className="text-sm font-bold text-[#29352D]">
+                Cancel Invoice — {cancelModalState.invoice.Invoice_Number}
+              </h3>
+              <button
+                type="button"
+                aria-label="Close cancel modal"
+                onClick={() => setCancelModalState(null)}
+                className="rounded-lg p-1 text-gray-500 hover:bg-neutral-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-gray-600">
+              Flat <strong>{cancelModalState.invoice.Flat_Number}</strong> • Amount{' '}
+              <strong>₹{toInvoiceAmount(cancelModalState.invoice.Net_Charge_Amount).toFixed(2)}</strong>
+            </p>
+            <div>
+              <label htmlFor="cancel-invoice-reason" className="block font-semibold text-[#29352D] mb-1">
+                Cancellation Reason *
+              </label>
+              <textarea
+                id="cancel-invoice-reason"
+                rows={3}
+                value={cancelModalState.reason}
+                onChange={(e) =>
+                  setCancelModalState((prev) => (prev ? { ...prev, reason: e.target.value, error: '' } : null))
+                }
+                placeholder="Enter reason for cancelling this unpaid invoice..."
+                className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] p-2.5 text-xs text-[#29352D] focus:border-[#536B4D] focus:outline-hidden"
+              />
+            </div>
+            {cancelModalState.error && (
+              <p role="alert" className="text-red-700 font-semibold">
+                {cancelModalState.error}
+              </p>
+            )}
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E8E1D4]">
+              <button
+                type="button"
+                onClick={() => setCancelModalState(null)}
+                className="rounded-xl border border-[#E8E1D4] px-3.5 py-2 font-semibold text-[#29352D] hover:bg-neutral-50 cursor-pointer"
+              >
+                Keep Invoice
+              </button>
+              <button
+                type="button"
+                disabled={cancelModalState.submitting}
+                onClick={async () => {
+                  const reason = cancelModalState.reason.trim();
+                  if (!reason) {
+                    setCancelModalState((prev) =>
+                      prev ? { ...prev, error: 'Cancellation reason is required.' } : null
+                    );
+                    return;
+                  }
+                  if (!cancelModalState.invoice.InvoiceID) return;
+                  setCancelModalState((prev) => (prev ? { ...prev, submitting: true, error: '' } : null));
+                  try {
+                    await cancelInvoice(cancelModalState.invoice.InvoiceID, reason);
+                    setCancelModalState(null);
+                  } catch (err: any) {
+                    setCancelModalState((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            submitting: false,
+                            error: err?.message || 'Invoice cancellation failed.',
+                          }
+                        : null
+                    );
+                  }
+                }}
+                className="rounded-xl bg-red-700 px-4 py-2 font-bold text-white hover:bg-red-800 disabled:opacity-50 cursor-pointer"
+              >
+                {cancelModalState.submitting ? 'Cancelling...' : 'Confirm Cancel'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

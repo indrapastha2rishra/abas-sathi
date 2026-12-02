@@ -89,6 +89,45 @@ test('generateInvoicePdfFile produces a valid single-page A4 binary PDF File wit
   assert.ok(text.includes('Received Reference'));
   assert.ok(text.includes('No Outstanding Bills'));
   assert.ok(text.includes('Verified on:'));
+  assert.ok(!text.includes('Meter Reading:'));
+});
+
+test('generateInvoicePdfFile includes Electricity meter reading, date, and units consumed for Electricity invoices', () => {
+  const result = generateInvoicePdfFile({
+    invoice: {
+      InvoiceID: 'INV-E1',
+      Invoice_Number: 'INV-2026-0099',
+      Flat_Number: 'A-101',
+      Owner_Name: 'Kartick Das',
+      Purpose: 'Electricity',
+      Calculation_Method: 'Quantity × Rate',
+      Invoice_Description: 'Electricity charges for May 2026',
+      Billing_Date: '2026-05-31',
+      Bill_Period_From: '2026-05-01',
+      Bill_Period_To: '2026-05-31',
+      Due_Date: '2026-06-30',
+      Area_SqFt: 150,
+      Quantity: 150,
+      Unit_Of_Measure: 'Unit',
+      Rate_Per_SqFt_Unit: 8.5,
+      Charge_Amount: 1275,
+      Net_Charge_Amount: 1275,
+      Paid_Amount: 0,
+      Outstanding_Amount: 1275,
+      Invoice_Status: 'Unpaid',
+      Electricity_Meter_Reading: 1400,
+      Electricity_Meter_Reading_Date: '2026-05-31',
+    },
+    societyName: 'Greenwood Residency',
+    previousMeterReading: 1250,
+  });
+
+  assert.ok(hasPdfHeader(result.bytes));
+  const text = decodePdfText(result.bytes);
+  assert.ok(text.includes('Prev Reading: 1250'));
+  assert.ok(text.includes('Meter Reading: 1400'));
+  assert.ok(text.includes('Reading Date: 31-May-2026'));
+  assert.ok(text.includes('Units Consumed: 150 Unit'));
 });
 
 test('generateInvoicePdfFile automatically spills lengthy outstanding bills onto additional pages without truncation', () => {
