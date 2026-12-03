@@ -4,6 +4,7 @@
   "description": "ABAS SATHI 6.0.3 \u2014 performance adaptation candidate with shared in-flight reads, module cache retention, dashboard summary bootstrap, and privacy-safe API/backend timing logs. Existing permissions and accounting logic retained.",
   "requestFramePermissions": [],
   "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API",
     "Authenticated Google Sheets CRUD",
     "Private Drive document management",
     "Automated backup and guarded restore",

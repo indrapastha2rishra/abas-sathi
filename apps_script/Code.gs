@@ -141,6 +141,7 @@ function doPost(e) {
       case "uploadPrivateFile": return uploadPrivateFile_(session,body);
       case "getPrivateFile": return getPrivateFile_(session,body);
       case "createSocietyBackup": return createSocietyBackup_(session,body);
+      case "translateNotice": return translateNotice_(session,body);
       default: return json_({status:"error",code:"UNSUPPORTED_ACTION",requestId,message:"Unsupported action"});
     }
   } catch (err) { return json_({status:"error",code:errorCode_(err),requestId,message:safeError_(err)}); }
@@ -4755,4 +4756,62 @@ function backupCentralMasterManual() {
   const copy=source.makeCopy("ABAS_CENTRAL_MASTER_BACKUP_"+stamp,root);
   copy.setSharing(DriveApp.Access.PRIVATE,DriveApp.Permission.NONE);
   Logger.log("Central Master backup created: "+copy.getName()+" | File ID: "+copy.getId());
+}
+
+/**
+ * Translates a society notice into English or an Indian Constitutional language
+ * via Apps Script LanguageApp when static hosting falls back to Google Apps Script.
+ */
+function translateNotice_(session, body) {
+  requirePermission_(session, "Notices", "Can_View");
+  const allowedTargets = {
+    en: "en",
+    as: "as",
+    bn: "bn",
+    brx: "brx",
+    doi: "doi",
+    gu: "gu",
+    hi: "hi",
+    kn: "kn",
+    ks: "ks",
+    kok: "gom",
+    gom: "gom",
+    mai: "mai",
+    ml: "ml",
+    mni: "mni-Mtei",
+    "mni-mtei": "mni-Mtei",
+    mr: "mr",
+    ne: "ne",
+    or: "or",
+    pa: "pa",
+    sa: "sa",
+    sat: "sat",
+    sd: "sd",
+    ta: "ta",
+    te: "te",
+    ur: "ur",
+  };
+  const requestedRaw = cleanText_(body.targetLanguage || "", 24).toLowerCase();
+  const targetIso = allowedTargets[requestedRaw];
+  if (!targetIso) {
+    throw new Error("Unsupported notice language selected.");
+  }
+  const title = cleanText_(body.title || "", 500);
+  const description = String(body.description || "").trim().slice(0, 8000);
+  const category = cleanText_(body.category || "", 120);
+  if (!title && !description) {
+    throw new Error("Notice content is empty.");
+  }
+  const translateSafe = function (text) {
+    if (!text) return "";
+    return LanguageApp.translate(text, "", targetIso);
+  };
+  return json_({
+    status: "success",
+    engine: "apps-script",
+    targetLanguage: requestedRaw,
+    translatedTitle: translateSafe(title),
+    translatedDescription: translateSafe(description),
+    translatedCategory: translateSafe(category),
+  });
 }
