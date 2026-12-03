@@ -550,11 +550,11 @@ test('2 & 10. 20-flat batch generation succeeds sequentially, plus partial batch
   assert.equal(batchRes.data.summary.duplicateCount, 0);
   assert.equal(batchRes.data.generatedInvoices.length, 20);
 
-  // Verify sequential invoice numbers
+  // Verify sequential formatted invoice numbers (Society/Purpose/FY/Serial)
   const invNumbers = batchRes.data.generatedInvoices.map((inv) => inv.Invoice_Number);
   assert.equal(new Set(invNumbers).size, 20);
-  assert.equal(invNumbers[0], 'INV-2026-0003');
-  assert.equal(invNumbers[19], 'INV-2026-0022');
+  assert.equal(invNumbers[0], 'SO001/MNT/26-27/0001');
+  assert.equal(invNumbers[19], 'SO001/MNT/26-27/0020');
 
   // Re-calling same opId returns cached idempotent result cleanly
   const replay = callPost({
@@ -937,3 +937,131 @@ test('12. Apps Script resolves Area_Basis "Carpet" -> Carpet_Area and "Super_Bui
   assert.equal(sbuInv.Area_SqFt, 1050);
   assert.equal(sbuInv.Charge_Amount, 2625);
 });
+
+test('13. Backend invoice numbering uses Society/Purpose/BillingDateFY/Serial, isolates counters, and never reuses Cancelled serials', () => {
+  const { callPost, admToken, societySs } = createHarness();
+
+  // First Electricity bill on Billing_Date 2027-02-15 -> Indian FY 26-27 -> SO001/ELE/26-27/0001
+  const elecFeb = callPost({
+    action: 'generateInvoice',
+    token: admToken,
+    requestId: 'op-fy-elec-test-1',
+    propertyId: 'PROP-002',
+    rateId: 'RATE-ELEC',
+    billingDate: '2027-02-15',
+    billPeriodFrom: '2027-02-01',
+    billPeriodTo: '2027-02-28',
+    dueDate: '2027-03-10',
+    previousMeterReading: 100,
+    electricityMeterReading: 200,
+    electricityMeterReadingDate: '2027-02-15',
+  });
+  assert.equal(elecFeb.status, 'success', elecFeb.message);
+  assert.equal(elecFeb.data.invoice.Invoice_Number, 'SO001/ELE/26-27/0001');
+
+  // Mark SO001/ELE/26-27/0001 as Cancelled directly on sheet -> next Electricity bill in 26-27 must be 0002 (never reuse 0001)
+  const invSheet = societySs.getSheetByName('Invoice_Register');
+  const numIdx = invSheet._data[0].indexOf('Invoice_Number');
+  const statusIdx = invSheet._data[0].indexOf('Invoice_Status');
+  const createdRow = invSheet._data.find((r, idx) => idx > 0 && r[numIdx] === 'SO001/ELE/26-27/0001');
+  assert.ok(createdRow);
+  createdRow[statusIdx] = 'Cancelled';
+
+  const elecFeb2 = callPost({
+    action: 'generateInvoice',
+    token: admToken,
+    requestId: 'op-fy-elec-test-2',
+    propertyId: 'PROP-003',
+    rateId: 'RATE-ELEC',
+    billingDate: '2027-03-15',
+    billPeriodFrom: '2027-03-01',
+    billPeriodTo: '2027-03-31',
+    dueDate: '2027-04-10',
+    previousMeterReading: 100,
+    electricityMeterReading: 250,
+    electricityMeterReadingDate: '2027-03-15',
+  });
+  assert.equal(elecFeb2.status, 'success', elecFeb2.message);
+  assert.equal(elecFeb2.data.invoice.Invoice_Number, 'SO001/ELE/26-27/0002');
+
+  // April 1 2027 transitions to Indian FY 27-28 -> restarts at 0001
+  const elecApr27 = callPost({
+    action: 'generateInvoice',
+    token: admToken,
+    requestId: 'op-fy-elec-test-3',
+    propertyId: 'PROP-003',
+    rateId: 'RATE-ELEC',
+    billingDate: '2027-04-01',
+    billPeriodFrom: '2027-04-01',
+    billPeriodTo: '2027-04-30',
+    dueDate: '2027-05-10',
+    electricityMeterReading: 320,
+    electricityMeterReadingDate: '2027-04-01',
+  });
+  assert.equal(elecApr27.status, 'success', elecApr27.message);
+  assert.equal(elecApr27.data.invoice.Invoice_Number, 'SO001/ELE/27-28/0001');
+});
+
+test('14. Backend Net Amount round-off rounds >=0.50 up, <0.50 down, and adjusts Discount_Amount automatically', () => {
+  const { callPost, admToken, societySs } = createHarness();
+  const rateSh = societySs.getSheetByName('Rate Master');
+  rateSh.appendRow([
+    'RATE-FRAC-DOWN',
+    'Festival Fund',
+    'Fixed Amount',
+    'None',
+    1250.49,
+    '2026-01-01',
+    '',
+    'All Properties',
+    'Active',
+  ]);
+  rateSh.appendRow([
+    'RATE-FRAC-UP',
+    'Other Charges',
+    'Fixed Amount',
+    'None',
+    1250.75,
+    '2026-01-01',
+    '',
+    'All Properties',
+    'Active',
+  ]);
+
+  // .49 rounds down to 1250, Discount_Amount becomes +0.49
+  const downRes = callPost({
+    action: 'generateInvoice',
+    token: admToken,
+    requestId: 'op-round-down-test-1',
+    propertyId: 'PROP-004',
+    rateId: 'RATE-FRAC-DOWN',
+    billingDate: '2026-08-01',
+    billPeriodFrom: '2026-08-01',
+    billPeriodTo: '2026-08-31',
+    dueDate: '2026-08-15',
+  });
+  assert.equal(downRes.status, 'success', downRes.message);
+  assert.equal(downRes.data.invoice.Invoice_Number, 'SO001/FST/26-27/0001');
+  assert.equal(downRes.data.invoice.Charge_Amount, 1250.49);
+  assert.equal(downRes.data.invoice.Discount_Amount, 0.49);
+  assert.equal(downRes.data.invoice.Net_Charge_Amount, 1250);
+
+  // .75 rounds up to 1251; with 0 original discount, Discount_Amount becomes -0.25
+  const upRes = callPost({
+    action: 'generateInvoice',
+    token: admToken,
+    requestId: 'op-round-up-test-1',
+    propertyId: 'PROP-004',
+    rateId: 'RATE-FRAC-UP',
+    billingDate: '2026-08-01',
+    billPeriodFrom: '2026-08-01',
+    billPeriodTo: '2026-08-31',
+    dueDate: '2026-08-15',
+  });
+  assert.equal(upRes.status, 'success', upRes.message);
+  assert.equal(upRes.data.invoice.Invoice_Number, 'SO001/OTH/26-27/0001');
+  assert.equal(upRes.data.invoice.Charge_Amount, 1250.75);
+  assert.equal(upRes.data.invoice.Discount_Amount, -0.25);
+  assert.equal(upRes.data.invoice.Net_Charge_Amount, 1251);
+});
+

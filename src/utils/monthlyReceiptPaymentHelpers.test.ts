@@ -5,9 +5,10 @@ import {
   buildMonthlyReceiptStatementRows,
   formatMonthlyPaymentDescription,
   formatMonthlyReceiptDescription,
+  formatMonthlyReceiptOwnerFlat,
 } from './monthlyReceiptPaymentHelpers';
 
-test('buildMonthlyReceiptStatementRows maps Owner Name, Flat No, Date_Of_Received, Invoice Period, Received_Amount, and Received_Mode', () => {
+test('buildMonthlyReceiptStatementRows maps Owner Name, Flat No, Date_Of_Received, Purpose (never Bill Period), Received_Amount, and Received_Mode', () => {
   const rows = buildMonthlyReceiptStatementRows({
     receipts: [
       {
@@ -36,14 +37,15 @@ test('buildMonthlyReceiptStatementRows maps Owner Name, Flat No, Date_Of_Receive
         Allocation_ID: 'ALC-1',
         Transaction_ID: 'TXN-1',
         InvoiceID: 'INV-1',
-        Invoice_Number: 'INV-2026-01',
+        Invoice_Number: 'SO001/MNT/26-27/0001',
         Allocated_Amount: 3000,
       } as any,
     ],
     invoices: [
       {
         InvoiceID: 'INV-1',
-        Invoice_Number: 'INV-2026-01',
+        Invoice_Number: 'SO001/MNT/26-27/0001',
+        Purpose: 'Maintenance',
         Bill_Period_From: '2026-11-01',
         Bill_Period_To: '2026-11-30',
       } as any,
@@ -57,15 +59,17 @@ test('buildMonthlyReceiptStatementRows maps Owner Name, Flat No, Date_Of_Receive
     ownerName: 'Anirban Sen',
     flatNo: 'A-101',
     dateOfReceived: '2026-11-12',
-    invoicePeriod: '01-Nov-2026 to 30-Nov-2026',
+    purpose: 'Maintenance',
     receivedAmount: 3000,
     receivedMode: 'UPI',
   });
-  assert.equal(rows[1].invoicePeriod, 'Advance / Unallocated');
+  assert.equal(rows[1].purpose, 'Advance Receipt');
+  assert.equal(formatMonthlyReceiptOwnerFlat(rows[0]), 'Anirban Sen – Flat A-101');
   assert.equal(
     formatMonthlyReceiptDescription(rows[0]),
-    '12-Nov-2026 • 01-Nov-2026 to 30-Nov-2026 • UPI'
+    '12-Nov-2026 | Maintenance | UPI'
   );
+  assert.ok(!formatMonthlyReceiptDescription(rows[0]).includes('01-Nov-2026 to 30-Nov-2026'));
 });
 
 test('buildMonthlyPaymentStatementRows maps Expense_Category, Payment_Date, Payee_Name, Particulars, Payment_Amount, and Payment_Mode', () => {
@@ -95,6 +99,6 @@ test('buildMonthlyPaymentStatementRows maps Expense_Category, Payment_Date, Paye
   });
   assert.equal(
     formatMonthlyPaymentDescription(rows[0]),
-    '10-Nov-2026 • Apex Guard Services • November 2026 Guard Wages • NEFT'
+    '10-Nov-2026 | Apex Guard Services | November 2026 Guard Wages | NEFT'
   );
 });

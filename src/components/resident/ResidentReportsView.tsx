@@ -6,6 +6,7 @@
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { formatDateDisplay } from '../../utils/dateFormat';
+import { translateStatus, tx } from '../../utils/i18n';
 import {
   buildResidentStatementLedger,
   summarizeResidentPortalData,
@@ -23,6 +24,7 @@ type ReportSection = 'statement' | 'bills' | 'payments' | 'flat' | 'requests';
 
 export const ResidentReportsView: React.FC = () => {
   const {
+    language,
     currentUser,
     residentProperty,
     invoices,
@@ -135,10 +137,14 @@ export const ResidentReportsView: React.FC = () => {
         <div>
           <h1 className="text-xl font-bold tracking-tight text-[#29352D] flex items-center gap-2">
             <BarChart3 className="h-5 w-5 text-[#536B4D]" />
-            My Reports & Statement / আমার রিপোর্ট
+            {tx(language, 'My Reports & Statement', 'আমার রিপোর্ট ও হিসাব বিবরণী')}
           </h1>
           <p className="text-xs text-gray-500 mt-1">
-            Scoped statement of account, confirmed payment adjustments, property & utility records for Flat {residentProperty?.Flat_No || '—'}
+            {tx(
+              language,
+              `Scoped statement of account, confirmed payment adjustments, property & utility records for Flat ${residentProperty?.Flat_No || '—'}`,
+              `ফ্ল্যাট ${residentProperty?.Flat_No || '—'}-এর হিসাব বিবরণী, নিশ্চিতকৃত পেমেন্ট সমন্বয়, সম্পত্তি ও ইউটিলিটি রেকর্ড`
+            )}
             {summary.currentOwnership?.Ownership_ID ? ` (${summary.currentOwnership.Ownership_ID})` : ''}
           </p>
         </div>
@@ -150,7 +156,7 @@ export const ResidentReportsView: React.FC = () => {
             className="inline-flex items-center gap-1.5 rounded-xl border border-[#E8E1D4] bg-white px-3 py-2 text-xs font-semibold text-[#536B4D] hover:bg-[#F7F4EC] cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingData ? 'animate-spin' : ''}`} />
-            <span>{isRefreshingData ? 'Syncing…' : 'Sync'}</span>
+            <span>{isRefreshingData ? tx(language, 'Syncing…', 'সিঙ্ক হচ্ছে…') : tx(language, 'Sync', 'সিঙ্ক')}</span>
           </button>
           <button
             type="button"
@@ -158,7 +164,7 @@ export const ResidentReportsView: React.FC = () => {
             className="inline-flex items-center gap-1.5 rounded-xl border border-[#E8E1D4] bg-white px-3 py-2 text-xs font-semibold text-[#29352D] hover:bg-[#F7F4EC] cursor-pointer"
           >
             <Download className="h-3.5 w-3.5 text-[#536B4D]" />
-            <span>Export CSV</span>
+            <span>{tx(language, 'Export CSV', 'CSV ডাউনলোড')}</span>
           </button>
           <button
             type="button"
@@ -166,7 +172,7 @@ export const ResidentReportsView: React.FC = () => {
             className="inline-flex items-center gap-1.5 rounded-xl bg-[#536B4D] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#3F523A] cursor-pointer"
           >
             <Printer className="h-3.5 w-3.5" />
-            <span>Print</span>
+            <span>{tx(language, 'Print', 'প্রিন্ট')}</span>
           </button>
         </div>
       </div>
@@ -174,40 +180,40 @@ export const ResidentReportsView: React.FC = () => {
       {/* KPI Summary Strip */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4">
-          <div className="text-xs text-gray-500">Total Billed</div>
+          <div className="text-xs text-gray-500">{tx(language, 'Total Billed', 'মোট বিল')}</div>
           <div className="mt-1 text-lg font-bold text-[#29352D]">{money(summary.totalBilled)}</div>
-          <div className="mt-0.5 text-[11px] text-gray-500">{summary.billMetrics.length} invoice(s)</div>
+          <div className="mt-0.5 text-[11px] text-gray-500">{summary.billMetrics.length} {tx(language, 'invoice(s)', 'টি ইনভয়েস')}</div>
         </div>
         <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4">
-          <div className="text-xs text-gray-500">Confirmed Received</div>
+          <div className="text-xs text-gray-500">{tx(language, 'Confirmed Received', 'নিশ্চিতকৃত প্রাপ্তি')}</div>
           <div className="mt-1 text-lg font-bold text-emerald-700">{money(summary.confirmedReceivedTotal)}</div>
-          <div className="mt-0.5 text-[11px] text-gray-500">{summary.confirmedReceiptsCount} receipt(s)</div>
+          <div className="mt-0.5 text-[11px] text-gray-500">{summary.confirmedReceiptsCount} {tx(language, 'receipt(s)', 'টি রসিদ')}</div>
         </div>
         <div className="rounded-2xl border border-red-100 bg-white p-4">
-          <div className="text-xs text-gray-500">Outstanding Dues</div>
+          <div className="text-xs text-gray-500">{tx(language, 'Outstanding Dues', 'বকেয়া পাওনা')}</div>
           <div className="mt-1 text-lg font-bold text-red-700">{money(summary.totalOutstanding)}</div>
-          <div className="mt-0.5 text-[11px] text-gray-500">{summary.unpaidOrPartialCount} open bill(s)</div>
+          <div className="mt-0.5 text-[11px] text-gray-500">{summary.unpaidOrPartialCount} {tx(language, 'open bill(s)', 'টি বকেয়া বিল')}</div>
         </div>
         <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4">
-          <div className="text-xs text-gray-500">Advance Credit</div>
+          <div className="text-xs text-gray-500">{tx(language, 'Advance Credit', 'অগ্রিম স্থিতি')}</div>
           <div className="mt-1 text-lg font-bold text-[#536B4D]">{money(summary.advanceCreditTotal)}</div>
-          <div className="mt-0.5 text-[11px] text-gray-500">Unallocated balance</div>
+          <div className="mt-0.5 text-[11px] text-gray-500">{tx(language, 'Unallocated balance', 'অসমন্বিত স্থিতি')}</div>
         </div>
         <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4">
-          <div className="text-xs text-gray-500">Service Requests</div>
+          <div className="text-xs text-gray-500">{tx(language, 'Service Requests', 'সার্ভিস রিকোয়েস্ট')}</div>
           <div className="mt-1 text-lg font-bold text-[#29352D]">{summary.sortedRequests.length}</div>
-          <div className="mt-0.5 text-[11px] text-gray-500">{summary.openReqCount} open</div>
+          <div className="mt-0.5 text-[11px] text-gray-500">{summary.openReqCount} {tx(language, 'open', 'টি চলমান')}</div>
         </div>
       </div>
 
       {/* Section Tabs */}
       <div className="flex flex-wrap gap-1.5 bg-[#F7F4EC] p-1.5 rounded-xl border border-[#E8E1D4] no-print">
         {[
-          { id: 'statement', label: 'Statement of Account', icon: FileText },
-          { id: 'bills', label: `Bills & Allocations (${summary.billMetrics.length})`, icon: FileText },
-          { id: 'payments', label: `Payment History (${summary.sortedReceipts.length})`, icon: CreditCard },
-          { id: 'flat', label: 'Flat, Ownership & Utilities', icon: Home },
-          { id: 'requests', label: `Requests & Notices (${summary.sortedRequests.length}/${summary.activeNotices.length})`, icon: Bell },
+          { id: 'statement', label: tx(language, 'Statement of Account', 'হিসাব বিবরণী (Statement)'), icon: FileText },
+          { id: 'bills', label: `${tx(language, 'Bills & Allocations', 'বিল ও সমন্বয়')} (${summary.billMetrics.length})`, icon: FileText },
+          { id: 'payments', label: `${tx(language, 'Payment History', 'পেমেন্টের ইতিহাস')} (${summary.sortedReceipts.length})`, icon: CreditCard },
+          { id: 'flat', label: tx(language, 'Flat, Ownership & Utilities', 'ফ্ল্যাট, মালিকানা ও ইউটিলিটি'), icon: Home },
+          { id: 'requests', label: `${tx(language, 'Requests & Notices', 'রিকোয়েস্ট ও নোটিশ')} (${summary.sortedRequests.length}/${summary.activeNotices.length})`, icon: Bell },
         ].map((tab) => {
           const Icon = tab.icon;
           return (
@@ -231,14 +237,14 @@ export const ResidentReportsView: React.FC = () => {
         <section className="rounded-2xl border border-[#E8E1D4] bg-white p-5 shadow-2xs space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#E8E1D4] pb-3">
             <div>
-              <h2 className="font-bold text-sm text-[#29352D]">Statement of Account Ledger</h2>
+              <h2 className="font-bold text-sm text-[#29352D]">{tx(language, 'Statement of Account Ledger', 'হিসাব বিবরণী খতিয়ান (Ledger)')}</h2>
               <p className="text-xs text-gray-500">
-                Chronological billing and confirmed payment entries with running balance
+                {tx(language, 'Chronological billing and confirmed payment entries with running balance', 'ধারাবাহিক বিল ও নিশ্চিতকৃত পেমেন্টের হিসাব এবং চলমান জের')}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs no-print">
               <label className="flex items-center gap-1 text-gray-600">
-                From:
+                {tx(language, 'From:', 'শুরু:')}
                 <input
                   type="date"
                   value={fromDate}
@@ -247,7 +253,7 @@ export const ResidentReportsView: React.FC = () => {
                 />
               </label>
               <label className="flex items-center gap-1 text-gray-600">
-                To:
+                {tx(language, 'To:', 'শেষ:')}
                 <input
                   type="date"
                   value={toDate}
@@ -261,31 +267,31 @@ export const ResidentReportsView: React.FC = () => {
                   onClick={() => { setFromDate(''); setToDate(''); }}
                   className="text-xs font-semibold text-[#536B4D] hover:underline cursor-pointer"
                 >
-                  Reset
+                  {tx(language, 'Reset', 'রিসেট')}
                 </button>
               )}
             </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-[#F7F4EC] p-3 rounded-xl border border-[#E8E1D4]">
-            <div><span className="text-gray-500 block">Opening Balance</span><strong className="text-[#29352D]">{money(ledger.openingBalance)}</strong></div>
-            <div><span className="text-gray-500 block">Period Billed (Debit)</span><strong className="text-[#29352D]">{money(ledger.periodDebit)}</strong></div>
-            <div><span className="text-gray-500 block">Confirmed Paid (Credit)</span><strong className="text-emerald-700">{money(ledger.periodCredit)}</strong></div>
-            <div><span className="text-gray-500 block">Net Closing Balance</span><strong className={ledger.closingBalance > 0 ? 'text-red-700' : 'text-emerald-700'}>{money(ledger.closingBalance)}</strong></div>
+            <div><span className="text-gray-500 block">{tx(language, 'Opening Balance', 'প্রারম্ভিক জের')}</span><strong className="text-[#29352D]">{money(ledger.openingBalance)}</strong></div>
+            <div><span className="text-gray-500 block">{tx(language, 'Period Billed (Debit)', 'নির্বাচিত সময়ের বিল (ডেবিট)')}</span><strong className="text-[#29352D]">{money(ledger.periodDebit)}</strong></div>
+            <div><span className="text-gray-500 block">{tx(language, 'Confirmed Paid (Credit)', 'নিশ্চিতকৃত পরিশোধ (ক্রেডিট)')}</span><strong className="text-emerald-700">{money(ledger.periodCredit)}</strong></div>
+            <div><span className="text-gray-500 block">{tx(language, 'Net Closing Balance', 'নিট সমাপনী জের')}</span><strong className={ledger.closingBalance > 0 ? 'text-red-700' : 'text-emerald-700'}>{money(ledger.closingBalance)}</strong></div>
           </div>
 
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead className="bg-[#536B4D] text-white">
                 <tr>
-                  <th className="px-3 py-2.5 font-semibold">Date</th>
-                  <th className="px-3 py-2.5 font-semibold">Reference No</th>
-                  <th className="px-3 py-2.5 font-semibold">Type</th>
-                  <th className="px-3 py-2.5 font-semibold">Particulars</th>
-                  <th className="px-3 py-2.5 font-semibold text-right">Billed (₹)</th>
-                  <th className="px-3 py-2.5 font-semibold text-right">Paid (₹)</th>
-                  <th className="px-3 py-2.5 font-semibold text-right">Balance (₹)</th>
-                  <th className="px-3 py-2.5 font-semibold text-center">Status</th>
+                  <th className="px-3 py-2.5 font-semibold">{tx(language, 'Date', 'তারিখ')}</th>
+                  <th className="px-3 py-2.5 font-semibold">{tx(language, 'Reference No', 'রেফারেন্স নং')}</th>
+                  <th className="px-3 py-2.5 font-semibold">{tx(language, 'Type', 'ধরন')}</th>
+                  <th className="px-3 py-2.5 font-semibold">{tx(language, 'Particulars', 'বিবরণ')}</th>
+                  <th className="px-3 py-2.5 font-semibold text-right">{tx(language, 'Billed (₹)', 'বিল (₹)')}</th>
+                  <th className="px-3 py-2.5 font-semibold text-right">{tx(language, 'Paid (₹)', 'পরিশোধিত (₹)')}</th>
+                  <th className="px-3 py-2.5 font-semibold text-right">{tx(language, 'Balance (₹)', 'জের (₹)')}</th>
+                  <th className="px-3 py-2.5 font-semibold text-center">{tx(language, 'Status', 'স্ট্যাটাস')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E8E1D4]">
@@ -298,13 +304,13 @@ export const ResidentReportsView: React.FC = () => {
                     <td className="px-3 py-2.5 text-right">{row.debit > 0 ? money(row.debit) : '—'}</td>
                     <td className="px-3 py-2.5 text-right text-emerald-700 font-medium">{row.credit > 0 ? money(row.credit) : '—'}</td>
                     <td className="px-3 py-2.5 text-right font-bold text-[#29352D]">{money(row.runningBalance)}</td>
-                    <td className="px-3 py-2.5 text-center">{row.status}</td>
+                    <td className="px-3 py-2.5 text-center">{translateStatus(row.status, language)}</td>
                   </tr>
                 ))}
                 {ledger.rows.length === 0 && (
                   <tr>
                     <td colSpan={8} className="px-3 py-6 text-center text-gray-500 italic">
-                      No statement entries found in the selected period.
+                      {tx(language, 'No statement entries found in the selected period.', 'নির্বাচিত সময়কালে কোনো বিবরণী এন্ট্রি পাওয়া যায়নি।')}
                     </td>
                   </tr>
                 )}
@@ -318,20 +324,20 @@ export const ResidentReportsView: React.FC = () => {
       {section === 'bills' && (
         <div className="space-y-4">
           <section className="rounded-2xl border border-[#E8E1D4] bg-white p-5 shadow-2xs space-y-3">
-            <h2 className="font-bold text-sm text-[#29352D]">My Invoice Summary (Confirmed Allocations Only)</h2>
+            <h2 className="font-bold text-sm text-[#29352D]">{tx(language, 'My Invoice Summary (Confirmed Allocations Only)', 'আমার ইনভয়েস সারাংশ (শুধুমাত্র নিশ্চিতকৃত সমন্বয়)')}</h2>
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead className="bg-[#536B4D] text-white">
                   <tr>
-                    <th className="px-3 py-2.5">Invoice</th>
-                    <th className="px-3 py-2.5">Purpose</th>
-                    <th className="px-3 py-2.5">Period</th>
-                    <th className="px-3 py-2.5">Due Date</th>
-                    <th className="px-3 py-2.5 text-right">Net Amount</th>
-                    <th className="px-3 py-2.5 text-right">Paid</th>
-                    <th className="px-3 py-2.5 text-right">Due</th>
-                    <th className="px-3 py-2.5 text-center">Status</th>
-                    <th className="px-3 py-2.5 text-right">Action</th>
+                    <th className="px-3 py-2.5">{tx(language, 'Invoice', 'ইনভয়েস')}</th>
+                    <th className="px-3 py-2.5">{tx(language, 'Purpose', 'উদ্দেশ্য')}</th>
+                    <th className="px-3 py-2.5">{tx(language, 'Period', 'সময়কাল')}</th>
+                    <th className="px-3 py-2.5">{tx(language, 'Due Date', 'শেষ তারিখ')}</th>
+                    <th className="px-3 py-2.5 text-right">{tx(language, 'Net Amount', 'নিট পরিমাণ')}</th>
+                    <th className="px-3 py-2.5 text-right">{tx(language, 'Paid', 'পরিশোধিত')}</th>
+                    <th className="px-3 py-2.5 text-right">{tx(language, 'Due', 'বকেয়া')}</th>
+                    <th className="px-3 py-2.5 text-center">{tx(language, 'Status', 'স্ট্যাটাস')}</th>
+                    <th className="px-3 py-2.5 text-right">{tx(language, 'Action', 'কার্যক্রম')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E8E1D4]">
@@ -344,20 +350,20 @@ export const ResidentReportsView: React.FC = () => {
                       <td className="px-3 py-2.5 text-right font-semibold">{money(Number(i.Net_Charge_Amount || 0))}</td>
                       <td className="px-3 py-2.5 text-right text-emerald-700">{money(Number(i.Paid_Amount || 0))}</td>
                       <td className="px-3 py-2.5 text-right font-bold text-red-700">{money(Number(i.Outstanding_Amount || 0))}</td>
-                      <td className="px-3 py-2.5 text-center">{i.Invoice_Status}</td>
+                      <td className="px-3 py-2.5 text-center">{translateStatus(i.Invoice_Status, language)}</td>
                       <td className="px-3 py-2.5 text-right">
                         <button
                           type="button"
                           onClick={() => setPreviewInvoice(i as any)}
                           className="font-semibold text-[#536B4D] hover:underline cursor-pointer"
                         >
-                          View Bill
+                          {tx(language, 'View Bill', 'বিল দেখুন')}
                         </button>
                       </td>
                     </tr>
                   ))}
                   {summary.billMetrics.length === 0 && (
-                    <tr><td colSpan={9} className="px-3 py-6 text-center text-gray-500 italic">No invoice records found.</td></tr>
+                    <tr><td colSpan={9} className="px-3 py-6 text-center text-gray-500 italic">{tx(language, 'No invoice records found.', 'কোনো ইনভয়েস রেকর্ড পাওয়া যায়নি।')}</td></tr>
                   )}
                 </tbody>
               </table>
@@ -366,23 +372,23 @@ export const ResidentReportsView: React.FC = () => {
 
           <section className="rounded-2xl border border-[#E8E1D4] bg-white p-5 shadow-2xs space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <h2 className="font-bold text-sm text-[#29352D]">Bill-wise Allocation Details</h2>
+              <h2 className="font-bold text-sm text-[#29352D]">{tx(language, 'Bill-wise Allocation Details', 'বিল অনুযায়ী সমন্বয়ের বিবরণ')}</h2>
               <span className="text-[11px] text-gray-500">
-                Linked from Bill Wise Details & Fund Inflow Register ({linkedBillAllocations.length})
+                {tx(language, 'Linked from Bill Wise Details & Fund Inflow Register', 'বিল অনুযায়ী বিবরণ ও ফান্ড ইনফ্লো রেজিস্টারের সাথে যুক্ত')} ({linkedBillAllocations.length})
               </span>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead className="bg-[#F7F4EC] text-[#29352D]">
                   <tr>
-                    <th className="px-3 py-2">Allocation ID</th>
-                    <th className="px-3 py-2">Receipt / Txn</th>
-                    <th className="px-3 py-2">Invoice No</th>
-                    <th className="px-3 py-2">Date</th>
-                    <th className="px-3 py-2 text-right">Invoice Amt</th>
-                    <th className="px-3 py-2 text-right">Allocated</th>
-                    <th className="px-3 py-2 text-right">Balance After</th>
-                    <th className="px-3 py-2 text-right no-print">Action</th>
+                    <th className="px-3 py-2">{tx(language, 'Allocation ID', 'সমন্বয় আইডি')}</th>
+                    <th className="px-3 py-2">{tx(language, 'Receipt / Txn', 'রসিদ / লেনদেন')}</th>
+                    <th className="px-3 py-2">{tx(language, 'Invoice No', 'ইনভয়েস নং')}</th>
+                    <th className="px-3 py-2">{tx(language, 'Date', 'তারিখ')}</th>
+                    <th className="px-3 py-2 text-right">{tx(language, 'Invoice Amt', 'ইনভয়েস মূল্য')}</th>
+                    <th className="px-3 py-2 text-right">{tx(language, 'Allocated', 'সমন্বিত')}</th>
+                    <th className="px-3 py-2 text-right">{tx(language, 'Balance After', 'পরবর্তী জের')}</th>
+                    <th className="px-3 py-2 text-right no-print">{tx(language, 'Action', 'কার্যক্রম')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E8E1D4]">
@@ -407,7 +413,7 @@ export const ResidentReportsView: React.FC = () => {
                             onClick={() => setPreviewReceipt(a.receipt!)}
                             className="font-semibold text-[#536B4D] hover:underline cursor-pointer"
                           >
-                            View Receipt
+                            {tx(language, 'View Receipt', 'রসিদ দেখুন')}
                           </button>
                         ) : (
                           <span className="text-gray-400">—</span>
@@ -416,7 +422,7 @@ export const ResidentReportsView: React.FC = () => {
                     </tr>
                   ))}
                   {linkedBillAllocations.length === 0 && (
-                    <tr><td colSpan={8} className="px-3 py-4 text-center text-gray-500 italic">No bill-wise allocations on record.</td></tr>
+                    <tr><td colSpan={8} className="px-3 py-4 text-center text-gray-500 italic">{tx(language, 'No bill-wise allocations on record.', 'কোনো বিল সমন্বয়ের রেকর্ড নেই।')}</td></tr>
                   )}
                 </tbody>
               </table>
@@ -430,9 +436,9 @@ export const ResidentReportsView: React.FC = () => {
         <section className="rounded-2xl border border-[#E8E1D4] bg-white p-5 shadow-2xs space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
-              <h2 className="font-bold text-sm text-[#29352D]">My Payment History</h2>
+              <h2 className="font-bold text-sm text-[#29352D]">{tx(language, 'My Payment History', 'আমার পেমেন্টের ইতিহাস')}</h2>
               <p className="text-xs text-gray-500">
-                Reconciled across Fund Inflow Register & Bill Wise Details ({linkedHistory.summary.totalReceiptsCount} receipt(s), {linkedHistory.summary.linkedAllocationsCount} bill adjustment(s))
+                {tx(language, 'Reconciled across Fund Inflow Register & Bill Wise Details', 'ফান্ড ইনফ্লো রেজিস্টার ও বিল অনুযায়ী বিবরণের সাথে সমন্বিত')} ({linkedHistory.summary.totalReceiptsCount} {tx(language, 'receipt(s)', 'টি রসিদ')}, {linkedHistory.summary.linkedAllocationsCount} {tx(language, 'bill adjustment(s)', 'টি বিল সমন্বয়')})
               </p>
             </div>
           </div>
@@ -440,15 +446,15 @@ export const ResidentReportsView: React.FC = () => {
             <table className="w-full text-xs text-left">
               <thead className="bg-[#536B4D] text-white">
                 <tr>
-                  <th className="px-3 py-2.5">Receipt / Txn</th>
-                  <th className="px-3 py-2.5">Date</th>
-                  <th className="px-3 py-2.5">Mode & Reference</th>
-                  <th className="px-3 py-2.5 text-right">Received</th>
-                  <th className="px-3 py-2.5 text-right">Allocated</th>
-                  <th className="px-3 py-2.5 text-right">Unallocated</th>
-                  <th className="px-3 py-2.5">Adjusted Bills (Bill Wise Details)</th>
-                  <th className="px-3 py-2.5 text-center">Status</th>
-                  <th className="px-3 py-2.5 text-right no-print">Action</th>
+                  <th className="px-3 py-2.5">{tx(language, 'Receipt / Txn', 'রসিদ / লেনদেন')}</th>
+                  <th className="px-3 py-2.5">{tx(language, 'Date', 'তারিখ')}</th>
+                  <th className="px-3 py-2.5">{tx(language, 'Mode & Reference', 'মাধ্যম ও রেফারেন্স')}</th>
+                  <th className="px-3 py-2.5 text-right">{tx(language, 'Received', 'প্রাপ্তি')}</th>
+                  <th className="px-3 py-2.5 text-right">{tx(language, 'Allocated', 'সমন্বিত')}</th>
+                  <th className="px-3 py-2.5 text-right">{tx(language, 'Unallocated', 'অসমন্বিত')}</th>
+                  <th className="px-3 py-2.5">{tx(language, 'Adjusted Bills (Bill Wise Details)', 'সমন্বিত বিল (বিল অনুযায়ী বিবরণ)')}</th>
+                  <th className="px-3 py-2.5 text-center">{tx(language, 'Status', 'স্ট্যাটাস')}</th>
+                  <th className="px-3 py-2.5 text-right no-print">{tx(language, 'Action', 'কার্যক্রম')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E8E1D4]">
@@ -485,18 +491,18 @@ export const ResidentReportsView: React.FC = () => {
                                   <span>{alloc.allocationId}</span>
                                   {alloc.invoicePurpose && <span>· {alloc.invoicePurpose}</span>}
                                   <span>· {formatDateDisplay(alloc.allocationDate, '—')}</span>
-                                  <span>· Bal After: {money(alloc.outstandingAfter)}</span>
+                                  <span>· {tx(language, 'Bal After:', 'পরবর্তী জের:')} {money(alloc.outstandingAfter)}</span>
                                 </div>
                               </div>
                             ))}
                           </div>
                         ) : entry.isConfirmed && entry.unallocatedAmount > 0 ? (
-                          <span className="text-[11px] text-amber-700 font-medium">Unallocated Advance</span>
+                          <span className="text-[11px] text-amber-700 font-medium">{tx(language, 'Unallocated Advance', 'অসমন্বিত অগ্রিম')}</span>
                         ) : (
                           <span className="text-[11px] text-gray-400">—</span>
                         )}
                       </td>
-                      <td className="px-3 py-2.5 text-center">{entry.status}</td>
+                      <td className="px-3 py-2.5 text-center">{translateStatus(entry.status, language)}</td>
                       <td className="px-3 py-2.5 text-right no-print">
                         {entry.isConfirmed && entry.receiptNumber ? (
                           <button
@@ -504,7 +510,7 @@ export const ResidentReportsView: React.FC = () => {
                             onClick={() => setPreviewReceipt(r)}
                             className="font-semibold text-[#536B4D] hover:underline cursor-pointer"
                           >
-                            View Receipt
+                            {tx(language, 'View Receipt', 'রসিদ দেখুন')}
                           </button>
                         ) : (
                           <span className="text-gray-400">—</span>
@@ -514,18 +520,18 @@ export const ResidentReportsView: React.FC = () => {
                   );
                 })}
                 {linkedHistory.entries.length === 0 && (
-                  <tr><td colSpan={9} className="px-3 py-6 text-center text-gray-500 italic">No payment records found.</td></tr>
+                  <tr><td colSpan={9} className="px-3 py-6 text-center text-gray-500 italic">{tx(language, 'No payment records found.', 'কোনো পেমেন্ট রেকর্ড পাওয়া যায়নি।')}</td></tr>
                 )}
               </tbody>
               {linkedHistory.entries.length > 0 && (
                 <tfoot className="bg-[#F7F4EC] border-t border-[#E8E1D4] font-bold text-[#29352D]">
                   <tr>
-                    <td colSpan={3} className="px-3 py-2.5">Confirmed Totals</td>
+                    <td colSpan={3} className="px-3 py-2.5">{tx(language, 'Confirmed Totals', 'নিশ্চিতকৃত মোট')}</td>
                     <td className="px-3 py-2.5 text-right">{money(linkedHistory.summary.confirmedReceivedTotal)}</td>
                     <td className="px-3 py-2.5 text-right text-emerald-700">{money(linkedHistory.summary.allocatedTotal)}</td>
                     <td className="px-3 py-2.5 text-right text-amber-700">{money(linkedHistory.summary.unallocatedTotal)}</td>
                     <td colSpan={3} className="px-3 py-2.5 text-[11px] font-normal text-gray-600">
-                      {linkedHistory.summary.confirmedCount} confirmed · {linkedHistory.summary.pendingCount} pending
+                      {linkedHistory.summary.confirmedCount} {tx(language, 'confirmed', 'টি নিশ্চিতকৃত')} · {linkedHistory.summary.pendingCount} {tx(language, 'pending', 'টি অপেক্ষমাণ')}
                     </td>
                   </tr>
                 </tfoot>
@@ -539,32 +545,32 @@ export const ResidentReportsView: React.FC = () => {
       {section === 'flat' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <section className="rounded-2xl border border-[#E8E1D4] bg-white p-5 shadow-2xs space-y-2 text-xs">
-            <h2 className="font-bold text-sm text-[#29352D] border-b border-[#E8E1D4] pb-2">Property & Ownership Record</h2>
-            <p><strong>Flat:</strong> {residentProperty?.Flat_No || '—'} ({residentProperty?.Block_Tower || '—'}, Floor {residentProperty?.Floor_No ?? '—'})</p>
-            <p><strong>Configuration:</strong> {residentProperty?.Property_Type || '—'} · <strong>Occupancy:</strong> {residentProperty?.Occupancy_Status || '—'}</p>
-            <p><strong>Areas (Sq.Ft):</strong> Carpet {residentProperty?.Carpet_Area ?? '—'} · Structural {residentProperty?.Structural_Area ?? '—'} · Super Built-up {residentProperty?.Super_Built_up_Area ?? '—'}</p>
-            <p><strong>Owner:</strong> {summary.currentOwner?.Owner_Name || currentUser.Full_Name || '—'} ({summary.currentOwner?.Mobile_No || currentUser.Mobile_No || '—'})</p>
-            <p><strong>Current Ownership:</strong> {summary.currentOwnership?.Ownership_ID || currentUser.Ownership_ID || '—'} (Deed: {summary.currentOwnership?.Deed_No || '—'})</p>
+            <h2 className="font-bold text-sm text-[#29352D] border-b border-[#E8E1D4] pb-2">{tx(language, 'Property & Ownership Record', 'ফ্ল্যাট ও মালিকানার রেকর্ড')}</h2>
+            <p><strong>{tx(language, 'Flat:', 'ফ্ল্যাট:')}</strong> {residentProperty?.Flat_No || '—'} ({residentProperty?.Block_Tower || '—'}, {tx(language, 'Floor', 'তলা')} {residentProperty?.Floor_No ?? '—'})</p>
+            <p><strong>{tx(language, 'Configuration:', 'ধরন:')}</strong> {residentProperty?.Property_Type || '—'} · <strong>{tx(language, 'Occupancy:', 'বসবাস:')}</strong> {translateStatus(residentProperty?.Occupancy_Status || '—', language)}</p>
+            <p><strong>{tx(language, 'Areas (Sq.Ft):', 'আয়তন (Sq.Ft):')}</strong> {tx(language, 'Carpet', 'কার্পেট')} {residentProperty?.Carpet_Area ?? '—'} · {tx(language, 'Structural', 'স্ট্রাকচারাল')} {residentProperty?.Structural_Area ?? '—'} · {tx(language, 'Super Built-up', 'সুপার বিল্ট-আপ')} {residentProperty?.Super_Built_up_Area ?? '—'}</p>
+            <p><strong>{tx(language, 'Owner:', 'মালিক:')}</strong> {summary.currentOwner?.Owner_Name || currentUser.Full_Name || '—'} ({summary.currentOwner?.Mobile_No || currentUser.Mobile_No || '—'})</p>
+            <p><strong>{tx(language, 'Current Ownership:', 'বর্তমান মালিকানা:')}</strong> {summary.currentOwnership?.Ownership_ID || currentUser.Ownership_ID || '—'} ({tx(language, 'Deed:', 'দলিল:')} {summary.currentOwnership?.Deed_No || '—'})</p>
             {summary.activeTenants.length > 0 && (
               <div className="pt-2 border-t border-[#E8E1D4]">
-                <strong className="block mb-1">Active Tenant(s):</strong>
+                <strong className="block mb-1">{tx(language, 'Active Tenant(s):', 'সক্রিয় ভাড়াটিয়া:')}</strong>
                 {summary.activeTenants.map((t) => (
-                  <p key={t.Tenant_ID}>{t.Tenant_Name} · {t.Mobile_No || '—'} ({t.Status})</p>
+                  <p key={t.Tenant_ID}>{t.Tenant_Name} · {t.Mobile_No || '—'} ({translateStatus(t.Status, language)})</p>
                 ))}
               </div>
             )}
           </section>
 
           <section className="rounded-2xl border border-[#E8E1D4] bg-white p-5 shadow-2xs space-y-2 text-xs">
-            <h2 className="font-bold text-sm text-[#29352D] border-b border-[#E8E1D4] pb-2">Registered Utilities</h2>
+            <h2 className="font-bold text-sm text-[#29352D] border-b border-[#E8E1D4] pb-2">{tx(language, 'Registered Utilities', 'নিবন্ধিত ইউটিলিটি সংযোগ')}</h2>
             {summary.activeUtilities.map((u) => (
               <div key={u.Utility_ID} className="border-b border-[#E8E1D4]/70 py-2">
-                <strong>{u.Utility_Type}</strong> · <span className="text-gray-600">{u.Status || 'Active'}</span>
-                <div className="text-gray-500">Consumer ID: {u.Consumer_ID || '—'} · Meter: {u.Meter_No || '—'}</div>
+                <strong>{u.Utility_Type}</strong> · <span className="text-gray-600">{translateStatus(u.Status || 'Active', language)}</span>
+                <div className="text-gray-500">{tx(language, 'Consumer ID:', 'কনজিউমার আইডি:')} {u.Consumer_ID || '—'} · {tx(language, 'Meter:', 'মিটার:')} {u.Meter_No || '—'}</div>
               </div>
             ))}
             {summary.activeUtilities.length === 0 && (
-              <p className="text-gray-500 italic">No utility records linked to this property.</p>
+              <p className="text-gray-500 italic">{tx(language, 'No utility records linked to this property.', 'এই ফ্ল্যাটের সাথে কোনো ইউটিলিটি রেকর্ড যুক্ত নেই।')}</p>
             )}
           </section>
         </div>
@@ -576,24 +582,24 @@ export const ResidentReportsView: React.FC = () => {
           <section className="rounded-2xl border border-[#E8E1D4] bg-white p-5 shadow-2xs space-y-2">
             <h2 className="font-bold text-sm text-[#29352D] flex items-center gap-1.5">
               <Wrench className="h-4 w-4 text-[#536B4D]" />
-              My Activity Requests ({summary.sortedRequests.length})
+              {tx(language, 'My Activity Requests', 'আমার সার্ভিস রিকোয়েস্ট')} ({summary.sortedRequests.length})
             </h2>
             {summary.sortedRequests.map((r) => (
               <div key={r.Request_ID} className="border-b border-[#E8E1D4]/70 py-2 text-xs">
                 <div className="flex justify-between">
                   <strong>{r.Request_Number || r.Request_ID} · {r.Subject || r.Request_Category}</strong>
-                  <span className="font-semibold text-[#536B4D]">{r.Request_Status}</span>
+                  <span className="font-semibold text-[#536B4D]">{translateStatus(r.Request_Status, language)}</span>
                 </div>
-                <div className="text-gray-500">{formatDateDisplay(r.Request_Date, '—')} · Priority: {r.Priority}</div>
+                <div className="text-gray-500">{formatDateDisplay(r.Request_Date, '—')} · {tx(language, 'Priority:', 'অগ্রাধিকার:')} {translateStatus(r.Priority, language)}</div>
               </div>
             ))}
-            {summary.sortedRequests.length === 0 && <p className="text-xs text-gray-500 italic">No requests found.</p>}
+            {summary.sortedRequests.length === 0 && <p className="text-xs text-gray-500 italic">{tx(language, 'No requests found.', 'কোনো রিকোয়েস্ট পাওয়া যায়নি।')}</p>}
           </section>
 
           <section className="rounded-2xl border border-[#E8E1D4] bg-white p-5 shadow-2xs space-y-2">
             <h2 className="font-bold text-sm text-[#29352D] flex items-center gap-1.5">
               <Bell className="h-4 w-4 text-[#536B4D]" />
-              Active Notices ({summary.activeNotices.length}) & Gallery ({summary.activeGalleryEvents.length})
+              {tx(language, 'Active Notices', 'সক্রিয় নোটিশ')} ({summary.activeNotices.length}) & {tx(language, 'Gallery', 'গ্যালারি')} ({summary.activeGalleryEvents.length})
             </h2>
             {summary.activeNotices.slice(0, 10).map((n) => (
               <div key={n.Notice_ID} className="border-b border-[#E8E1D4]/70 py-2 text-xs">
@@ -601,7 +607,7 @@ export const ResidentReportsView: React.FC = () => {
                 <div className="text-gray-500">{formatDateDisplay(n.Publish_Date, '—')} · {n.Notice_Category}</div>
               </div>
             ))}
-            {summary.activeNotices.length === 0 && <p className="text-xs text-gray-500 italic">No active notices right now.</p>}
+            {summary.activeNotices.length === 0 && <p className="text-xs text-gray-500 italic">{tx(language, 'No active notices right now.', 'বর্তমানে কোনো সক্রিয় নোটিশ নেই।')}</p>}
           </section>
         </div>
       )}

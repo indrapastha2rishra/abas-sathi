@@ -31,6 +31,8 @@ import {
 import { GeneratedPdfDocument } from '../../utils/pdfDocumentGenerator';
 import { UserRole } from '../../types/database';
 import { roundMoney, toInvoiceAmount } from '../../utils/invoiceOutstanding';
+import { useApp } from '../../context/AppContext';
+import { tx, translateStatus } from '../../utils/i18n';
 
 interface WhatsAppShareModalProps {
   isOpen: boolean;
@@ -80,6 +82,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
   bulkItems,
   createPdfForItem,
 }) => {
+  const { language } = useApp();
   const isBulkMode = Array.isArray(bulkItems) && bulkItems.length > 0;
 
   // Single-recipient state
@@ -162,10 +165,23 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
   const handleDownloadAttachment = () => {
     if (!pdfDoc) return;
     triggerBlobDownload(pdfDoc.blob, pdfDoc.fileName);
-    setShareHint(`Downloaded ${pdfDoc.fileName}. You can attach it directly in WhatsApp.`);
+    setShareHint(
+      tx(
+        language,
+        `Downloaded ${pdfDoc.fileName}. You can attach it directly in WhatsApp.`,
+        `${pdfDoc.fileName} ডাউনলোড হয়েছে। আপনি সরাসরি WhatsApp-এ এটি সংযুক্ত করতে পারেন।`
+      )
+    );
   };
 
   const handleSendViaWhatsApp = async () => {
+    if (phone.trim() && !singlePhoneCheck.valid) {
+      setShareHint(
+        singlePhoneCheck.error ||
+          tx(language, 'Enter a valid 10-digit Indian mobile number.', 'একটি সঠিক ১০-অঙ্কের ভারতীয় মোবাইল নম্বর লিখুন।')
+      );
+      return;
+    }
     if (pdfDoc) {
       const nav = typeof navigator !== 'undefined' ? (navigator as any) : null;
       if (nav?.share && typeof nav.canShare === 'function') {
@@ -184,6 +200,15 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
         }
       }
       triggerBlobDownload(pdfDoc.blob, pdfDoc.fileName);
+      openExternalLink(whatsappUrl);
+      setShareHint(
+        tx(
+          language,
+          'Attachment downloaded – attach it manually in WhatsApp.',
+          'অ্যাটাচমেন্ট ডাউনলোড হয়েছে – অনুগ্রহ করে WhatsApp-এ ম্যানুয়ালি সংযুক্ত করুন।'
+        )
+      );
+      return;
     }
     openExternalLink(whatsappUrl);
     onClose();
@@ -216,10 +241,18 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
     try {
       const generated = createPdfForItem(row);
       triggerBlobDownload(generated.blob, generated.fileName);
-      setBulkHint(`Downloaded ${generated.fileName} for Flat ${row.flatNo}. Attach it inside WhatsApp if needed.`);
+      setBulkHint(
+        tx(
+          language,
+          `Downloaded ${generated.fileName} for Flat ${row.flatNo}. Attach it inside WhatsApp if needed.`,
+          `ফ্ল্যাট ${row.flatNo}-এর জন্য ${generated.fileName} ডাউনলোড হয়েছে। প্রয়োজনে WhatsApp-এ সংযুক্ত করুন।`
+        )
+      );
       return generated;
     } catch {
-      setBulkHint(`Could not generate PDF for Flat ${row.flatNo}.`);
+      setBulkHint(
+        tx(language, `Could not generate PDF for Flat ${row.flatNo}.`, `ফ্ল্যাট ${row.flatNo}-এর জন্য PDF তৈরি করা যায়নি।`)
+      );
       return null;
     }
   };
@@ -230,7 +263,11 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
       updateRecipient(row.id, { phoneValid: false, phoneError: check.error });
       setActiveRecipientId(row.id);
       setBulkHint(
-        `Flat ${row.flatNo} (${row.recipientName}) needs a valid 10-digit Indian mobile number before opening WhatsApp.`
+        tx(
+          language,
+          `Flat ${row.flatNo} (${row.recipientName}) needs a valid 10-digit Indian mobile number before opening WhatsApp.`,
+          `WhatsApp খোলার আগে ফ্ল্যাট ${row.flatNo} (${row.recipientName})-এর একটি সঠিক ১০-অঙ্কের মোবাইল নম্বর প্রয়োজন।`
+        )
       );
       return;
     }
@@ -253,8 +290,16 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
     });
     setBulkHint(
       pdfFileName
-        ? `Opened WhatsApp chat for Flat ${row.flatNo} (+${check.normalized}) and downloaded ${pdfFileName}.`
-        : `Opened WhatsApp chat for Flat ${row.flatNo} (+${check.normalized}).`
+        ? tx(
+            language,
+            `Opened WhatsApp chat for Flat ${row.flatNo} (+${check.normalized}). Attachment downloaded – attach it manually in WhatsApp. (${pdfFileName})`,
+            `ফ্ল্যাট ${row.flatNo} (+${check.normalized})-এর WhatsApp চ্যাট খোলা হয়েছে। অ্যাটাচমেন্ট ডাউনলোড হয়েছে – WhatsApp-এ ম্যানুয়ালি সংযুক্ত করুন। (${pdfFileName})`
+          )
+        : tx(
+            language,
+            `Opened WhatsApp chat for Flat ${row.flatNo} (+${check.normalized}).`,
+            `ফ্ল্যাট ${row.flatNo} (+${check.normalized})-এর WhatsApp চ্যাট খোলা হয়েছে।`
+          )
     );
   };
 
@@ -264,7 +309,11 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
     );
     if (!nextRow) {
       setBulkHint(
-        'No pending selected recipients with a valid mobile number remain. Review any invalid numbers or confirm sent items.'
+        tx(
+          language,
+          'No pending selected recipients with a valid mobile number remain. Review any invalid numbers or confirm sent items.',
+          'সঠিক মোবাইল নম্বরসহ আর কোনো অপেক্ষমাণ প্রাপক বাকি নেই। ভুল নম্বর যাচাই করুন বা পাঠানো আইটেম নিশ্চিত করুন।'
+        )
       );
       return;
     }
@@ -276,7 +325,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
     if (!createPdfForItem) return;
     const targets = recipients.filter((r) => r.selected);
     if (!targets.length) {
-      setBulkHint('Select at least one recipient to download PDFs.');
+      setBulkHint(tx(language, 'Select at least one recipient to download PDFs.', 'PDF ডাউনলোডের জন্য অন্তত একজন প্রাপক নির্বাচন করুন।'));
       return;
     }
     targets.forEach((row, idx) => {
@@ -289,13 +338,25 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
         }
       }, idx * 180);
     });
-    setBulkHint(`Preparing PDF downloads for ${targets.length} selected invoice(s).`);
+    setBulkHint(
+      tx(
+        language,
+        `Preparing PDF downloads for ${targets.length} selected invoice(s).`,
+        `নির্বাচিত ${targets.length}টি ইনভয়েসের PDF ডাউনলোড প্রস্তুত হচ্ছে।`
+      )
+    );
   };
 
   const handleMarkSelectedConfirmed = () => {
     const selectedValidCount = recipients.filter((r) => r.selected && r.phoneValid).length;
     if (!selectedValidCount) {
-      setBulkHint('Select recipients with valid mobile numbers to mark as Manually Confirmed.');
+      setBulkHint(
+        tx(
+          language,
+          'Select recipients with valid mobile numbers to mark as Manually Confirmed.',
+          'নিশ্চিত হিসেবে চিহ্নিত করতে সঠিক মোবাইল নম্বরসহ প্রাপক নির্বাচন করুন।'
+        )
+      );
       return;
     }
     setRecipients((prev) =>
@@ -303,7 +364,13 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
         r.selected && r.phoneValid ? { ...r, status: 'Manually Confirmed' as BulkWhatsAppSendStatus } : r
       )
     );
-    setBulkHint(`Marked ${selectedValidCount} recipient(s) as Manually Confirmed.`);
+    setBulkHint(
+      tx(
+        language,
+        `Marked ${selectedValidCount} recipient(s) as Manually Confirmed.`,
+        `${selectedValidCount} জন প্রাপককে হাতে-কলমে নিশ্চিতকৃত হিসেবে চিহ্নিত করা হয়েছে।`
+      )
+    );
   };
 
   const handleCopyActiveMessage = async () => {
@@ -344,8 +411,12 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
               </h3>
               <p className="text-[11px] text-gray-500 truncate">
                 {isBulkMode
-                  ? `${bulkStats.total} recipient(s) • Click-to-chat via WhatsApp (wa.me)`
-                  : `${recipientName}${flatNo ? ` • Flat ${flatNo}` : ''}`}
+                  ? tx(
+                      language,
+                      `${bulkStats.total} recipient(s) • Click-to-chat via WhatsApp (wa.me)`,
+                      `${bulkStats.total} জন প্রাপক • WhatsApp-এর মাধ্যমে পাঠান (wa.me)`
+                    )
+                  : `${recipientName}${flatNo ? ` • ${tx(language, 'Flat', 'ফ্ল্যাট')} ${flatNo}` : ''}`}
               </p>
             </div>
           </div>
@@ -353,7 +424,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
             type="button"
             onClick={onClose}
             className="rounded-lg p-1.5 text-[#29352D]/70 hover:bg-[#E8E1D4] hover:text-[#29352D] cursor-pointer"
-            aria-label="Close"
+            aria-label={tx(language, 'Close', 'বন্ধ করুন')}
           >
             <X className="h-5 w-5" />
           </button>
@@ -365,33 +436,37 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
             <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-[11px] text-amber-900 flex items-start gap-2">
               <Info className="h-4 w-4 shrink-0 mt-0.5 text-amber-700" />
               <p>
-                Browser click-to-chat (<span className="font-mono">wa.me</span>) opens WhatsApp with each owner&apos;s pre-filled message and downloads the PDF invoice for attachment. Automated silent background WhatsApp delivery is not performed—confirm each send after dispatching in WhatsApp.
+                {tx(
+                  language,
+                  'Browser click-to-chat (wa.me) opens WhatsApp with each owner\'s pre-filled message and downloads the PDF invoice for attachment. Automated silent background WhatsApp delivery is not performed—confirm each send after dispatching in WhatsApp.',
+                  'ব্রাউজার থেকে সরাসরি WhatsApp চ্যাট (wa.me) পূর্ব-লিখিত বার্তাসহ খোলে এবং সংযুক্তির জন্য PDF ডাউনলোড করে। ব্যাকগ্রাউন্ডে স্বয়ংক্রিয় মেসেজ পাঠানো হয় না—WhatsApp-এ পাঠানোর পর প্রতিটি নিশ্চিত করুন।'
+                )}
               </p>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
               <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2">
-                <span className="block text-[10px] text-gray-500">Recipients</span>
+                <span className="block text-[10px] text-gray-500">{tx(language, 'Recipients', 'মোট প্রাপক')}</span>
                 <strong className="text-sm text-[#29352D]">{bulkStats.total}</strong>
               </div>
               <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2">
-                <span className="block text-[10px] text-gray-500">Selected</span>
+                <span className="block text-[10px] text-gray-500">{tx(language, 'Selected', 'নির্বাচিত')}</span>
                 <strong className="text-sm text-[#536B4D]">{bulkStats.selected}</strong>
               </div>
               <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2">
-                <span className="block text-[10px] text-emerald-700">Valid Mobile</span>
+                <span className="block text-[10px] text-emerald-700">{tx(language, 'Valid Mobile', 'সঠিক মোবাইল')}</span>
                 <strong className="text-sm text-emerald-800">{bulkStats.valid}</strong>
               </div>
               <div className="rounded-xl border border-red-200 bg-red-50/70 px-3 py-2">
-                <span className="block text-[10px] text-red-700">Invalid / Missing</span>
+                <span className="block text-[10px] text-red-700">{tx(language, 'Invalid / Missing', 'ভুল / অনুপস্থিত')}</span>
                 <strong className="text-sm text-red-800">{bulkStats.invalid}</strong>
               </div>
               <div className="rounded-xl border border-sky-200 bg-sky-50/70 px-3 py-2">
-                <span className="block text-[10px] text-sky-700">Opened / Shared</span>
+                <span className="block text-[10px] text-sky-700">{tx(language, 'Opened / Shared', 'খোলা / শেয়ার')}</span>
                 <strong className="text-sm text-sky-800">{bulkStats.opened}</strong>
               </div>
               <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2">
-                <span className="block text-[10px] text-emerald-700">Manually Confirmed</span>
+                <span className="block text-[10px] text-emerald-700">{tx(language, 'Manually Confirmed', 'নিশ্চিতকৃত')}</span>
                 <strong className="text-sm text-emerald-800">{bulkStats.confirmed}</strong>
               </div>
             </div>
@@ -406,7 +481,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
                   }
                   className="rounded-lg border border-[#E8E1D4] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#29352D] hover:bg-neutral-50 cursor-pointer"
                 >
-                  Select Valid Only
+                  {tx(language, 'Select Valid Only', 'সঠিক নম্বরগুলো নির্বাচন')}
                 </button>
                 <button
                   type="button"
@@ -415,7 +490,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
                   }
                   className="rounded-lg border border-[#E8E1D4] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#29352D] hover:bg-neutral-50 cursor-pointer"
                 >
-                  Select All
+                  {tx(language, 'Select All', 'সব নির্বাচন')}
                 </button>
                 <button
                   type="button"
@@ -424,7 +499,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
                   }
                   className="rounded-lg border border-[#E8E1D4] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#29352D] hover:bg-neutral-50 cursor-pointer"
                 >
-                  Clear
+                  {tx(language, 'Clear', 'পরিষ্কার')}
                 </button>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -435,7 +510,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
                     className="inline-flex items-center gap-1.5 rounded-lg border border-[#536B4D] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#536B4D] hover:bg-[#536B4D]/10 cursor-pointer"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    <span>Download Selected PDFs</span>
+                    <span>{tx(language, 'Download Selected PDFs', 'নির্বাচিত PDF ডাউনলোড')}</span>
                   </button>
                 )}
                 <button
@@ -444,7 +519,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50 cursor-pointer"
                 >
                   <CheckCheck className="h-3.5 w-3.5" />
-                  <span>Mark Selected Confirmed</span>
+                  <span>{tx(language, 'Mark Selected Confirmed', 'নিশ্চিত হিসেবে চিহ্নিত')}</span>
                 </button>
                 <button
                   type="button"
@@ -452,7 +527,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
                 >
                   <Send className="h-3.5 w-3.5" />
-                  <span>Open Next Pending on WhatsApp</span>
+                  <span>{tx(language, 'Open Next Pending on WhatsApp', 'পরবর্তী বাকিটি WhatsApp-এ খুলুন')}</span>
                 </button>
               </div>
             </div>
@@ -472,13 +547,13 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
                 <table className="w-full text-left text-xs">
                   <thead className="bg-[#536B4D] text-white sticky top-0 z-10">
                     <tr>
-                      <th className="px-3 py-2 font-semibold w-8">Sel</th>
-                      <th className="px-3 py-2 font-semibold">Flat / Invoice</th>
-                      <th className="px-3 py-2 font-semibold">Owner</th>
-                      <th className="px-3 py-2 font-semibold">Mobile No. (Editable)</th>
-                      <th className="px-3 py-2 font-semibold text-right">Net Amount</th>
-                      <th className="px-3 py-2 font-semibold text-center">Status</th>
-                      <th className="px-3 py-2 font-semibold text-right">Actions</th>
+                      <th className="px-3 py-2 font-semibold w-8">{tx(language, 'Sel', 'নির্বাচন')}</th>
+                      <th className="px-3 py-2 font-semibold">{tx(language, 'Flat / Invoice', 'ফ্ল্যাট / ইনভয়েস')}</th>
+                      <th className="px-3 py-2 font-semibold">{tx(language, 'Owner', 'মালিক')}</th>
+                      <th className="px-3 py-2 font-semibold">{tx(language, 'Mobile No. (Editable)', 'মোবাইল নম্বর (সম্পাদনাযোগ্য)')}</th>
+                      <th className="px-3 py-2 font-semibold text-right">{tx(language, 'Net Amount', 'নিট পরিমাণ')}</th>
+                      <th className="px-3 py-2 font-semibold text-center">{tx(language, 'Status', 'অবস্থা')}</th>
+                      <th className="px-3 py-2 font-semibold text-right">{tx(language, 'Actions', 'কার্যক্রম')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E8E1D4]">
@@ -501,7 +576,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
                             />
                           </td>
                           <td className="px-3 py-2 align-top">
-                            <div className="font-bold text-[#29352D]">Flat {row.flatNo}</div>
+                            <div className="font-bold text-[#29352D]">{tx(language, 'Flat', 'ফ্ল্যাট')} {row.flatNo}</div>
                             <div className="text-[10px] font-mono text-gray-500">{invNo}</div>
                           </td>
                           <td className="px-3 py-2 align-top font-medium text-[#29352D]">
@@ -513,7 +588,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
                               aria-label={`Mobile number for Flat ${row.flatNo}`}
                               value={row.phone}
                               onChange={(e) => handleBulkPhoneChange(row.id, e.target.value)}
-                              placeholder="10-digit mobile"
+                              placeholder={tx(language, '10-digit mobile', '১০-অঙ্কের মোবাইল')}
                               className={`w-36 rounded-lg border px-2 py-1 font-mono text-[11px] focus:outline-hidden ${
                                 row.phoneValid
                                   ? 'border-[#E8E1D4] bg-white text-[#29352D] focus:border-[#536B4D]'
@@ -523,7 +598,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
                             {!row.phoneValid && (
                               <span className="mt-0.5 flex items-center gap-1 text-[10px] font-medium text-red-700">
                                 <AlertTriangle className="h-3 w-3 shrink-0" />
-                                <span>{row.phoneError || 'Invalid mobile'}</span>
+                                <span>{row.phoneError || tx(language, 'Invalid mobile', 'ভুল মোবাইল নম্বর')}</span>
                               </span>
                             )}
                           </td>
@@ -540,7 +615,11 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
                                   : 'bg-neutral-100 text-neutral-700'
                               }`}
                             >
-                              {row.status}
+                              {row.status === 'Manually Confirmed'
+                                ? tx(language, 'Manually Confirmed', 'নিশ্চিতকৃত')
+                                : row.status === 'Opened / Shared'
+                                ? tx(language, 'Opened / Shared', 'খোলা / শেয়ার')
+                                : translateStatus(row.status, language)}
                             </span>
                           </td>
                           <td className="px-3 py-2 align-top text-right">
@@ -550,14 +629,14 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
                                 onClick={() => setActiveRecipientId(row.id)}
                                 className="rounded-lg border border-[#E8E1D4] bg-white px-2 py-1 text-[10px] font-semibold text-[#29352D] hover:bg-neutral-100 cursor-pointer"
                               >
-                                Preview
+                                {tx(language, 'Preview', 'প্রিভিউ')}
                               </button>
                               {createPdfForItem && (
                                 <button
                                   type="button"
                                   onClick={() => handleDownloadRowPdf(row)}
                                   className="rounded-lg border border-[#E8E1D4] bg-white px-2 py-1 text-[10px] font-semibold text-[#536B4D] hover:bg-[#F7F4EC] cursor-pointer"
-                                  title={`Download PDF for Flat ${row.flatNo}`}
+                                  title={tx(language, `Download PDF for Flat ${row.flatNo}`, `ফ্ল্যাট ${row.flatNo}-এর PDF ডাউনলোড`)}
                                 >
                                   PDF
                                 </button>
@@ -586,7 +665,9 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
                                 }
                                 className="rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
                               >
-                                {row.status === 'Manually Confirmed' ? 'Confirmed' : 'Confirm'}
+                                {row.status === 'Manually Confirmed'
+                                  ? tx(language, 'Confirmed', 'নিশ্চিতকৃত')
+                                  : tx(language, 'Confirm', 'নিশ্চিত')}
                               </button>
                             </div>
                           </td>
@@ -604,7 +685,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <span className="font-bold text-[#29352D]">
-                      Message Preview — Flat {activeRecipient.flatNo} ({activeRecipient.recipientName})
+                      {tx(language, 'Message Preview', 'বার্তার প্রিভিউ')} — {tx(language, 'Flat', 'ফ্ল্যাট')} {activeRecipient.flatNo} ({activeRecipient.recipientName})
                     </span>
                     <span className="ml-2 text-[11px] text-gray-500">
                       {activeRecipient.invoice.Invoice_Number || activeRecipient.invoice.InvoiceID}
@@ -617,7 +698,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
                       className="inline-flex items-center gap-1 rounded-lg border border-[#E8E1D4] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#29352D] hover:bg-neutral-50 cursor-pointer"
                     >
                       {bulkCopied ? <Check className="h-3 w-3 text-emerald-700" /> : <Copy className="h-3 w-3" />}
-                      <span>{bulkCopied ? 'Copied' : 'Copy Text'}</span>
+                      <span>{bulkCopied ? tx(language, 'Copied', 'কপি হয়েছে') : tx(language, 'Copy Text', 'বার্তা কপি করুন')}</span>
                     </button>
                     <button
                       type="button"
@@ -625,7 +706,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
                       className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
                     >
                       <MessageCircle className="h-3 w-3" />
-                      <span>Open WhatsApp</span>
+                      <span>{tx(language, 'Open WhatsApp', 'WhatsApp খুলুন')}</span>
                       <ExternalLink className="h-3 w-3" />
                     </button>
                   </div>
@@ -646,7 +727,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
                 onClick={onClose}
                 className="rounded-xl border border-[#E8E1D4] px-4 py-2 text-xs font-semibold text-[#29352D] hover:bg-neutral-100 cursor-pointer"
               >
-                Done / Close
+                {tx(language, 'Done / Close', 'সম্পন্ন / বন্ধ করুন')}
               </button>
             </div>
           </div>
@@ -654,7 +735,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
           <div className="overflow-y-auto p-5 space-y-4 text-xs">
             <div>
               <label className="block font-semibold text-[#29352D] mb-1">
-                Recipient WhatsApp Mobile Number:
+                {tx(language, 'Recipient WhatsApp Mobile Number:', 'প্রাপকের WhatsApp মোবাইল নম্বর:')}
               </label>
               <input
                 type="tel"
@@ -665,8 +746,8 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
               />
               <p className={`mt-1 text-[10px] ${singlePhoneCheck.valid ? 'text-emerald-700' : 'text-amber-700'}`}>
                 {normalizedPhone && singlePhoneCheck.valid
-                  ? `Ready to open WhatsApp chat with +${normalizedPhone}`
-                  : singlePhoneCheck.error || 'No valid Indian mobile number found — you can type one above or pick a contact in WhatsApp.'}
+                  ? tx(language, `Ready to open WhatsApp chat with +${normalizedPhone}`, `+${normalizedPhone}-এর সাথে WhatsApp চ্যাট খোলার জন্য প্রস্তুত`)
+                  : singlePhoneCheck.error || tx(language, 'No valid Indian mobile number found — you can type one above or pick a contact in WhatsApp.', 'কোনো সঠিক ভারতীয় মোবাইল নম্বর পাওয়া যায়নি — উপরে নম্বর লিখুন বা WhatsApp-এ পরিচিতি নির্বাচন করুন।')}
               </p>
             </div>
 
@@ -681,7 +762,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
                   </span>
                   <div className="min-w-0">
                     <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-800">
-                      Attached PDF Document
+                      {tx(language, 'Attached PDF Document', 'সংযুক্ত PDF নথি')}
                     </p>
                     <p className="text-xs font-semibold text-[#29352D] truncate">
                       {pdfDoc.fileName}{' '}
@@ -697,14 +778,14 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
                   className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 cursor-pointer shrink-0"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  <span>Download PDF</span>
+                  <span>{tx(language, 'Download PDF', 'PDF ডাউনলোড')}</span>
                 </button>
               </div>
             )}
 
             <div>
               <label className="block font-semibold text-[#29352D] mb-1">
-                Message Preview (Editable):
+                {tx(language, 'Message Preview (Editable):', 'বার্তার প্রিভিউ (সম্পাদনাযোগ্য):')}
               </label>
               <textarea
                 rows={8}
@@ -715,7 +796,11 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
             </div>
 
             {shareHint && (
-              <p className="text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5">
+              <p
+                role="status"
+                data-testid="whatsapp-share-hint"
+                className="text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5"
+              >
                 {shareHint}
               </p>
             )}
@@ -726,7 +811,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
                 onClick={onClose}
                 className="rounded-xl border border-[#E8E1D4] px-3.5 py-2 text-xs font-semibold text-[#29352D] hover:bg-neutral-100 cursor-pointer"
               >
-                Cancel
+                {tx(language, 'Cancel', 'বাতিল')}
               </button>
               <button
                 type="button"
@@ -734,7 +819,7 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3.5 py-2 text-xs font-semibold text-[#29352D] hover:bg-[#E8E1D4] cursor-pointer"
               >
                 {copied ? <Check className="h-3.5 w-3.5 text-emerald-700" /> : <Copy className="h-3.5 w-3.5" />}
-                <span>{copied ? 'Copied' : 'Copy Text'}</span>
+                <span>{copied ? tx(language, 'Copied', 'কপি হয়েছে') : tx(language, 'Copy Text', 'বার্তা কপি')}</span>
               </button>
               <button
                 type="button"
@@ -742,7 +827,11 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 shadow-xs cursor-pointer"
               >
                 <MessageCircle className="h-3.5 w-3.5" />
-                <span>{pdfDoc ? 'Send PDF & Message on WhatsApp' : 'Send on WhatsApp'}</span>
+                <span>
+                  {pdfDoc
+                    ? tx(language, 'Send PDF & Message on WhatsApp', 'WhatsApp-এ PDF ও বার্তা পাঠান')
+                    : tx(language, 'Send on WhatsApp', 'WhatsApp-এ পাঠান')}
+                </span>
                 <ExternalLink className="h-3 w-3" />
               </button>
             </div>

@@ -176,7 +176,7 @@ test('generateInvoicePdfFile automatically spills lengthy outstanding bills onto
   assert.ok(text.includes('INV-2026-0030'));
 });
 
-test('generateReceiptPdfFile produces an A5 landscape PDF with 6-column allocations, QR code, creator sign-off, owner contact, and zero Property ID', () => {
+test('generateReceiptPdfFile produces an A5 landscape PDF with Outstanding Before column, Honorary Treasurer sign-off, zero QR, owner contact, and zero Property ID', () => {
   const result = generateReceiptPdfFile({
     receipt: {
       Transaction_ID: 'TXN-100',
@@ -200,15 +200,15 @@ test('generateReceiptPdfFile produces an A5 landscape PDF with 6-column allocati
         Allocation_ID: 'AL-1',
         Transaction_ID: 'TXN-100',
         InvoiceID: 'INV-10',
-        Invoice_Number: 'INV-2026-0010',
+        Invoice_Number: 'SO001/MNT/26-27/0010',
         PropertyID: 'PROP-202',
         Ownership_ID: 'OSH-202',
         OwnerID: 'OWN-202',
         Allocation_Date: '2026-11-18',
         Invoice_Amount: 4000,
         Previously_Paid: 0,
-        Outstanding_Before: 4000,
-        Allocated_Amount: 4000,
+        Outstanding_Before: 3500,
+        Allocated_Amount: 3500,
         Outstanding_After: 0,
         Remarks: '',
         Created_By: 'USR-ACC1',
@@ -218,7 +218,7 @@ test('generateReceiptPdfFile produces an A5 landscape PDF with 6-column allocati
     invoices: [
       {
         InvoiceID: 'INV-10',
-        Invoice_Number: 'INV-2026-0010',
+        Invoice_Number: 'SO001/MNT/26-27/0010',
         Bill_Period_From: '2026-10-01',
         Bill_Period_To: '2026-10-31',
         Purpose: 'Sinking Fund',
@@ -244,22 +244,28 @@ test('generateReceiptPdfFile produces an A5 landscape PDF with 6-column allocati
   assert.equal(getPdfPageCount(result.bytes), 1);
   const text = decodePdfText(result.bytes);
   assert.ok(/\/MediaBox \[0 0 595\.2\d* 419\.5\d*\]/.test(text));
-  // Task B.1: Billing Period & Purpose from matched Invoice_Register
+  // Billing Period, Purpose, and Outstanding Before column
   assert.ok(text.includes('Billing Period'));
   assert.ok(text.includes('01-Oct-2026 to 31-Oct-2026'));
   assert.ok(text.includes('Sinking Fund'));
-  // Task C: Property ID completely absent
+  assert.ok(text.includes('Outstanding Before'));
+  assert.ok(text.includes('3,500.00'));
+  assert.ok(!text.includes('4,000.00'));
+  // Property ID completely absent
   assert.ok(!text.includes('Property ID'));
   assert.ok(!text.includes('PROP-202'));
-  // Task E: Dynamic Society Registration No
+  // Dynamic Society Registration No
   assert.ok(text.includes('Society Registration No.: S/REG/9988'));
-  // Task G: Vector QR verification label
-  assert.ok(text.includes('Scan to Verify'));
-  // Task H: Received / Recorded By + creator name, never Authorized Signatory
-  assert.ok(text.includes('Received / Recorded By'));
-  assert.ok(text.includes('Subrata Mukherjee'));
+  // QR verification removed from Money Receipt
+  assert.ok(!text.includes('Scan to Verify'));
+  assert.ok(!text.includes('verifyReceipt=1'));
+  // Honorary Treasurer + Society Name footer (never creator name)
+  assert.ok(text.includes('Honorary Treasurer'));
+  assert.ok(text.includes('Greenwood Residency'));
+  assert.ok(!text.includes('Subrata Mukherjee'));
+  assert.ok(!text.includes('Received / Recorded By'));
   assert.ok(!text.includes('Authorized Signatory'));
-  // Task I & J: Receipt Date, Received From, Owner Email, Mobile in statement box
+  // Receipt Date, Received From, Owner Email, Mobile in statement box
   assert.ok(text.includes('Receipt Date: 18-Nov-2026'));
   assert.ok(text.includes('Received From: Suman Dutta'));
   assert.ok(text.includes('suman@example.com'));
@@ -289,7 +295,7 @@ test('generateReceiptPdfFile omits (Ref: ...) and Society Registration No. line 
   assert.ok(text.includes('via Cash.'));
 });
 
-test('generateMonthlyStatementPdfFile produces a valid side-by-side binary PDF File with 2-line Receipts, Payments, and Signatures', () => {
+test('generateMonthlyStatementPdfFile produces a valid side-by-side binary PDF File with 2-line Receipts using Purpose, Payments, and Signatures', () => {
   const result = generateMonthlyStatementPdfFile({
     societyName: 'Greenwood Residency',
     societyAddress: 'Kolkata 700001',
@@ -307,7 +313,7 @@ test('generateMonthlyStatementPdfFile produces a valid side-by-side binary PDF F
         ownerName: 'Anirban Sen',
         flatNo: '101',
         dateOfReceived: '2026-11-10',
-        invoicePeriod: '01/11/2026 to 30/11/2026',
+        purpose: 'Maintenance',
         receivedAmount: 3500,
         receivedMode: 'UPI',
       },
@@ -327,13 +333,45 @@ test('generateMonthlyStatementPdfFile produces a valid side-by-side binary PDF F
     printedDate: '2026-11-30',
   });
 
-  assert.equal(result.fileName, 'Monthly_Receipt_Payment_01_11_2026_to_30_11_2026.pdf');
+  assert.equal(result.fileName, 'Monthly_Receipt_Payment_Statement_01_11_2026_to_30_11_2026.pdf');
   assert.equal(result.blob.type, 'application/pdf');
   assert.ok(result.bytes.length > 500);
   assert.ok(hasPdfHeader(result.bytes));
   const text = decodePdfText(result.bytes);
-  assert.ok(text.includes('Anirban Sen'));
+  assert.ok(text.includes('MONTHLY RECEIPT AND PAYMENT STATEMENT'));
+  assert.ok(text.includes('Anirban Sen - Flat 101'));
+  assert.ok(text.includes('10-Nov-2026 | Maintenance | UPI'));
   assert.ok(text.includes('Apex Guards'));
   assert.ok(text.includes('RECEIPTS'));
   assert.ok(text.includes('PAYMENTS'));
 });
+
+test('generateInvoicePdfFile handles negative round-off Discount_Amount cleanly', () => {
+  const result = generateInvoicePdfFile({
+    invoice: {
+      InvoiceID: 'INV-RO-1',
+      Invoice_Number: 'SO001/MNT/26-27/0055',
+      Flat_Number: '302',
+      Owner_Name: 'Rina Sen',
+      Purpose: 'Maintenance',
+      Billing_Date: '2026-05-01',
+      Bill_Period_From: '2026-05-01',
+      Bill_Period_To: '2026-05-31',
+      Due_Date: '2026-05-15',
+      Area_SqFt: 1250.75,
+      Unit_Of_Measure: 'Sq.Ft.',
+      Rate_Per_SqFt_Unit: 1,
+      Charge_Amount: 1250.75,
+      Discount_Amount: -0.25,
+      Net_Charge_Amount: 1251,
+      Paid_Amount: 0,
+      Outstanding_Amount: 1251,
+      Invoice_Status: 'Unpaid',
+    },
+    societyName: 'Greenwood Residency',
+  });
+  const text = decodePdfText(result.bytes);
+  assert.ok(text.includes('Discount / Round-Off Adj.'));
+  assert.ok(text.includes('+Rs. 0.25'));
+});
+

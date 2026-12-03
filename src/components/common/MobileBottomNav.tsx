@@ -14,11 +14,11 @@ export const MobileBottomNav: React.FC = () => {
   if (activeRole !== 'Resident') return null;
 
   const items = [
-    { id: 'dashboard', label: 'Home', icon: LayoutDashboard },
-    { id: 'resident_bills', label: 'Bills', icon: Receipt },
-    { id: 'resident_pay', label: 'Pay Now', icon: CreditCard, highlight: true },
-    { id: 'resident_requests', label: 'Requests', icon: Wrench },
-    { id: 'resident_notices', label: 'Notices', icon: Bell },
+    { id: 'dashboard', label: t.navHomeMobile, icon: LayoutDashboard },
+    { id: 'resident_bills', label: t.navBillsMobile, icon: Receipt },
+    { id: 'resident_pay', label: t.navPayNow, icon: CreditCard, highlight: true },
+    { id: 'resident_requests', label: t.navRequestsMobile, icon: Wrench },
+    { id: 'resident_notices', label: t.navNoticesMobile, icon: Bell },
   ];
 
   return (
@@ -38,7 +38,7 @@ export const MobileBottomNav: React.FC = () => {
                 <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#C97958] text-white shadow-md hover:bg-[#A95D3E] transition-all">
                   <Icon className="h-6 w-6" />
                 </div>
-                <span className="text-[10px] font-bold text-[#C97958] mt-0.5">Pay Now</span>
+                <span className="text-[10px] font-bold text-[#C97958] mt-0.5">{item.label}</span>
               </button>
             );
           }

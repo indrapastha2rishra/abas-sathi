@@ -69,6 +69,14 @@ export interface SocietySettings {
   societyRegistrationNo: string;
 }
 
+export interface DatabaseSyncProgress {
+  active: boolean;
+  phase: 'idle' | 'syncing' | 'completed' | 'error';
+  percent: number;
+  stage: 'verifying' | 'loading' | 'summary' | 'completed' | 'error';
+  error?: string;
+}
+
 export interface ModulePeriodPageParams {
   module: 'invoices' | 'receipts' | 'expenses' | 'billWiseDetails';
   fyId?: string;
@@ -219,6 +227,7 @@ interface AppContextType {
   isRefreshingData: boolean;
   isDashboardLoading: boolean;
   dataLoadError: string;
+  syncProgress: DatabaseSyncProgress;
   refreshActiveData: () => Promise<void>;
   periodDataRevision: number;
   fetchModulePeriodPage: <T = any>(params: ModulePeriodPageParams) => Promise<ModulePeriodPageResult<T>>;
@@ -362,7 +371,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     ? readCachedPermissions(initialSession.societyCode, initialRole)
     : [];
 
-  const [language, setLanguage] = useState<Language>('en');
+  const [language, setLanguageState] = useState<Language>(() => {
+    try {
+      if (typeof window === 'undefined') return 'en';
+      const saved = window.localStorage.getItem('abasSathiLanguage');
+      return saved === 'bn' ? 'bn' : 'en';
+    } catch {
+      return 'en';
+    }
+  });
+  const setLanguage = (lang: Language) => {
+    const next: Language = lang === 'bn' ? 'bn' : 'en';
+    setLanguageState(next);
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('abasSathiLanguage', next);
+      }
+    } catch {}
+  };
   const [users, setUsers] = useState<UserMaster[]>([]);
   const [currentUser, setCurrentUser] = useState<UserMaster>(() => { try { const s = initialSession; const u = s.user || {}; return { UserID:u.userId || '', Full_Name:u.fullName || '', Email_ID:u.email || '', Mobile_No:u.mobile || '', Role:normalizeAuthRole(u.role) || 'Resident', PropertyID:u.propertyId || null, Ownership_ID:u.ownershipId || null, Account_Status:(u.accountStatus as UserMaster['Account_Status']) || 'Active', Last_Login:new Date().toISOString(), Created_By:'', Created_At:'' }; } catch { return { UserID:'', Full_Name:'', Email_ID:'', Mobile_No:'', Role:'Resident', PropertyID:null, Ownership_ID:null, Account_Status:'Active', Last_Login:'', Created_By:'', Created_At:'' }; } });
   const [activeRole, setActiveRole] = useState<UserRole>(initialRole);
@@ -415,8 +441,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
   const [isRefreshingData, setIsRefreshingData] = useState(false);
   const [isDashboardLoading, setIsDashboardLoading] = useState(false);
   const [dataLoadError, setDataLoadError] = useState('');
+  const [syncProgress, setSyncProgress] = useState<DatabaseSyncProgress>({
+    active: false,
+    phase: 'idle',
+    percent: 0,
+    stage: 'verifying',
+  });
+  const syncRunIdRef = useRef(0);
+  const syncHideTimerRef = useRef<number | null>(null);
   const forceRefreshRef = useRef(false);
   const refreshResolversRef = useRef<Array<() => void>>([]);
+
+  useEffect(() => {
+    return () => {
+      if (syncHideTimerRef.current !== null) {
+        window.clearTimeout(syncHideTimerRef.current);
+      }
+    };
+  }, []);
 
   // Document preview modals
   const [previewInvoice, setPreviewInvoice] = useState<InvoiceRegister | null>(null);
@@ -942,14 +984,93 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
           }
         });
 
+        const syncRunId = ++syncRunIdRef.current;
+        if (syncHideTimerRef.current !== null) {
+          window.clearTimeout(syncHideTimerRef.current);
+          syncHideTimerRef.current = null;
+        }
+        let syncStarted = false;
+        let syncTotalSteps = 0;
+        let syncCompletedSteps = 0;
+        let syncFailed = false;
+
+        const beginHonestSync = (estimatedSteps: number, stage: DatabaseSyncProgress['stage'] = 'verifying') => {
+          if (cancelled || syncRunIdRef.current !== syncRunId || estimatedSteps <= 0) return;
+          syncStarted = true;
+          syncTotalSteps = Math.max(1, estimatedSteps);
+          syncCompletedSteps = 0;
+          syncFailed = false;
+          setSyncProgress({
+            active: true,
+            phase: 'syncing',
+            percent: 10,
+            stage,
+          });
+        };
+
+        const addExpectedSyncSteps = (extra: number) => {
+          if (extra > 0) syncTotalSteps += extra;
+        };
+
+        const advanceHonestSyncStep = (nextStage: DatabaseSyncProgress['stage'] = 'loading') => {
+          if (!syncStarted || syncFailed || cancelled || syncRunIdRef.current !== syncRunId) return;
+          syncCompletedSteps += 1;
+          const computed = Math.min(
+            95,
+            Math.max(12, Math.round(10 + (syncCompletedSteps / Math.max(syncTotalSteps, syncCompletedSteps)) * 85))
+          );
+          setSyncProgress((prev) =>
+            prev.phase === 'error'
+              ? prev
+              : {
+                  active: true,
+                  phase: 'syncing',
+                  percent: Math.max(prev.percent, computed),
+                  stage: nextStage,
+                }
+          );
+        };
+
+        const failHonestSync = (errorMsg: string) => {
+          syncFailed = true;
+          if (!syncStarted || cancelled || syncRunIdRef.current !== syncRunId) return;
+          setSyncProgress((prev) => ({
+            active: true,
+            phase: 'error',
+            percent: Math.max(10, prev.percent),
+            stage: 'error',
+            error: errorMsg || 'Synchronization failed.',
+          }));
+        };
+
+        const completeHonestSync = () => {
+          if (!syncStarted || syncFailed || cancelled || syncRunIdRef.current !== syncRunId) return;
+          setSyncProgress({
+            active: true,
+            phase: 'completed',
+            percent: 100,
+            stage: 'completed',
+          });
+          if (syncHideTimerRef.current !== null) {
+            window.clearTimeout(syncHideTimerRef.current);
+          }
+          syncHideTimerRef.current = window.setTimeout(() => {
+            if (syncRunIdRef.current === syncRunId) {
+              setSyncProgress((prev) =>
+                prev.phase === 'completed' ? { ...prev, active: false } : prev
+              );
+            }
+          }, 2800);
+        };
+
         const loadPermissionsFast = (): Promise<RolePermissionRecord[]> => {
           const permCacheKey = `${scopeKey}:rolePermissions`;
           const permCached = moduleDataCache.current.get(permCacheKey);
-          if (permCached && Date.now() - permCached.at < readCacheTtlMs) {
+          if (!isForcedRefresh && permCached && Date.now() - permCached.at < readCacheTtlMs) {
             applyModuleRows('rolePermissions', permCached.data);
             return Promise.resolve(permCached.data as RolePermissionRecord[]);
           }
-          return loadOne('rolePermissions')
+          return loadOne('rolePermissions', isForcedRefresh)
             .then(rows => {
               applyModuleRows('rolePermissions', rows);
               return rows as RolePermissionRecord[];
@@ -980,7 +1101,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
             return c && Date.now() - c.at < readCacheTtlMs;
           });
 
-          const permsPromise = loadPermissionsFast();
+          const permCacheKey = `${scopeKey}:rolePermissions`;
+          const permCached = moduleDataCache.current.get(permCacheKey);
+          const permCacheWarm = !isForcedRefresh && Boolean(permCached && Date.now() - permCached.at < readCacheTtlMs);
+
+          // Keep dashboard summary cache check before planning honest sync steps.
+          const summaryCacheKey = `abasSathiDashboardSummary:${session.societyCode}:${session.user?.userId}`;
+          let hasFreshSummary = false;
+          if (!isForcedRefresh) {
+            try {
+              const cachedSummary = JSON.parse(sessionStorage.getItem(summaryCacheKey) || 'null');
+              if (cachedSummary && Date.now() - Number(cachedSummary.at || 0) < 60000) {
+                hasFreshSummary = true;
+                if (cachedSummary.society && !cancelled) {
+                  const nextSoc: SocietySettings = {
+                    societyCode: String(cachedSummary.society.societyCode || session.societyCode || '').trim(),
+                    societyName: String(cachedSummary.society.societyName || session.societyName || '').trim(),
+                    societyAddress: String(cachedSummary.society.societyAddress || session.societyAddress || '').trim(),
+                    societyRegistrationNo: String(cachedSummary.society.societyRegistrationNo || session.societyRegistrationNo || '').trim(),
+                  };
+                  setSocietySettings(nextSoc);
+                }
+              }
+            } catch {}
+          }
+
+          const initialSyncSteps =
+            (permCacheWarm ? 0 : 1) +
+            (allDashWarm ? 0 : 1) +
+            (!hasFreshSummary ? 1 : 0);
+          if (initialSyncSteps > 0 || isForcedRefresh) {
+            beginHonestSync(Math.max(1, initialSyncSteps), permCacheWarm ? 'loading' : 'verifying');
+          }
+
+          const permsPromise = loadPermissionsFast().then((res) => {
+            if (!permCacheWarm) advanceHonestSyncStep('loading');
+            return res;
+          });
           let dashLoadedOk = allDashWarm;
           let capturedDashError = '';
 
@@ -999,6 +1156,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
                   });
                   writeScopedSnapshotModules(scopeKey, snapshotUpdates, now);
                   dashLoadedOk = true;
+                  advanceHonestSyncStep('loading');
                 })
                 .catch((err) => {
                   dashLoadedOk = false;
@@ -1011,33 +1169,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
                   }
                 });
 
-          // Keep dashboard summary cache populated non-blockingly without competing with primary dashboard data.
-          const summaryCacheKey = `abasSathiDashboardSummary:${session.societyCode}:${session.user?.userId}`;
-          let hasFreshSummary = false;
-          try {
-            const cachedSummary = JSON.parse(sessionStorage.getItem(summaryCacheKey) || 'null');
-            if (cachedSummary && Date.now() - Number(cachedSummary.at || 0) < 60000) {
-              hasFreshSummary = true;
-              if (cachedSummary.society && !cancelled) {
-                const nextSoc: SocietySettings = {
-                  societyCode: String(cachedSummary.society.societyCode || session.societyCode || '').trim(),
-                  societyName: String(cachedSummary.society.societyName || session.societyName || '').trim(),
-                  societyAddress: String(cachedSummary.society.societyAddress || session.societyAddress || '').trim(),
-                  societyRegistrationNo: String(cachedSummary.society.societyRegistrationNo || session.societyRegistrationNo || '').trim(),
-                };
-                setSocietySettings(nextSoc);
-              }
-            }
-          } catch {}
-
           const [permsSettled] = await Promise.allSettled([permsPromise, dashDataPromise]);
-          if (!cancelled && capturedDashError) {
-            setDataLoadError(capturedDashError);
+          if (!cancelled) {
+            setPermissionsReady(true);
+            if (capturedDashError) {
+              setDataLoadError(capturedDashError);
+              failHonestSync(capturedDashError);
+            }
           }
 
           // Silently pre-warm commonly visited secondary master modules and any permitted calculation modules missing from backend cache.
           let prefetchPromise: Promise<unknown> = Promise.resolve();
-          if (!cancelled) {
+          if (!cancelled && !capturedDashError) {
             const effectivePerms =
               permsSettled.status === 'fulfilled' && Array.isArray(permsSettled.value)
                 ? permsSettled.value
@@ -1062,46 +1205,78 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
               return !c || Date.now() - c.at >= readCacheTtlMs;
             });
             if (missingPrefetch.length > 0) {
+              if (!syncStarted) {
+                beginHonestSync(missingPrefetch.length + (!hasFreshSummary ? 1 : 0), 'loading');
+              } else {
+                addExpectedSyncSteps(missingPrefetch.length);
+              }
               prefetchPromise = Promise.allSettled(
                 missingPrefetch.map((mod) =>
                   loadOne(mod)
                     .then((rows) => applyModuleRows(mod, rows))
                     .catch(() => undefined)
+                    .finally(() => advanceHonestSyncStep('loading'))
                 )
               );
             }
           }
 
+          await prefetchPromise;
+
           if (!hasFreshSummary && dashLoadedOk && !cancelled) {
-            void prefetchPromise.then(() => {
-              if (cancelled) return;
-              return apiCall<any>('getDashboardSummary', { viewAsResident: isResidentMode })
-                .then((result) => {
-                  try { sessionStorage.setItem(summaryCacheKey, JSON.stringify({ at: Date.now(), summary: result.summary || {}, society: result.society || {} })); } catch {}
-                  if (result.society && !cancelled) {
-                    const nextSoc: SocietySettings = {
-                      societyCode: String(result.society.societyCode || session.societyCode || '').trim(),
-                      societyName: String(result.society.societyName || session.societyName || '').trim(),
-                      societyAddress: String(result.society.societyAddress || session.societyAddress || '').trim(),
-                      societyRegistrationNo: String(result.society.societyRegistrationNo || session.societyRegistrationNo || '').trim(),
-                    };
-                    setSocietySettings(nextSoc);
-                    syncSocietyToSession(nextSoc);
-                  }
-                  console.info('ABAS SATHI dashboard summary timing', { role: activeRole, status: result.status || 'unknown' });
-                })
-                .catch((err) => {
-                  console.warn('ABAS SATHI dashboard summary background refresh skipped', { role: activeRole, error: String(err || 'Unknown error') });
-                });
-            });
+            if (syncStarted) {
+              setSyncProgress((prev) =>
+                prev.phase === 'syncing' ? { ...prev, stage: 'summary' } : prev
+              );
+            }
+            await apiCall<any>('getDashboardSummary', { viewAsResident: isResidentMode })
+              .then((result) => {
+                try { sessionStorage.setItem(summaryCacheKey, JSON.stringify({ at: Date.now(), summary: result.summary || {}, society: result.society || {} })); } catch {}
+                if (result.society && !cancelled) {
+                  const nextSoc: SocietySettings = {
+                    societyCode: String(result.society.societyCode || session.societyCode || '').trim(),
+                    societyName: String(result.society.societyName || session.societyName || '').trim(),
+                    societyAddress: String(result.society.societyAddress || session.societyAddress || '').trim(),
+                    societyRegistrationNo: String(result.society.societyRegistrationNo || session.societyRegistrationNo || '').trim(),
+                  };
+                  setSocietySettings(nextSoc);
+                  syncSocietyToSession(nextSoc);
+                }
+                console.info('ABAS SATHI dashboard summary timing', { role: activeRole, status: result.status || 'unknown' });
+                advanceHonestSyncStep('summary');
+              })
+              .catch((err) => {
+                console.warn('ABAS SATHI dashboard summary background refresh skipped', { role: activeRole, error: String(err || 'Unknown error') });
+                advanceHonestSyncStep('summary');
+              });
+          }
+
+          if (!capturedDashError && !cancelled) {
+            completeHonestSync();
           }
         } else {
           // Progressive per-module loading: each screen updates as soon as each module resolves.
+          const uncachedModules = permittedRequested.filter((mod) => {
+            if (isForcedRefresh) return true;
+            const c = moduleDataCache.current.get(`${scopeKey}:${mod}`);
+            return !c || Date.now() - c.at >= readCacheTtlMs;
+          });
+          if (uncachedModules.length > 0 || isForcedRefresh) {
+            beginHonestSync(Math.max(1, uncachedModules.length), 'loading');
+          }
           let capturedTabError = '';
           const tasks = permittedRequested.map((mod) => {
-            if (mod === 'rolePermissions') return loadPermissionsFast();
+            const needsNetwork = isForcedRefresh || uncachedModules.includes(mod);
+            if (mod === 'rolePermissions') {
+              return loadPermissionsFast().finally(() => {
+                if (needsNetwork) advanceHonestSyncStep('loading');
+              });
+            }
             return loadOne(mod, isForcedRefresh)
-              .then((rows) => applyModuleRows(mod, rows))
+              .then((rows) => {
+                applyModuleRows(mod, rows);
+                if (needsNetwork) advanceHonestSyncStep('loading');
+              })
               .catch((err) => {
                 if (!capturedTabError) capturedTabError = toFriendlyLoadError(err);
                 console.error('ABAS SATHI module load error', { module: mod, role: activeRole, error: String(err || 'Unknown error') });
@@ -1113,8 +1288,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
               });
           });
           await Promise.allSettled(tasks);
-          if (!cancelled && capturedTabError) {
-            setDataLoadError(capturedTabError);
+          if (!cancelled) {
+            if (capturedTabError) {
+              setDataLoadError(capturedTabError);
+              failHonestSync(capturedTabError);
+            } else if (syncStarted) {
+              completeHonestSync();
+            }
           }
         }
 
@@ -1123,7 +1303,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         console.info('ABAS SATHI screen load timing', { tab: activeTab, role: activeRole, modules: permittedRequested.length });
       } catch (error:any) {
         setPermissionsReady(true);
-        if (!cancelled) setDataLoadError(toFriendlyLoadError(error));
+        const friendlyErr = toFriendlyLoadError(error);
+        if (!cancelled) {
+          setDataLoadError(friendlyErr);
+          setSyncProgress((prev) =>
+            prev.active
+              ? {
+                  active: true,
+                  phase: 'error',
+                  percent: Math.max(10, prev.percent),
+                  stage: 'error',
+                  error: friendlyErr,
+                }
+              : prev
+          );
+        }
         console.error('ABAS SATHI selective database load failed:', error);
         if (String(error?.message || '').toLowerCase().includes('session')) {
           clearAllUserDataCaches();
@@ -1923,6 +2117,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         isRefreshingData,
         isDashboardLoading,
         dataLoadError,
+        syncProgress,
         refreshActiveData,
         periodDataRevision,
         fetchModulePeriodPage,

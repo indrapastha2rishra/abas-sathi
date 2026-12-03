@@ -10,6 +10,7 @@ import { formatDateDisplay } from '../../utils/dateFormat';
 import {
   formatMonthlyPaymentDescription,
   formatMonthlyReceiptDescription,
+  formatMonthlyReceiptOwnerFlat,
   MonthlyPaymentStatementRow,
   MonthlyReceiptStatementRow,
 } from '../../utils/monthlyReceiptPaymentHelpers';
@@ -113,7 +114,7 @@ export const MonthlyReceiptPaymentPrintModal: React.FC<MonthlyReceiptPaymentPrin
           <div className="flex items-center gap-2 min-w-0">
             <span className="h-3 w-3 rounded-full bg-[#536B4D] shrink-0"></span>
             <span id="monthly-statement-modal-title" className="font-semibold text-[#29352D] text-sm md:text-base truncate">
-              Monthly Receipt &amp; Payment Account — {periodLabel}
+              Monthly Receipt and Payment Statement — {periodLabel}
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -167,7 +168,7 @@ export const MonthlyReceiptPaymentPrintModal: React.FC<MonthlyReceiptPaymentPrin
               </div>
               <div className="text-left sm:text-right shrink-0">
                 <span className="inline-block rounded bg-[#536B4D]/10 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-[#536B4D] uppercase border border-[#536B4D]/30">
-                  MONTHLY RECEIPT &amp; PAYMENT ACCOUNT
+                  MONTHLY RECEIPT AND PAYMENT STATEMENT
                 </span>
                 <p className="mt-1 text-xs font-bold text-[#29352D]">Period: {periodLabel}</p>
                 <p className="text-[10px] text-gray-500">
@@ -208,13 +209,13 @@ export const MonthlyReceiptPaymentPrintModal: React.FC<MonthlyReceiptPaymentPrin
               >
                 <div>
                   <div className="bg-[#536B4D] text-white px-3 py-2 flex justify-between items-center text-[11px] font-bold uppercase tracking-wider print:bg-[#EFECE4] print:text-[#29352D] print:border-b-2 print:border-[#536B4D]">
-                    <span>Receipts (Inflows) / প্রাপ্তি</span>
+                    <span>Receipts (Inflows)</span>
                     <span>Amount (₹)</span>
                   </div>
                   <table className="monthly-statement-table w-full text-left border-collapse text-[11px]">
                     <thead className="bg-[#F7F4EC] text-[#29352D] border-b border-[#E8E1D4]">
                       <tr>
-                        <th className="px-2.5 py-1.5 font-bold">Owner &amp; Flat / Details</th>
+                        <th className="px-2.5 py-1.5 font-bold">Owner &amp; Flat / Receipt Details</th>
                         <th className="px-2.5 py-1.5 font-bold text-right whitespace-nowrap">Amount</th>
                       </tr>
                     </thead>
@@ -227,8 +228,7 @@ export const MonthlyReceiptPaymentPrintModal: React.FC<MonthlyReceiptPaymentPrin
                         <tr key={row.transactionId || idx} className="break-inside-avoid">
                           <td className="px-2.5 py-1.5 align-top">
                             <div className="font-semibold text-[#29352D] leading-snug">
-                              {row.ownerName}{' '}
-                              <span className="font-bold text-[#536B4D]">({row.flatNo})</span>
+                              {formatMonthlyReceiptOwnerFlat(row)}
                             </div>
                             <div className="text-[9.5px] text-gray-600 leading-tight mt-0.5">
                               {formatMonthlyReceiptDescription(row)}
@@ -264,7 +264,7 @@ export const MonthlyReceiptPaymentPrintModal: React.FC<MonthlyReceiptPaymentPrin
               >
                 <div>
                   <div className="bg-[#C97958] text-white px-3 py-2 flex justify-between items-center text-[11px] font-bold uppercase tracking-wider print:bg-[#EFECE4] print:text-[#29352D] print:border-b-2 print:border-[#C97958]">
-                    <span>Payments (Outflows) / পরিশোধ</span>
+                    <span>Payments (Outflows)</span>
                     <span>Amount (₹)</span>
                   </div>
                   <table className="monthly-statement-table w-full text-left border-collapse text-[11px]">

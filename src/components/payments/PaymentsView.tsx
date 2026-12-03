@@ -68,6 +68,12 @@ import {
   resolveEffectiveMonthRangeInFY,
 } from '../../utils/registerPeriodFilter';
 
+import {
+  tx,
+  translateStatus,
+  translations,
+} from '../../utils/i18n';
+
 interface Props {
   initialSubTab?: 'pay_now' | 'receipts' | 'allocation' | 'advances' | 'record';
 }
@@ -104,6 +110,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
     confirmAndAllocatePayment,
     setPreviewReceipt,
     societySettings,
+    language,
     t,
   } = useApp();
   const [whatsappReceipt, setWhatsappReceipt] = useState<{ rec: FundInflowRegister; allocs: any[] } | null>(null);
@@ -196,7 +203,10 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
         setRegisterReceipts([]);
         setRegisterTotal(0);
         setRegisterTotalPages(0);
-        setRegisterError(err?.message || 'Unable to load receipts for the selected period.');
+        setRegisterError(
+          err?.message ||
+            tx(language, 'Unable to load receipts for the selected period.', 'নির্বাচিত সময়কালের রসিদ লোড করা যায়নি।')
+        );
       })
       .finally(() => {
         if (!cancelled) setRegisterLoading(false);
@@ -296,7 +306,14 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
         setAllocRows([]);
         setAllocTotal(0);
         setAllocTotalPages(0);
-        setAllocError(err?.message || 'Unable to load bill-wise allocations for the selected period.');
+        setAllocError(
+          err?.message ||
+            tx(
+              language,
+              'Unable to load bill-wise allocations for the selected period.',
+              'নির্বাচিত সময়কালের বিল অনুযায়ী সমন্বয় লোড করা যায়নি।'
+            )
+        );
       })
       .finally(() => {
         if (!cancelled) setAllocLoading(false);
@@ -491,13 +508,19 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
         bankAccount: recordBankAccount,
         remarks: recordRemarks,
       });
-      setRecordSuccess(`Payment recorded (Transaction ID: ${created.Transaction_ID}) with status "Pending Verification". Verify & allocate it from Receipt Register.`);
+      setRecordSuccess(
+        tx(
+          language,
+          `Payment recorded (Transaction ID: ${created.Transaction_ID}) with status "Pending Verification". Verify & allocate it from Receipt Register.`,
+          `পেমেন্ট রেকর্ড হয়েছে (লেনদেন আইডি: ${created.Transaction_ID}), বর্তমান অবস্থা "যাচাইয়ের অপেক্ষায়"। রসিদ রেজিস্টার থেকে যাচাই ও সমন্বয় করুন।`
+        )
+      );
       setRecordRef('');
       setRecordRemarks('');
       setRecordInvoiceIds([]);
       setRecordAmount('');
     } catch (error: any) {
-      setActionError(error?.message || 'Payment could not be recorded.');
+      setActionError(error?.message || tx(language, 'Payment could not be recorded.', 'পেমেন্ট রেকর্ড করা যায়নি।'));
     } finally {
       setRecordingPayment(false);
     }
@@ -537,18 +560,35 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
       if (proofFile) {
         try {
           await uploadPrivateFile(proofFile, 'Payment Proof', residentProperty?.PropertyID, undefined, 'receipts', receipt.Transaction_ID);
-          attachmentMessage = ' Payment proof uploaded.';
+          attachmentMessage = tx(language, ' Payment proof uploaded.', ' পেমেন্ট প্রমাণ আপলোড হয়েছে।');
         } catch (uploadError:any) {
-          attachmentMessage = ` Payment was saved, but proof upload failed: ${uploadError?.message || 'Please contact the Society Admin.'}`;
+          attachmentMessage = tx(
+            language,
+            ` Payment was saved, but proof upload failed: ${uploadError?.message || 'Please contact the Society Admin.'}`,
+            ` পেমেন্ট সংরক্ষিত হয়েছে, তবে প্রমাণপত্র আপলোড ব্যর্থ হয়েছে: ${uploadError?.message || 'অনুগ্রহ করে সোসাইটি অ্যাডমিনের সাথে যোগাযোগ করুন।'}`
+          );
         }
       }
-      setResidentSubmitSuccess(`Payment submitted for verification. Transaction ID: ${receipt.Transaction_ID}.${attachmentMessage} An official receipt will be issued after confirmation.`);
+      setResidentSubmitSuccess(
+        tx(
+          language,
+          `Payment submitted for verification. Transaction ID: ${receipt.Transaction_ID}.${attachmentMessage} An official receipt will be issued after confirmation.`,
+          `পেমেন্ট যাচাইয়ের জন্য জমা দেওয়া হয়েছে। লেনদেন আইডি: ${receipt.Transaction_ID}।${attachmentMessage} নিশ্চিতকরণের পর অফিসিয়াল রসিদ ইস্যু করা হবে।`
+        )
+      );
       setProofFile(null);
       setPayRef('');
       setResidentRemarks('');
       window.setTimeout(() => setResidentSubmitSuccess(''), 7000);
     } catch (error:any) {
-      setResidentSubmitError(error?.message || 'Payment could not be submitted. Please check the payment register before retrying.');
+      setResidentSubmitError(
+        error?.message ||
+          tx(
+            language,
+            'Payment could not be submitted. Please check the payment register before retrying.',
+            'পেমেন্ট জমা দেওয়া যায়নি। পুনরায় চেষ্টা করার আগে পেমেন্ট রেজিস্টার পরীক্ষা করুন।'
+          )
+      );
     } finally { setSubmittingPayment(false); }
   };
 
@@ -575,7 +615,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
       a.click();
       URL.revokeObjectURL(url);
     } catch (err: any) {
-      setProofDownloadError(err?.message || 'Unable to download payment proof.');
+      setProofDownloadError(err?.message || tx(language, 'Unable to download payment proof.', 'পেমেন্ট প্রমাণ ডাউনলোড করা যায়নি।'));
     }
   };
 
@@ -594,7 +634,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
       }
       setPreviewReceipt(confirmed);
     } catch (error: any) {
-      setActionError(error?.message || 'Payment confirmation failed.');
+      setActionError(error?.message || tx(language, 'Payment confirmation failed.', 'পেমেন্ট নিশ্চিতকরণ ব্যর্থ হয়েছে।'));
     }
   };
 
@@ -631,7 +671,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
             onClick={() => setActionError('')}
             className="font-bold underline cursor-pointer shrink-0"
           >
-            Dismiss
+            {tx(language, 'Dismiss', 'বন্ধ করুন')}
           </button>
         </div>
       )}
@@ -641,10 +681,16 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
         <div>
           <h1 className="text-xl font-bold tracking-tight text-[#29352D] flex items-center gap-2">
             <CreditCard className="h-5 w-5 text-[#536B4D]" />
-            {activeRole === 'Resident' && initialSubTab === 'receipts' ? 'Payment History & Receipts / আমার রসিদ' : `${t.navPayments} / পেমেন্ট ও মানি রসিদ`}
+            {activeRole === 'Resident' && initialSubTab === 'receipts'
+              ? tx(language, 'Payment History & Receipts', 'আমার পেমেন্টের ইতিহাস ও রসিদ')
+              : t.navPayments}
           </h1>
           <p className="text-xs text-gray-500">
-            Linked live with Fund Inflow Register &amp; Bill Wise Details sheets
+            {tx(
+              language,
+              'Linked live with Fund Inflow Register & Bill Wise Details sheets',
+              'ফান্ড ইনফ্লো রেজিস্টার এবং বিল অনুযায়ী সমন্বয় শিটের সাথে সরাসরি সংযুক্ত'
+            )}
           </p>
         </div>
 
@@ -659,7 +705,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                     : 'text-[#29352D]/70 hover:text-[#29352D]'
                 }`}
               >
-                Pay Bills Online
+                {tx(language, 'Pay Bills Online', 'অনলাইনে বিল পরিশোধ')}
               </button>}
               {initialSubTab === 'receipts' && (
                 <>
@@ -671,7 +717,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                         : 'text-[#29352D]/70 hover:text-[#29352D]'
                     }`}
                   >
-                    My Receipts ({residentScopedReceipts.length})
+                    {tx(language, 'My Receipts', 'আমার রসিদ')} ({residentScopedReceipts.length})
                   </button>
                   <button
                     onClick={() => setSubTab('allocation')}
@@ -681,7 +727,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                         : 'text-[#29352D]/70 hover:text-[#29352D]'
                     }`}
                   >
-                    Payment Allocations ({residentScopedAllocations.length})
+                    {tx(language, 'Payment Allocations', 'পেমেন্ট সমন্বয়')} ({residentScopedAllocations.length})
                   </button>
                 </>
               )}
@@ -698,7 +744,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                   }`}
                 >
                   <PlusCircle className="h-3.5 w-3.5" />
-                  Record Payment
+                  {t.navRecordPayment}
                 </button>
               )}
               <button
@@ -709,7 +755,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                     : 'text-[#29352D]/70 hover:text-[#29352D]'
                 }`}
               >
-                {isStaffReceiptRegister ? `Receipt Register (${registerTotal})` : 'Receipt Register'}
+                {isStaffReceiptRegister ? `${t.navReceiptRegister} (${registerTotal})` : t.navReceiptRegister}
               </button>
               {(hasPermission('Bill Wise Details','Can_Edit') || subTab === 'allocation') && <button
                 onClick={() => handleSelectSubTab('allocation')}
@@ -719,7 +765,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                     : 'text-[#29352D]/70 hover:text-[#29352D]'
                 }`}
               >
-                {isStaffAllocationRegister ? `Bill Allocations (${allocTotal})` : 'Bill Allocations'}
+                {isStaffAllocationRegister ? `${t.navBillAllocation} (${allocTotal})` : t.navBillAllocation}
               </button>}
               <button
                 onClick={() => handleSelectSubTab('advances')}
@@ -729,7 +775,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                     : 'text-[#29352D]/70 hover:text-[#29352D]'
                 }`}
               >
-                Advance Balances ({advanceReceipts.length})
+                {t.navAdvancePayments} ({advanceReceipts.length})
               </button>
             </>
           )}
@@ -742,10 +788,14 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
           <div className="border-b border-[#E8E1D4] pb-3">
             <h2 className="text-lg font-bold text-[#29352D] flex items-center gap-2">
               <PlusCircle className="h-5 w-5 text-[#536B4D]" />
-              Record Society Payment / পেমেন্ট এন্ট্রি
+              {tx(language, 'Record Society Payment', 'সোসাইটি পেমেন্ট এন্ট্রি')}
             </h2>
             <p className="text-xs text-gray-500 mt-1">
-              Record a flat owner payment into Fund Inflow Register for bank verification and bill-wise allocation.
+              {tx(
+                language,
+                'Record a flat owner payment into Fund Inflow Register for bank verification and bill-wise allocation.',
+                'ব্যাংক যাচাই ও বিল অনুযায়ী সমন্বয়ের জন্য ফ্ল্যাট মালিকের পেমেন্ট ফান্ড ইনফ্লো রেজিস্টারে সংরক্ষণ করুন।'
+              )}
             </p>
           </div>
 
@@ -760,7 +810,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                 onClick={() => handleSelectSubTab('receipts')}
                 className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 cursor-pointer shrink-0"
               >
-                Open Receipt Register
+                {tx(language, 'Open Receipt Register', 'রসিদ রেজিস্টার খুলুন')}
               </button>
             </div>
           )}
@@ -768,7 +818,9 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
           <form onSubmit={handleAdminRecordPayment} className="space-y-4 text-xs">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block font-semibold text-[#29352D] mb-1">Select Flat / Property:</label>
+                <label className="block font-semibold text-[#29352D] mb-1">
+                  {tx(language, 'Select Flat / Property:', 'ফ্ল্যাট / সম্পত্তি নির্বাচন করুন:')}
+                </label>
                 <select
                   value={recordPropertyId}
                   onChange={(e) => {
@@ -781,23 +833,25 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                 >
                   {properties.map((p) => (
                     <option key={p.PropertyID} value={p.PropertyID}>
-                      Flat {p.Flat_No} ({p.Block_Tower || p.PropertyID})
+                      {tx(language, 'Flat', 'ফ্ল্যাট')} {p.Flat_No} ({p.Block_Tower || p.PropertyID})
                     </option>
                   ))}
                 </select>
                 <p className="text-[10px] text-gray-500 mt-1">
-                  Owner: {selectedRecordOwner?.Owner_Name || '—'} | Ownership: {selectedRecordOwnership?.Ownership_ID || '—'}
+                  {tx(language, 'Owner', 'মালিক')}: {selectedRecordOwner?.Owner_Name || '—'} | {tx(language, 'Ownership', 'মালিকানা')}: {selectedRecordOwnership?.Ownership_ID || '—'}
                 </p>
               </div>
 
               <div>
-                <label className="block font-semibold text-[#29352D] mb-1">Bank Account:</label>
+                <label className="block font-semibold text-[#29352D] mb-1">
+                  {tx(language, 'Bank Account:', 'ব্যাংক অ্যাকাউন্ট:')}
+                </label>
                 <select
                   value={recordBankAccount}
                   onChange={(e) => setRecordBankAccount(e.target.value)}
                   className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2.5 text-[#29352D]"
                 >
-                  <option value="">Select Bank Account (Optional)</option>
+                  <option value="">{tx(language, 'Select Bank Account (Optional)', 'ব্যাংক অ্যাকাউন্ট নির্বাচন করুন (ঐচ্ছিক)')}</option>
                   {bankAccounts
                     .filter((b) => String(b.Status || 'Active') === 'Active')
                     .map((b) => (
@@ -811,7 +865,9 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
 
             {recordPropertyInvoices.length > 0 && (
               <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC]/60 p-3.5 space-y-2">
-                <span className="block font-semibold text-[#29352D]">Pending Invoices (Optional selection to auto-fill amount):</span>
+                <span className="block font-semibold text-[#29352D]">
+                  {tx(language, 'Pending Invoices (Optional selection to auto-fill amount):', 'বকেয়া ইনভয়েস (টাকার অঙ্ক স্বয়ংক্রিয় পূরণের জন্য ঐচ্ছিক নির্বাচন):')}
+                </span>
                 <div className="space-y-1.5 max-h-44 overflow-y-auto">
                   {recordPropertyInvoices.map((inv, idx) => {
                     const checked = recordInvoiceIds.includes(inv.InvoiceID);
@@ -830,7 +886,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                             className="h-3.5 w-3.5"
                           />
                           <span className="font-semibold text-[#29352D]">{inv.Invoice_Number}</span>
-                          <span className="text-gray-500">({inv.Purpose} • Due {formatDateDisplay(inv.Due_Date, '—')})</span>
+                          <span className="text-gray-500">({inv.Purpose} • {tx(language, 'Due', 'শেষ তারিখ')} {formatDateDisplay(inv.Due_Date, '—')})</span>
                         </span>
                         <span className="font-bold text-red-700">₹{fmtAmt(inv.Outstanding_Amount)}</span>
                       </label>
@@ -842,20 +898,24 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
-                <label className="block font-semibold text-[#29352D] mb-1">Amount Received (₹):</label>
+                <label className="block font-semibold text-[#29352D] mb-1">
+                  {tx(language, 'Amount Received (₹):', 'প্রাপ্ত পরিমাণ (₹):')}
+                </label>
                 <input
                   type="number"
                   min="1"
                   step="0.01"
                   required
-                  placeholder="e.g. 3700"
+                  placeholder={tx(language, 'e.g. 3700', 'যেমন ৩৭০০')}
                   value={recordAmount}
                   onChange={(e) => setRecordAmount(e.target.value)}
                   className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 font-bold text-[#29352D]"
                 />
               </div>
               <div>
-                <label className="block font-semibold text-[#29352D] mb-1">Payment Mode:</label>
+                <label className="block font-semibold text-[#29352D] mb-1">
+                  {tx(language, 'Payment Mode:', 'পেমেন্টের মাধ্যম:')}
+                </label>
                 <select
                   value={recordMode}
                   onChange={(e) => setRecordMode(e.target.value as PaymentMode)}
@@ -864,14 +924,14 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                   <option value="UPI">UPI</option>
                   <option value="NEFT">NEFT</option>
                   <option value="IMPS">IMPS</option>
-                  <option value="Cheque">Cheque</option>
-                  <option value="Cash">Cash</option>
-                  <option value="Card">Card</option>
+                  <option value="Cheque">{tx(language, 'Cheque', 'চেক')}</option>
+                  <option value="Cash">{tx(language, 'Cash', 'নগদ')}</option>
+                  <option value="Card">{tx(language, 'Card', 'কার্ড')}</option>
                 </select>
               </div>
               <div>
                 <label className="block font-semibold text-[#29352D] mb-1">
-                  UTR / Cheque Ref {recordMode === 'Cash' ? '(Optional)' : '(Required)'}:
+                  {tx(language, 'UTR / Cheque Ref', 'UTR / চেক রেফারেন্স')} {recordMode === 'Cash' ? tx(language, '(Optional)', '(ঐচ্ছিক)') : tx(language, '(Required)', '(আবশ্যিক)')}:
                 </label>
                 <input
                   type="text"
@@ -885,10 +945,12 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
             </div>
 
             <div>
-              <label className="block font-semibold text-[#29352D] mb-1">Remarks:</label>
+              <label className="block font-semibold text-[#29352D] mb-1">
+                {tx(language, 'Remarks:', 'মন্তব্য:')}
+              </label>
               <input
                 type="text"
-                placeholder="Optional receipt remarks..."
+                placeholder={tx(language, 'Optional receipt remarks...', 'ঐচ্ছিক রসিদ মন্তব্য...')}
                 value={recordRemarks}
                 onChange={(e) => setRecordRemarks(e.target.value)}
                 className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D]"
@@ -901,14 +963,16 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                 onClick={() => handleSelectSubTab('receipts')}
                 className="px-4 py-2.5 rounded-xl border border-[#E8E1D4] text-[#29352D] hover:bg-neutral-100 cursor-pointer"
               >
-                Cancel
+                {t.actionCancel}
               </button>
               <button
                 type="submit"
                 disabled={recordingPayment || !recordPropertyId || toAmt(recordAmount) <= 0}
                 className="px-6 py-2.5 rounded-xl bg-[#536B4D] text-white font-bold hover:bg-[#3F523A] shadow-xs cursor-pointer disabled:opacity-50"
               >
-                {recordingPayment ? 'Recording Payment…' : 'Record Payment'}
+                {recordingPayment
+                  ? tx(language, 'Recording Payment…', 'পেমেন্ট সংরক্ষণ হচ্ছে…')
+                  : t.navRecordPayment}
               </button>
             </div>
           </form>
@@ -923,19 +987,35 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
             {/* Society payment instructions — private bank details are not embedded in frontend source. */}
             <div className="rounded-2xl border-2 border-[#536B4D] bg-white p-6 shadow-xs">
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#536B4D]/10 text-[#536B4D] uppercase">
-                Official Society Payment Channel
+                {tx(language, 'Official Society Payment Channel', 'অফিসিয়াল সোসাইটি পেমেন্ট মাধ্যম')}
               </span>
-              <h3 className="text-lg font-bold text-[#29352D] mt-1.5">Society Payment Instructions</h3>
+              <h3 className="text-lg font-bold text-[#29352D] mt-1.5">
+                {tx(language, 'Society Payment Instructions', 'সোসাইটি পেমেন্ট নির্দেশিকা')}
+              </h3>
               <p className="text-xs text-gray-600 mt-1">
-                Please use only the verified bank or UPI details issued by your Society Admin/Committee. Private bank account information is not embedded in this public website.
+                {tx(
+                  language,
+                  'Please use only the verified bank or UPI details issued by your Society Admin/Committee. Private bank account information is not embedded in this public website.',
+                  'অনুগ্রহ করে শুধুমাত্র সোসাইটি অ্যাডমিন বা কমিটি প্রদত্ত যাচাইকৃত ব্যাংক বা UPI বিবরণ ব্যবহার করুন। ব্যক্তিগত বা গোপন ব্যাংক তথ্য এই ওয়েবসাইটে প্রদর্শিত হয় না।'
+                )}
               </p>
               <div className="mt-4 rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] p-4 text-xs text-[#29352D]">
-                Contact your Society Admin to obtain the current verified payment details before transferring funds. Do not send money to account details received from unofficial sources.
+                {tx(
+                  language,
+                  'Contact your Society Admin to obtain the current verified payment details before transferring funds. Do not send money to account details received from unofficial sources.',
+                  'টাকা পাঠানোর আগে বর্তমান যাচাইকৃত পেমেন্ট বিবরণের জন্য আপনার সোসাইটি অ্যাডমিনের সাথে যোগাযোগ করুন। অননুমোদিত সূত্র থেকে প্রাপ্ত অ্যাকাউন্টে অর্থ প্রেরণ করবেন না।'
+                )}
               </div>
 
               <div className="mt-3 flex items-center gap-1.5 text-[11px] text-amber-800 bg-amber-50 p-2.5 rounded-lg border border-amber-200">
                 <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>Important: Please mention Flat {residentProperty?.Flat_No} in your payment remark.</span>
+                <span>
+                  {tx(
+                    language,
+                    `Important: Please mention Flat ${residentProperty?.Flat_No} in your payment remark.`,
+                    `গুরুত্বপূর্ণ: অনুগ্রহ করে আপনার পেমেন্ট রিমার্কে ফ্ল্যাট ${residentProperty?.Flat_No} উল্লেখ করুন।`
+                  )}
+                </span>
               </div>
             </div>
 
@@ -943,7 +1023,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
             <div className="rounded-2xl border border-[#E8E1D4] bg-white p-6 shadow-2xs">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <h3 className="font-bold text-sm text-[#29352D]">
-                  Select Bills to Pay / বকেয়া বিল নির্বাচন করুন
+                  {tx(language, 'Select Bills to Pay', 'পরিশোধের জন্য বকেয়া বিল নির্বাচন করুন')}
                 </h3>
                 {myInvoices.length > 0 && (
                   <div className="flex items-center gap-2 text-[11px]">
@@ -952,7 +1032,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                       onClick={() => setSelectedInvoiceIds(myInvoices.map((i) => i.InvoiceID))}
                       className="font-semibold text-[#536B4D] hover:underline cursor-pointer"
                     >
-                      Select All
+                      {tx(language, 'Select All', 'সব নির্বাচন করুন')}
                     </button>
                     <span className="text-gray-300">|</span>
                     <button
@@ -960,7 +1040,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                       onClick={() => setSelectedInvoiceIds([])}
                       className="font-semibold text-gray-500 hover:underline cursor-pointer"
                     >
-                      Clear
+                      {tx(language, 'Clear', 'মুছুন')}
                     </button>
                   </div>
                 )}
@@ -970,8 +1050,17 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                 <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-900 flex items-start gap-2">
                   <Clock className="h-4 w-4 shrink-0 text-amber-700 mt-0.5" />
                   <span>
-                    You already have <strong>{pendingResidentReceipts.length}</strong> payment(s) totalling{' '}
-                    <strong>₹{pendingResidentAmount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</strong> awaiting admin verification. Avoid duplicate transfers.
+                    {language === 'bn' ? (
+                      <>
+                        আপনার ইতিমধ্যেই <strong>{pendingResidentReceipts.length}</strong>টি পেমেন্ট (মোট{' '}
+                        <strong>₹{pendingResidentAmount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</strong>) অ্যাডমিন যাচাইয়ের অপেক্ষায় রয়েছে। দ্বিগুণ পেমেন্ট এড়িয়ে চলুন।
+                      </>
+                    ) : (
+                      <>
+                        You already have <strong>{pendingResidentReceipts.length}</strong> payment(s) totalling{' '}
+                        <strong>₹{pendingResidentAmount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</strong> awaiting admin verification. Avoid duplicate transfers.
+                      </>
+                    )}
                   </span>
                 </div>
               )}
@@ -1002,7 +1091,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                               {inv.Invoice_Number} ({inv.Purpose})
                             </span>
                             <span className="text-[11px] text-gray-500">
-                              Period: {formatDateDisplay(inv.Bill_Period_From, '—')} to {formatDateDisplay(inv.Bill_Period_To, '—')} | Due: {formatDateDisplay(inv.Due_Date, '—')}
+                              {tx(language, 'Period:', 'সময়কাল:')} {formatDateDisplay(inv.Bill_Period_From, '—')} {tx(language, 'to', 'থেকে')} {formatDateDisplay(inv.Bill_Period_To, '—')} | {tx(language, 'Due:', 'শেষ তারিখ:')} {formatDateDisplay(inv.Due_Date, '—')}
                             </span>
                           </div>
                         </div>
@@ -1011,7 +1100,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                             ₹{fmtAmt(inv.Outstanding_Amount)}
                           </span>
                           <span className="block text-[10px] text-red-600 font-semibold">
-                            {inv.Invoice_Status}
+                            {translateStatus(inv.Invoice_Status, language)}
                           </span>
                         </div>
                       </div>
@@ -1020,7 +1109,11 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                 </div>
               ) : (
                 <div className="p-8 text-center text-xs text-emerald-800 bg-emerald-50 rounded-xl border border-emerald-200 font-semibold">
-                  ✓ Great news! Flat {residentProperty?.Flat_No} has zero pending maintenance bills.
+                  {tx(
+                    language,
+                    `✓ Great news! Flat ${residentProperty?.Flat_No} has zero pending maintenance bills.`,
+                    `✓ সুখবর! ফ্ল্যাট ${residentProperty?.Flat_No}-এর কোনো বকেয়া রক্ষণাবেক্ষণ বিল নেই।`
+                  )}
                 </div>
               )}
             </div>
@@ -1030,7 +1123,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
           <div className="lg:col-span-5">
             <div className="rounded-2xl border border-[#E8E1D4] bg-white p-6 shadow-2xs sticky top-24">
               <h3 className="text-sm font-bold text-[#29352D] pb-3 border-b border-[#E8E1D4]">
-                Confirm & Submit Payment / পেমেন্ট প্রমাণ জমা দিন
+                {tx(language, 'Confirm & Submit Payment', 'পেমেন্ট নিশ্চিত ও প্রমাণ জমা দিন')}
               </h3>
 
               {residentSubmitSuccess && (
@@ -1049,27 +1142,31 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
               <form onSubmit={handleResidentSubmit} className="mt-4 space-y-4 text-xs">
                 {/* Total Payable Summary */}
                 <div className="p-4 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4] flex justify-between items-center">
-                  <span className="font-semibold text-[#29352D]">Total Payable:</span>
+                  <span className="font-semibold text-[#29352D]">
+                    {tx(language, 'Total Payable:', 'মোট প্রদেয়:')}
+                  </span>
                   <span className="text-2xl font-bold text-[#C97958]">₹{payableTotal.toFixed(2)}</span>
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-[#29352D] mb-1">Payment Mode:</label>
+                  <label className="block font-semibold text-[#29352D] mb-1">
+                    {tx(language, 'Payment Mode:', 'পেমেন্টের মাধ্যম:')}
+                  </label>
                   <select
                     value={payMode}
                     onChange={(e) => setPayMode(e.target.value as PaymentMode)}
                     className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D] focus:border-[#536B4D] focus:outline-hidden"
                   >
-                    <option value="UPI">UPI (Google Pay, PhonePe, Paytm)</option>
-                    <option value="NEFT">NEFT / RTGS Net Banking</option>
-                    <option value="IMPS">IMPS Instant Transfer</option>
-                    <option value="Cheque">Account Payee Cheque</option>
+                    <option value="UPI">{tx(language, 'UPI (Google Pay, PhonePe, Paytm)', 'UPI (Google Pay, PhonePe, Paytm)')}</option>
+                    <option value="NEFT">{tx(language, 'NEFT / RTGS Net Banking', 'NEFT / RTGS নেট ব্যাংকিং')}</option>
+                    <option value="IMPS">{tx(language, 'IMPS Instant Transfer', 'IMPS তাৎক্ষণিক ট্রান্সফার')}</option>
+                    <option value="Cheque">{tx(language, 'Account Payee Cheque', 'অ্যাকাউন্ট পেয়ি চেক')}</option>
                   </select>
                 </div>
 
                 <div>
                   <label className="block font-semibold text-[#29352D] mb-1">
-                    Transaction Reference / UTR Number:
+                    {tx(language, 'Transaction Reference / UTR Number:', 'লেনদেন রেফারেন্স / UTR নম্বর:')}
                   </label>
                   <input
                     type="text"
@@ -1080,13 +1177,17 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                     className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 font-mono text-[#29352D] focus:border-[#536B4D] focus:outline-hidden"
                   />
                   <p className="text-[10px] text-gray-500 mt-1">
-                    Enter the 12-digit transaction ID or reference from your bank receipt.
+                    {tx(
+                      language,
+                      'Enter the 12-digit transaction ID or reference from your bank receipt.',
+                      'আপনার ব্যাংক রসিদের ১২-সংখ্যার লেনদেন আইডি বা রেফারেন্স নম্বর লিখুন।'
+                    )}
                   </p>
                 </div>
 
                 <div>
                   <label className="block font-semibold text-[#29352D] mb-1">
-                    Payment Proof Attachment:
+                    {tx(language, 'Payment Proof Attachment:', 'পেমেন্ট প্রমাণপত্র সংযুক্তি:')}
                   </label>
                   <div className="flex items-center gap-2">
                     <input
@@ -1096,15 +1197,23 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                     />
                   </div>
                   <p className="text-[10px] text-gray-500 mt-1">
-                    {proofFile ? `${proofFile.name} · ${(proofFile.size / 1024).toFixed(0)} KB` : 'Optional · PDF, JPG or PNG · Maximum 5 MB. The file is uploaded privately to your society Drive folder.'}
+                    {proofFile
+                      ? `${proofFile.name} · ${(proofFile.size / 1024).toFixed(0)} KB`
+                      : tx(
+                          language,
+                          'Optional · PDF, JPG or PNG · Maximum 5 MB. The file is uploaded privately to your society Drive folder.',
+                          'ঐচ্ছিক · PDF, JPG বা PNG · সর্বোচ্চ ৫ এমবি। ফাইলটি নিরাপদে আপনার সোসাইটির ড্রাইভ ফোল্ডারে আপলোড হবে।'
+                        )}
                   </p>
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-[#29352D] mb-1">Notes (Optional):</label>
+                  <label className="block font-semibold text-[#29352D] mb-1">
+                    {tx(language, 'Notes (Optional):', 'মন্তব্য (ঐচ্ছিক):')}
+                  </label>
                   <input
                     type="text"
-                    placeholder="e.g. Paid for May maintenance"
+                    placeholder={tx(language, 'e.g. Paid for May maintenance', 'যেমন মে মাসের রক্ষণাবেক্ষণ ফি')}
                     value={residentRemarks}
                     onChange={(e) => setResidentRemarks(e.target.value)}
                     className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D]"
@@ -1113,7 +1222,12 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
 
                 {/* Section 12 Requirement Banner */}
                 <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-[11px] leading-relaxed">
-                  <strong>Verification Policy:</strong> Submitted payments remain in <em>"Pending Verification"</em> status until verified by society accountant/admin against bank statements. Once verified, official Money Receipt with digital serial is issued.
+                  <strong>{tx(language, 'Verification Policy:', 'যাচাইকরণ নীতি:')}</strong>{' '}
+                  {tx(
+                    language,
+                    'Submitted payments remain in "Pending Verification" status until verified by society accountant/admin against bank statements. Once verified, official Money Receipt with digital serial is issued.',
+                    'জমাকৃত পেমেন্ট ব্যাংক স্টেটমেন্টের সাথে সোসাইটির হিসাবরক্ষক/অ্যাডমিন দ্বারা যাচাই না হওয়া পর্যন্ত "যাচাইয়ের অপেক্ষায়" থাকে। যাচাই সম্পন্ন হলে ডিজিটাল ক্রমিক নম্বরসহ অফিসিয়াল মানি রসিদ ইস্যু করা হয়।'
+                  )}
                 </div>
 
                 <button
@@ -1121,7 +1235,9 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                   disabled={payableTotal <= 0 || !payRef || submittingPayment}
                   className="w-full rounded-xl bg-[#C97958] py-3 text-xs font-bold text-white shadow-xs hover:bg-[#A95D3E] disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer"
                 >
-                  {submittingPayment ? 'Saving payment & uploading proof…' : 'Submit Payment For Verification'}
+                  {submittingPayment
+                    ? tx(language, 'Saving payment & uploading proof…', 'পেমেন্ট সংরক্ষণ ও প্রমাণ আপলোড হচ্ছে…')
+                    : tx(language, 'Submit Payment For Verification', 'যাচাইয়ের জন্য পেমেন্ট জমা দিন')}
                 </button>
               </form>
             </div>
@@ -1170,38 +1286,38 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                   disabled={isRefreshingData}
                   className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-800 cursor-pointer shrink-0"
                 >
-                  Retry
+                  {tx(language, 'Retry', 'পুনরায় চেষ্টা করুন')}
                 </button>
               </div>
             )}
             {activeRole === 'Resident' && isDashboardLoading && residentScopedReceipts.length === 0 && !dataLoadError && (
               <div role="status" className="rounded-2xl border border-[#E8E1D4] bg-white px-4 py-3 text-xs font-semibold text-[#536B4D] flex items-center gap-2">
                 <Loader2 className="h-4 w-4 animate-spin" />
-                <span>Loading payment records for your flat…</span>
+                <span>{tx(language, 'Loading payment records for your flat…', 'আপনার ফ্ল্যাটের পেমেন্ট রেকর্ড লোড হচ্ছে…')}</span>
               </div>
             )}
             {activeRole === 'Resident' && (
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4">
-                  <p className="text-xs text-gray-500">Confirmed Payments</p>
+                  <p className="text-xs text-gray-500">{tx(language, 'Confirmed Payments', 'নিশ্চিতকৃত পেমেন্ট')}</p>
                   <p className="mt-1 text-lg font-bold text-emerald-700">₹{confirmedSum.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</p>
-                  <p className="text-[10px] text-gray-400 mt-0.5">Fund Inflow Register ({linkedSummary.confirmedCount})</p>
+                  <p className="text-[10px] text-gray-400 mt-0.5">{tx(language, 'Fund Inflow Register', 'ফান্ড ইনফ্লো রেজিস্টার')} ({linkedSummary.confirmedCount})</p>
                 </div>
                 <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4">
-                  <p className="text-xs text-gray-500">Bill-wise Allocated</p>
+                  <p className="text-xs text-gray-500">{tx(language, 'Bill-wise Allocated', 'বিল অনুযায়ী সমন্বিত')}</p>
                   <p className="mt-1 text-lg font-bold text-[#536B4D]">₹{allocatedSum.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</p>
-                  <p className="text-[10px] text-gray-400 mt-0.5">Bill Wise Details ({linkedSummary.linkedAllocationsCount} bills)</p>
+                  <p className="text-[10px] text-gray-400 mt-0.5">{tx(language, 'Bill Wise Details', 'বিল অনুযায়ী বিবরণ')} ({linkedSummary.linkedAllocationsCount} {tx(language, 'bills', 'টি বিল')})</p>
                 </div>
                 <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4">
-                  <p className="text-xs text-gray-500">Advance / Pending</p>
+                  <p className="text-xs text-gray-500">{tx(language, 'Advance / Pending', 'অগ্রিম / অপেক্ষমাণ')}</p>
                   <p className="mt-1 text-lg font-bold text-amber-700">₹{advanceSum.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</p>
                   <p className="text-[10px] text-gray-400 mt-0.5">
-                    Pending: {pendingResidentReceipts.length} (₹{pendingResidentAmount.toLocaleString('en-IN', { maximumFractionDigits: 2 })})
+                    {tx(language, 'Pending', 'অপেক্ষমাণ')}: {pendingResidentReceipts.length} (₹{pendingResidentAmount.toLocaleString('en-IN', { maximumFractionDigits: 2 })})
                   </p>
                 </div>
                 <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4 flex items-center justify-between gap-2">
                   <div>
-                    <p className="text-xs text-gray-500">Total Receipts</p>
+                    <p className="text-xs text-gray-500">{tx(language, 'Total Receipts', 'মোট রসিদ')}</p>
                     <p className="mt-1 text-lg font-bold text-[#29352D]">{residentScopedReceipts.length}</p>
                   </div>
                   <button
@@ -1211,7 +1327,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                     className="inline-flex items-center gap-1 rounded-xl border border-[#E8E1D4] px-2.5 py-1.5 text-xs font-semibold text-[#536B4D] hover:bg-[#F7F4EC] cursor-pointer"
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingData ? 'animate-spin' : ''}`} />
-                    <span>Sync</span>
+                    <span>{tx(language, 'Sync', 'সিঙ্ক')}</span>
                   </button>
                 </div>
               </div>
@@ -1222,38 +1338,38 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                 <div className="flex flex-wrap items-end gap-3">
                   <div className="min-w-[160px]">
                     <label htmlFor="resident-history-fy" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
-                      Financial Year
+                      {tx(language, 'Financial Year', 'অর্থবছর (FY)')}
                     </label>
                     <select
                       id="resident-history-fy"
-                      aria-label="Financial Year"
+                      aria-label={tx(language, 'Financial Year', 'অর্থবছর (FY)')}
                       value={residentFyId}
                       onChange={(e) => setResidentFyId(e.target.value)}
                       className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-1.5 text-xs font-semibold text-[#29352D]"
                     >
-                      <option value="ALL">All Financial Years</option>
+                      <option value="ALL">{tx(language, 'All Financial Years', 'সকল অর্থবছর')}</option>
                       {fyOptions.map((fy) => (
                         <option key={fy.fyId} value={fy.fyId}>
-                          {fy.label}{fy.isCurrent ? ' (Current)' : ''}
+                          {fy.label}{fy.isCurrent ? tx(language, ' (Current)', ' (চলতি)') : ''}
                         </option>
                       ))}
                     </select>
                   </div>
                   <div className="min-w-[150px]">
                     <label htmlFor="resident-history-month" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
-                      Month
+                      {tx(language, 'Month', 'মাস')}
                     </label>
                     <select
                       id="resident-history-month"
-                      aria-label="Month"
+                      aria-label={tx(language, 'Month', 'মাস')}
                       value={residentMonth}
                       onChange={(e) => setResidentMonth(Number(e.target.value))}
                       className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-1.5 text-xs font-semibold text-[#29352D]"
                     >
-                      <option value={0}>All Months</option>
+                      <option value={0}>{tx(language, 'All Months', 'সকল মাস')}</option>
                       {MONTH_OPTIONS.map((m) => (
                         <option key={m.value} value={m.value}>
-                          {m.label}
+                          {language === 'bn' ? m.bnLabel : m.label}
                         </option>
                       ))}
                     </select>
@@ -1270,12 +1386,12 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                       className="inline-flex items-center gap-1 rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-1.5 text-xs font-semibold text-[#29352D] hover:bg-[#EFE9DC] cursor-pointer"
                     >
                       <RotateCcw className="h-3.5 w-3.5 text-[#536B4D]" />
-                      <span>Reset</span>
+                      <span>{tx(language, 'Reset', 'রিসেট')}</span>
                     </button>
                   )}
                 </div>
                 <span className="text-[11px] text-gray-500">
-                  Showing <strong>{filteredEntries.length}</strong> of <strong>{linkedEntries.length}</strong> payment(s)
+                  {tx(language, 'Showing', 'দেখানো হচ্ছে')} <strong>{filteredEntries.length}</strong> {tx(language, 'of', 'এর মধ্যে')} <strong>{linkedEntries.length}</strong> {tx(language, 'payment(s)', 'টি পেমেন্ট')}
                 </span>
               </div>
             )}
@@ -1293,20 +1409,20 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap items-end gap-3 flex-1">
                     <div className="min-w-[170px]">
                       <label htmlFor="receipt-fy-filter" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
-                        Financial Year
+                        {tx(language, 'Financial Year', 'অর্থবছর (FY)')}
                       </label>
                       <div className="relative">
                         <Calendar className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-[#536B4D]" />
                         <select
                           id="receipt-fy-filter"
-                          aria-label="Financial Year"
+                          aria-label={tx(language, 'Financial Year', 'অর্থবছর (FY)')}
                           value={activeFyOption?.fyId || ''}
                           onChange={(e) => handleFyChange(e.target.value)}
                           className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] pl-8 pr-3 py-2 text-xs font-semibold text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
                         >
                           {fyOptions.map((fy) => (
                             <option key={fy.fyId} value={fy.fyId}>
-                              {fy.label}{fy.isCurrent ? ' (Current)' : ''}
+                              {fy.label}{fy.isCurrent ? tx(language, ' (Current)', ' (চলতি)') : ''}
                             </option>
                           ))}
                         </select>
@@ -1315,18 +1431,18 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
 
                     <div className="min-w-[170px]">
                       <label htmlFor="receipt-month-filter" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
-                        Month
+                        {tx(language, 'Month', 'মাস')}
                       </label>
                       <select
                         id="receipt-month-filter"
-                        aria-label="Month"
+                        aria-label={tx(language, 'Month', 'মাস')}
                         value={selectedMonth}
                         onChange={(e) => handleMonthChange(Number(e.target.value))}
                         className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-semibold text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
                       >
                         {MONTH_OPTIONS.map((m) => (
                           <option key={m.value} value={m.value}>
-                            {m.label}
+                            {language === 'bn' ? m.bnLabel : m.label}
                           </option>
                         ))}
                       </select>
@@ -1338,7 +1454,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                       className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3.5 py-2 text-xs font-semibold text-[#29352D] hover:bg-[#EFE9DC] transition-colors cursor-pointer"
                     >
                       <RotateCcw className="h-3.5 w-3.5 text-[#536B4D]" />
-                      <span>Reset Filter</span>
+                      <span>{tx(language, 'Reset Filter', 'ফিল্টার রিসেট')}</span>
                     </button>
 
                     <button
@@ -1348,21 +1464,21 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                       className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E8E1D4] bg-white px-3.5 py-2 text-xs font-semibold text-[#536B4D] hover:bg-[#F7F4EC] transition-colors cursor-pointer disabled:opacity-60"
                     >
                       <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingData || registerLoading ? 'animate-spin' : ''}`} />
-                      <span>Sync Sheets</span>
+                      <span>{tx(language, 'Sync Sheets', 'শিট সিঙ্ক করুন')}</span>
                     </button>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2 text-xs">
                     <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4] px-3 py-1.5 text-[#29352D] font-medium">
-                      <span className="text-gray-500">Period:</span>
-                      <strong className="text-[#536B4D]">{getMonthLabel(selectedMonth)}</strong>
+                      <span className="text-gray-500">{tx(language, 'Period:', 'সময়কাল:')}</span>
+                      <strong className="text-[#536B4D]">{getMonthLabel(selectedMonth, language)}</strong>
                       <span className="text-gray-400">•</span>
-                      <strong>FY {activeFyOption?.label || '—'}</strong>
+                      <strong>{tx(language, 'FY', 'অর্থবছর')} {activeFyOption?.label || '—'}</strong>
                     </span>
                     {registerLoading && (
                       <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#536B4D]">
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        <span>Loading...</span>
+                        <span>{tx(language, 'Loading...', 'লোড হচ্ছে...')}</span>
                       </span>
                     )}
                   </div>
@@ -1378,7 +1494,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                       onClick={() => { forceNextFetchRef.current = true; setManualReloadTick((n) => n + 1); }}
                       className="font-semibold underline cursor-pointer shrink-0"
                     >
-                      Retry
+                      {tx(language, 'Retry', 'পুনরায় চেষ্টা করুন')}
                     </button>
                   </div>
                 )}
@@ -1388,11 +1504,15 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
             <div className="rounded-2xl border border-[#E8E1D4] bg-white overflow-hidden shadow-2xs">
               <div className="p-4 border-b border-[#E8E1D4] bg-[#F7F4EC] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <h3 className="font-bold text-[#29352D] text-sm">{activeRole === 'Resident' ? 'My Payment History & Receipts / আমার রসিদ' : 'Fund Inflow Register / প্রাপ্তি রেজিস্টার'}</h3>
+                  <h3 className="font-bold text-[#29352D] text-sm">
+                    {activeRole === 'Resident'
+                      ? tx(language, 'My Payment History & Receipts', 'আমার পেমেন্টের ইতিহাস ও রসিদ')
+                      : tx(language, 'Fund Inflow Register', 'প্রাপ্তি রেজিস্টার (Fund Inflow Register)')}
+                  </h3>
                   <p className="text-xs text-gray-500">
                     {activeRole === 'Resident'
-                      ? 'Linked with Fund Inflow Register and Bill Wise Details sheets'
-                      : 'Official Society Receipts linked with Bill Wise Details adjustments'}
+                      ? tx(language, 'Linked with Fund Inflow Register and Bill Wise Details sheets', 'ফান্ড ইনফ্লো রেজিস্টার ও বিল অনুযায়ী বিবরণ শিটের সাথে যুক্ত')
+                      : tx(language, 'Official Society Receipts linked with Bill Wise Details adjustments', 'বিল অনুযায়ী সমন্বয়সহ সোসাইটির অফিসিয়াল মানি রসিদ')}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1400,26 +1520,28 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                     <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-gray-400" />
                     <input
                       type="text"
-                      placeholder={activeRole === 'Resident' ? 'Search receipt, UTR, or invoice...' : 'Search receipt, flat, owner, invoice...'}
+                      placeholder={activeRole === 'Resident'
+                        ? tx(language, 'Search receipt, UTR, or invoice...', 'রসিদ, UTR বা ইনভয়েস খুঁজুন...')
+                        : tx(language, 'Search receipt, flat, owner, invoice...', 'রসিদ, ফ্ল্যাট, মালিক বা ইনভয়েস খুঁজুন...')}
                       value={receiptSearch}
                       onChange={(e) => setReceiptSearch(e.target.value)}
                       className="rounded-xl border border-[#E8E1D4] bg-white pl-8 pr-3 py-1.5 text-xs text-[#29352D]"
                     />
                   </div>
                   <select
-                    aria-label="Receipt Status Filter"
+                    aria-label={tx(language, 'Receipt Status Filter', 'রসিদ স্ট্যাটাস ফিল্টার')}
                     value={receiptStatusFilter}
                     onChange={(e) => setReceiptStatusFilter(e.target.value)}
                     className="rounded-xl border border-[#E8E1D4] bg-white px-2.5 py-1.5 text-xs text-[#29352D]"
                   >
-                    <option value="All">All Statuses</option>
-                    <option value="Confirmed">Confirmed</option>
-                    <option value="Pending Verification">Pending Verification</option>
-                    <option value="Unallocated Advance">Unallocated Advance</option>
-                    <option value="Rejected">Rejected</option>
+                    <option value="All">{tx(language, 'All Statuses', 'সকল স্ট্যাটাস')}</option>
+                    <option value="Confirmed">{translateStatus('Confirmed', language)}</option>
+                    <option value="Pending Verification">{translateStatus('Pending Verification', language)}</option>
+                    <option value="Unallocated Advance">{translateStatus('Unallocated Advance', language)}</option>
+                    <option value="Rejected">{translateStatus('Rejected', language)}</option>
                   </select>
                   {activeRole !== 'Resident' && (
-                    <span className="text-xs text-gray-500 font-medium">{registerTotal} Total Receipts</span>
+                    <span className="text-xs text-gray-500 font-medium">{registerTotal} {tx(language, 'Total Receipts', 'টি মোট রসিদ')}</span>
                   )}
                 </div>
               </div>
@@ -1428,17 +1550,17 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                 <table className="w-full text-left text-xs">
                   <thead className="bg-[#536B4D] text-white">
                     <tr>
-                      <th className="px-4 py-3 font-semibold">Receipt No</th>
-                      <th className="px-4 py-3 font-semibold">Date</th>
-                      <th className="px-4 py-3 font-semibold">Flat No</th>
-                      <th className="px-4 py-3 font-semibold">Payer Name</th>
-                      <th className="px-4 py-3 font-semibold">Mode &amp; Ref</th>
-                      <th className="px-4 py-3 font-semibold text-right">Received (₹)</th>
-                      <th className="px-4 py-3 font-semibold text-right">Allocated (₹)</th>
-                      <th className="px-4 py-3 font-semibold text-right">Unallocated (₹)</th>
-                      <th className="px-4 py-3 font-semibold">Adjusted Bills (Bill Wise Details)</th>
-                      <th className="px-4 py-3 font-semibold text-center">Status</th>
-                      <th className="px-4 py-3 font-semibold text-right">Action</th>
+                      <th className="px-4 py-3 font-semibold">{tx(language, 'Receipt No', 'রসিদ নং')}</th>
+                      <th className="px-4 py-3 font-semibold">{tx(language, 'Date', 'তারিখ')}</th>
+                      <th className="px-4 py-3 font-semibold">{tx(language, 'Flat No', 'ফ্ল্যাট নং')}</th>
+                      <th className="px-4 py-3 font-semibold">{tx(language, 'Payer Name', 'প্রদানকারীর নাম')}</th>
+                      <th className="px-4 py-3 font-semibold">{tx(language, 'Mode & Ref', 'মাধ্যম ও রেফারেন্স')}</th>
+                      <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Received (₹)', 'প্রাপ্তি (₹)')}</th>
+                      <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Allocated (₹)', 'সমন্বিত (₹)')}</th>
+                      <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Unallocated (₹)', 'অবশিষ্ট (₹)')}</th>
+                      <th className="px-4 py-3 font-semibold">{tx(language, 'Adjusted Bills (Bill Wise Details)', 'সমন্বিত বিল (বিল অনুযায়ী বিবরণ)')}</th>
+                      <th className="px-4 py-3 font-semibold text-center">{tx(language, 'Status', 'স্ট্যাটাস')}</th>
+                      <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Action', 'কার্যক্রম')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E8E1D4]">
@@ -1486,7 +1608,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                                     </span>
                                   ))}
                                   {allocs.length > 2 && (
-                                    <span className="text-[10px] font-semibold text-gray-500">+{allocs.length - 2} more</span>
+                                    <span className="text-[10px] font-semibold text-gray-500">+{allocs.length - 2} {tx(language, 'more', 'টি আরও')}</span>
                                   )}
                                   <button
                                     type="button"
@@ -1496,18 +1618,18 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                                     {isExpanded ? (
                                       <>
                                         <ChevronUp className="h-3 w-3" />
-                                        <span>Hide</span>
+                                        <span>{tx(language, 'Hide', 'লুকান')}</span>
                                       </>
                                     ) : (
                                       <>
                                         <ChevronDown className="h-3 w-3" />
-                                        <span>Details ({allocs.length})</span>
+                                        <span>{tx(language, 'Details', 'বিস্তারিত')} ({allocs.length})</span>
                                       </>
                                     )}
                                   </button>
                                 </div>
                               ) : entry.isConfirmed ? (
-                                <span className="text-[11px] text-amber-700 font-medium">Advance Credit</span>
+                                <span className="text-[11px] text-amber-700 font-medium">{tx(language, 'Advance Credit', 'অগ্রিম স্থিতি')}</span>
                               ) : (
                                 <span className="text-[11px] text-gray-400">—</span>
                               )}
@@ -1522,7 +1644,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                                     : 'bg-amber-100 text-amber-800'
                                 }`}
                               >
-                                {entry.status}
+                                {translateStatus(entry.status, language)}
                               </span>
                             </td>
                             <td className="px-4 py-3 text-right space-x-2">
@@ -1531,16 +1653,16 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                                   onClick={() => setConfirmingReceipt(rec)}
                                   className="px-2.5 py-1 rounded-lg bg-emerald-700 text-white font-bold text-[11px] hover:bg-emerald-800 shadow-2xs cursor-pointer"
                                 >
-                                  Verify & Allocate
+                                  {tx(language, 'Verify & Allocate', 'যাচাই ও সমন্বয়')}
                                 </button>
                               ) : entry.isConfirmed ? (
                                 <>
-                                  <button onClick={() => setPreviewReceipt(rec)} className="text-xs font-semibold text-[#536B4D] hover:underline cursor-pointer">View Receipt</button>
+                                  <button onClick={() => setPreviewReceipt(rec)} className="text-xs font-semibold text-[#536B4D] hover:underline cursor-pointer">{tx(language, 'View Receipt', 'রসিদ দেখুন')}</button>
                                   {canUseWhatsAppMessaging(activeRole) && (
                                     <button
                                       type="button"
                                       onClick={() => setWhatsappReceipt({ rec, allocs: rawAllocs })}
-                                      title="Send Money Receipt via WhatsApp"
+                                      title={tx(language, 'Send Money Receipt via WhatsApp', 'হোয়াটসঅ্যাপে মানি রসিদ পাঠান')}
                                       className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline cursor-pointer"
                                     >
                                       <MessageCircle className="h-3.5 w-3.5" />
@@ -1549,9 +1671,9 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                                   )}
                                 </>
                               ) : entry.isRejected ? (
-                                <span className="text-[10px] text-red-700 font-semibold">{entry.status}</span>
+                                <span className="text-[10px] text-red-700 font-semibold">{translateStatus(entry.status, language)}</span>
                               ) : (
-                                <span className="text-[10px] text-amber-700">Awaiting verification</span>
+                                <span className="text-[10px] text-amber-700">{tx(language, 'Awaiting verification', 'যাচাইয়ের অপেক্ষায়')}</span>
                               )}
                               {rec.File_Reference && (
                                 <button
@@ -1560,7 +1682,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                                   className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#536B4D] hover:underline cursor-pointer"
                                 >
                                   <Download className="h-3 w-3" />
-                                  <span>Proof</span>
+                                  <span>{tx(language, 'Proof', 'প্রমাণপত্র')}</span>
                                 </button>
                               )}
                             </td>
@@ -1570,12 +1692,12 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                               <td colSpan={colSpanCount} className="px-4 py-3">
                                 <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                                   <div className="font-semibold text-[#536B4D]">
-                                    Bill-wise Allocation (Bill Wise Details) / বিল অনুযায়ী সমন্বয়
+                                    {tx(language, 'Bill-wise Allocation (Bill Wise Details)', 'বিল অনুযায়ী সমন্বয় (বিল অনুযায়ী বিবরণ)')}
                                   </div>
                                   <div className="text-[11px] text-gray-600">
-                                    Total Allocated: <strong className="text-emerald-700">₹{fmtAmt(entry.allocatedAmount)}</strong>
+                                    {tx(language, 'Total Allocated:', 'মোট সমন্বিত:')} <strong className="text-emerald-700">₹{fmtAmt(entry.allocatedAmount)}</strong>
                                     {' · '}
-                                    Remaining Advance: <strong className="text-amber-700">₹{fmtAmt(entry.unallocatedAmount)}</strong>
+                                    {tx(language, 'Remaining Advance:', 'অবশিষ্ট অগ্রিম:')} <strong className="text-amber-700">₹{fmtAmt(entry.unallocatedAmount)}</strong>
                                   </div>
                                 </div>
                                 <div className="flex flex-wrap gap-2">
@@ -1589,13 +1711,13 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                                         <span className="block text-gray-600">{a.invoicePurpose}</span>
                                       )}
                                       <span className="block text-gray-500">
-                                        Date: {formatDateDisplay(a.allocationDate, '—')} · Invoice: ₹{a.invoiceAmount.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}
+                                        {tx(language, 'Date:', 'তারিখ:')} {formatDateDisplay(a.allocationDate, '—')} · {tx(language, 'Invoice:', 'ইনভয়েস:')} ₹{a.invoiceAmount.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}
                                       </span>
                                       <span className="block text-emerald-700 font-semibold">
-                                        Allocated: ₹{a.allocatedAmount.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}
+                                        {tx(language, 'Allocated:', 'সমন্বিত:')} ₹{a.allocatedAmount.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}
                                       </span>
                                       <span className="block text-amber-700">
-                                        Balance After: ₹{a.outstandingAfter.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}
+                                        {tx(language, 'Balance After:', 'সমন্বয় পরবর্তী জের:')} ₹{a.outstandingAfter.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}
                                       </span>
                                     </div>
                                   ))}
@@ -1611,7 +1733,13 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                         <td colSpan={colSpanCount} className="px-4 py-8 text-center text-[#536B4D]">
                           <div className="inline-flex items-center gap-2 font-medium">
                             <Loader2 className="h-4 w-4 animate-spin" />
-                            <span>Loading receipts for {getMonthLabel(selectedMonth)} (FY {activeFyOption?.label || '—'})...</span>
+                            <span>
+                              {tx(
+                                language,
+                                `Loading receipts for ${getMonthLabel(selectedMonth, language)} (FY ${activeFyOption?.label || '—'})...`,
+                                `${getMonthLabel(selectedMonth, language)} (অর্থবছর ${activeFyOption?.label || '—'})-এর রসিদ লোড হচ্ছে...`
+                              )}
+                            </span>
                           </div>
                         </td>
                       </tr>
@@ -1621,13 +1749,13 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                         <td colSpan={colSpanCount} className="px-4 py-8 text-center text-gray-500 italic">
                           {isStaffReceiptRegister
                             ? (registerReceipts.length === 0
-                                ? 'No records found for the selected period'
-                                : 'No records found for the selected period matching your search or status filter.')
+                                ? tx(language, 'No records found for the selected period', 'নির্বাচিত সময়কালের জন্য কোনো রেকর্ড পাওয়া যায়নি')
+                                : tx(language, 'No records found for the selected period matching your search or status filter.', 'নির্বাচিত সময়কালে আপনার অনুসন্ধান বা স্ট্যাটাসের সাথে মিলে এমন কোনো রেকর্ড পাওয়া যায়নি।'))
                             : activeRole === 'Resident'
                             ? (residentScopedReceipts.length === 0
-                                ? 'No payment records found.'
-                                : 'No payment records found matching your search or status filter.')
-                            : 'No receipts recorded yet.'}
+                                ? tx(language, 'No payment records found.', 'কোনো পেমেন্ট রেকর্ড পাওয়া যায়নি।')
+                                : tx(language, 'No payment records found matching your search or status filter.', 'আপনার অনুসন্ধান বা স্ট্যাটাস ফিল্টারের সাথে মিলে এমন কোনো পেমেন্ট রেকর্ড পাওয়া যায়নি।'))
+                            : tx(language, 'No receipts recorded yet.', 'এখনো কোনো রসিদ নথিভুক্ত হয়নি।')}
                         </td>
                       </tr>
                     )}
@@ -1637,8 +1765,8 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
               {isStaffReceiptRegister && registerTotal > 0 && (
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 border-t border-[#E8E1D4] bg-[#F7F4EC] text-xs text-[#29352D]">
                   <span>
-                    Showing {(registerPage - 1) * registerLimit + 1}–{Math.min(registerPage * registerLimit, registerTotal)} of{' '}
-                    <strong>{registerTotal}</strong> records for {getMonthLabel(selectedMonth)} (FY {activeFyOption?.label || '—'})
+                    {tx(language, 'Showing', 'দেখানো হচ্ছে')} {(registerPage - 1) * registerLimit + 1}–{Math.min(registerPage * registerLimit, registerTotal)} {tx(language, 'of', 'এর মধ্যে')}{' '}
+                    <strong>{registerTotal}</strong> {tx(language, 'records for', 'টি রেকর্ড')} {getMonthLabel(selectedMonth, language)} ({tx(language, 'FY', 'অর্থবছর')} {activeFyOption?.label || '—'})
                   </span>
                   {registerTotalPages > 1 && (
                     <div className="flex items-center gap-2">
@@ -1649,10 +1777,10 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                         className="inline-flex items-center gap-1 rounded-lg border border-[#E8E1D4] bg-white px-2.5 py-1 font-semibold text-[#29352D] hover:bg-neutral-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                       >
                         <ChevronLeft className="h-3.5 w-3.5" />
-                        <span>Prev</span>
+                        <span>{tx(language, 'Prev', 'পূর্ববর্তী')}</span>
                       </button>
                       <span className="font-semibold">
-                        Page {registerPage} of {registerTotalPages}
+                        {tx(language, `Page ${registerPage} of ${registerTotalPages}`, `পৃষ্ঠা ${registerPage} / ${registerTotalPages}`)}
                       </span>
                       <button
                         type="button"
@@ -1660,7 +1788,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                         onClick={() => setRegisterPage((p) => Math.min(registerTotalPages, p + 1))}
                         className="inline-flex items-center gap-1 rounded-lg border border-[#E8E1D4] bg-white px-2.5 py-1 font-semibold text-[#29352D] hover:bg-neutral-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                       >
-                        <span>Next</span>
+                        <span>{tx(language, 'Next', 'পরবর্তী')}</span>
                         <ChevronRight className="h-3.5 w-3.5" />
                       </button>
                     </div>
@@ -1700,20 +1828,20 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap items-end gap-3 flex-1">
                   <div className="min-w-[170px]">
                     <label htmlFor="alloc-fy-filter" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
-                      Financial Year
+                      {tx(language, 'Financial Year', 'অর্থবছর (FY)')}
                     </label>
                     <div className="relative">
                       <Calendar className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-[#536B4D]" />
                       <select
                         id="alloc-fy-filter"
-                        aria-label="Financial Year"
+                        aria-label={tx(language, 'Financial Year', 'অর্থবছর (FY)')}
                         value={activeAllocFyOption?.fyId || ''}
                         onChange={(e) => handleAllocFyChange(e.target.value)}
                         className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] pl-8 pr-3 py-2 text-xs font-semibold text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
                       >
                         {fyOptions.map((fy) => (
                           <option key={fy.fyId} value={fy.fyId}>
-                            {fy.label}{fy.isCurrent ? ' (Current)' : ''}
+                            {fy.label}{fy.isCurrent ? tx(language, ' (Current)', ' (চলতি)') : ''}
                           </option>
                         ))}
                       </select>
@@ -1722,18 +1850,18 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
 
                   <div className="min-w-[170px]">
                     <label htmlFor="alloc-month-filter" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
-                      Month
+                      {tx(language, 'Month', 'মাস')}
                     </label>
                     <select
                       id="alloc-month-filter"
-                      aria-label="Month"
+                      aria-label={tx(language, 'Month', 'মাস')}
                       value={allocMonth}
                       onChange={(e) => handleAllocMonthChange(Number(e.target.value))}
                       className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-semibold text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
                     >
                       {MONTH_OPTIONS.map((m) => (
                         <option key={m.value} value={m.value}>
-                          {m.label}
+                          {language === 'bn' ? m.bnLabel : m.label}
                         </option>
                       ))}
                     </select>
@@ -1745,7 +1873,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                     className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3.5 py-2 text-xs font-semibold text-[#29352D] hover:bg-[#EFE9DC] transition-colors cursor-pointer"
                   >
                     <RotateCcw className="h-3.5 w-3.5 text-[#536B4D]" />
-                    <span>Reset Filter</span>
+                    <span>{tx(language, 'Reset Filter', 'ফিল্টার রিসেট')}</span>
                   </button>
 
                   <button
@@ -1755,21 +1883,21 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                     className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E8E1D4] bg-white px-3.5 py-2 text-xs font-semibold text-[#536B4D] hover:bg-[#F7F4EC] transition-colors cursor-pointer disabled:opacity-60"
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingData || allocLoading ? 'animate-spin' : ''}`} />
-                    <span>Sync Sheets</span>
+                    <span>{tx(language, 'Sync Sheets', 'শিট সিঙ্ক করুন')}</span>
                   </button>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2 text-xs">
                   <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4] px-3 py-1.5 text-[#29352D] font-medium">
-                    <span className="text-gray-500">Period:</span>
-                    <strong className="text-[#536B4D]">{getMonthLabel(allocMonth)}</strong>
+                    <span className="text-gray-500">{tx(language, 'Period:', 'সময়কাল:')}</span>
+                    <strong className="text-[#536B4D]">{getMonthLabel(allocMonth, language)}</strong>
                     <span className="text-gray-400">•</span>
-                    <strong>FY {activeAllocFyOption?.label || '—'}</strong>
+                    <strong>{tx(language, 'FY', 'অর্থবছর')} {activeAllocFyOption?.label || '—'}</strong>
                   </span>
                   {allocLoading && (
                     <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#536B4D]">
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>Loading...</span>
+                      <span>{tx(language, 'Loading...', 'লোড হচ্ছে...')}</span>
                     </span>
                   )}
                 </div>
@@ -1785,7 +1913,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                     onClick={() => { forceNextAllocFetchRef.current = true; setAllocReloadTick((n) => n + 1); }}
                     className="font-semibold underline cursor-pointer shrink-0"
                   >
-                    Retry
+                    {tx(language, 'Retry', 'পুনরায় চেষ্টা করুন')}
                   </button>
                 </div>
               )}
@@ -1796,12 +1924,14 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
             <div className="p-4 border-b border-[#E8E1D4] bg-[#F7F4EC] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="font-bold text-[#29352D] text-sm">
-                  {activeRole === 'Resident' ? 'My Payment Allocations (Bill-wise)' : 'Bill-wise Details Register (Sheet G)'}
+                  {activeRole === 'Resident'
+                    ? tx(language, 'My Payment Allocations (Bill-wise)', 'আমার বিল অনুযায়ী পেমেন্ট সমন্বয়')
+                    : tx(language, 'Bill-wise Details Register', 'বিল অনুযায়ী সমন্বয় রেজিস্টার')}
                 </h3>
                 <p className="text-xs text-gray-500">
                   {activeRole === 'Resident'
-                    ? 'Bill Wise Details linked directly to your Fund Inflow Register receipts and invoices'
-                    : 'Bill Wise Details linked to Fund Inflow Register receipts and individual invoices'}
+                    ? tx(language, 'Bill Wise Details linked directly to your Fund Inflow Register receipts and invoices', 'আপনার ফান্ড ইনফ্লো রসিদ ও ইনভয়েসের সাথে সরাসরি যুক্ত বিল সমন্বয়ের বিবরণ')
+                    : tx(language, 'Bill Wise Details linked to Fund Inflow Register receipts and individual invoices', 'ফান্ড ইনফ্লো রসিদ ও প্রতিটি ইনভয়েসের সাথে যুক্ত বিল সমন্বয় বিবরণ')}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1809,7 +1939,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                   <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-gray-400" />
                   <input
                     type="text"
-                    placeholder="Search allocation, receipt, invoice, flat..."
+                    placeholder={tx(language, 'Search allocation, receipt, invoice, flat...', 'সমন্বয়, রসিদ, ইনভয়েস, ফ্ল্যাট খুঁজুন...')}
                     value={allocSearch}
                     onChange={(e) => setAllocSearch(e.target.value)}
                     className="rounded-xl border border-[#E8E1D4] bg-white pl-8 pr-3 py-1.5 text-xs text-[#29352D]"
@@ -1823,11 +1953,13 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                     className="inline-flex items-center gap-1 rounded-xl border border-[#E8E1D4] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#536B4D] hover:bg-[#F7F4EC] cursor-pointer"
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingData ? 'animate-spin' : ''}`} />
-                    <span>Sync</span>
+                    <span>{tx(language, 'Sync', 'সিঙ্ক')}</span>
                   </button>
                 )}
                 <span className="text-xs text-gray-500 font-medium">
-                  {isStaffAllocationRegister ? `${allocTotal} Total Allocations` : `${allocationsForView.length} Allocations`}
+                  {isStaffAllocationRegister
+                    ? `${allocTotal} ${tx(language, 'Total Allocations', 'টি মোট সমন্বয়')}`
+                    : `${allocationsForView.length} ${tx(language, 'Allocations', 'টি সমন্বয়')}`}
                 </span>
               </div>
             </div>
@@ -1836,16 +1968,16 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
               <table className="w-full text-left text-xs">
                 <thead className="bg-[#536B4D] text-white">
                   <tr>
-                    <th className="px-4 py-3 font-semibold">Allocation ID</th>
-                    <th className="px-4 py-3 font-semibold">Receipt / Txn (Fund Inflow)</th>
-                    <th className="px-4 py-3 font-semibold">Invoice No</th>
-                    <th className="px-4 py-3 font-semibold">Flat / Owner</th>
-                    <th className="px-4 py-3 font-semibold">Allocation Date</th>
-                    <th className="px-4 py-3 font-semibold text-right">Invoice Amt</th>
-                    <th className="px-4 py-3 font-semibold text-right">O/S Before</th>
-                    <th className="px-4 py-3 font-semibold text-right text-emerald-200">Allocated Amount</th>
-                    <th className="px-4 py-3 font-semibold text-right">O/S After</th>
-                    <th className="px-4 py-3 font-semibold text-right">Receipt</th>
+                    <th className="px-4 py-3 font-semibold">{tx(language, 'Allocation ID', 'সমন্বয় আইডি')}</th>
+                    <th className="px-4 py-3 font-semibold">{tx(language, 'Receipt / Txn (Fund Inflow)', 'রসিদ / লেনদেন')}</th>
+                    <th className="px-4 py-3 font-semibold">{tx(language, 'Invoice No', 'ইনভয়েস নং')}</th>
+                    <th className="px-4 py-3 font-semibold">{tx(language, 'Flat / Owner', 'ফ্ল্যাট / মালিক')}</th>
+                    <th className="px-4 py-3 font-semibold">{tx(language, 'Allocation Date', 'সমন্বয়ের তারিখ')}</th>
+                    <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Invoice Amt', 'ইনভয়েস মূল্য')}</th>
+                    <th className="px-4 py-3 font-semibold text-right">{tx(language, 'O/S Before', 'পূর্ববর্তী বকেয়া')}</th>
+                    <th className="px-4 py-3 font-semibold text-right text-emerald-200">{tx(language, 'Allocated Amount', 'সমন্বিত পরিমাণ')}</th>
+                    <th className="px-4 py-3 font-semibold text-right">{tx(language, 'O/S After', 'পরবর্তী বকেয়া')}</th>
+                    <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Receipt', 'রসিদ')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E8E1D4]">
@@ -1859,7 +1991,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                           <div className="text-[10px] text-gray-500">
                             {item.receiptDate ? formatDateDisplay(item.receiptDate, '—') : '—'}
                             {item.receiptMode ? ` · ${item.receiptMode}` : ''}
-                            {item.receiptStatus ? ` · ${item.receiptStatus}` : ''}
+                            {item.receiptStatus ? ` · ${translateStatus(item.receiptStatus, language)}` : ''}
                           </div>
                         </td>
                         <td className="px-4 py-3">
@@ -1870,7 +2002,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                         </td>
                         <td className="px-4 py-3">
                           <div className="font-semibold text-[#536B4D]">
-                            {item.flatNo ? `Flat ${item.flatNo}` : item.propertyId || '—'}
+                            {item.flatNo ? `${tx(language, 'Flat', 'ফ্ল্যাট')} ${item.flatNo}` : item.propertyId || '—'}
                           </div>
                           {item.ownerName && (
                             <div className="text-[10px] text-gray-500">{item.ownerName}</div>
@@ -1892,7 +2024,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                               onClick={() => setPreviewReceipt(item.receipt)}
                               className="font-semibold text-[#536B4D] hover:underline cursor-pointer"
                             >
-                              View Receipt
+                              {tx(language, 'View Receipt', 'রসিদ দেখুন')}
                             </button>
                           ) : (
                             <span className="text-gray-400">—</span>
@@ -1906,7 +2038,13 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                       <td colSpan={10} className="px-4 py-8 text-center text-[#536B4D]">
                         <div className="inline-flex items-center gap-2 font-medium">
                           <Loader2 className="h-4 w-4 animate-spin" />
-                          <span>Loading bill-wise allocations for {getMonthLabel(allocMonth)} (FY {activeAllocFyOption?.label || '—'})...</span>
+                          <span>
+                            {tx(
+                              language,
+                              `Loading bill-wise allocations for ${getMonthLabel(allocMonth, language)} (FY ${activeAllocFyOption?.label || '—'})...`,
+                              `${getMonthLabel(allocMonth, language)} (অর্থবছর ${activeAllocFyOption?.label || '—'})-এর বিল সমন্বয় লোড হচ্ছে...`
+                            )}
+                          </span>
                         </div>
                       </td>
                     </tr>
@@ -1916,9 +2054,9 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                       <td colSpan={10} className="px-4 py-8 text-center text-gray-500 italic">
                         {isStaffAllocationRegister
                           ? (allocRows.length === 0
-                              ? 'No records found for the selected period'
-                              : 'No records found for the selected period matching your search.')
-                          : 'No payment allocation records found.'}
+                              ? tx(language, 'No records found for the selected period', 'নির্বাচিত সময়কালের জন্য কোনো রেকর্ড পাওয়া যায়নি')
+                              : tx(language, 'No records found for the selected period matching your search.', 'নির্বাচিত সময়কালে আপনার অনুসন্ধানের সাথে মিলে এমন কোনো রেকর্ড পাওয়া যায়নি।'))
+                          : tx(language, 'No payment allocation records found.', 'কোনো পেমেন্ট সমন্বয় রেকর্ড পাওয়া যায়নি।')}
                       </td>
                     </tr>
                   )}
@@ -1926,7 +2064,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                 {allocationsForView.length > 0 && (
                   <tfoot className="bg-[#F7F4EC] border-t border-[#E8E1D4] text-xs font-bold text-[#29352D]">
                     <tr>
-                      <td colSpan={7} className="px-4 py-2.5 text-right">Total Allocated (Displayed):</td>
+                      <td colSpan={7} className="px-4 py-2.5 text-right">{tx(language, 'Total Allocated (Displayed):', 'মোট সমন্বিত (প্রদর্শিত):')}</td>
                       <td className="px-4 py-2.5 text-right text-emerald-700">₹{fmtAmt(totalAllocatedView)}</td>
                       <td colSpan={2} className="px-4 py-2.5"></td>
                     </tr>
@@ -1937,8 +2075,8 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
             {isStaffAllocationRegister && allocTotal > 0 && (
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 border-t border-[#E8E1D4] bg-[#F7F4EC] text-xs text-[#29352D]">
                 <span>
-                  Showing {(allocPage - 1) * allocLimit + 1}–{Math.min(allocPage * allocLimit, allocTotal)} of{' '}
-                  <strong>{allocTotal}</strong> records for {getMonthLabel(allocMonth)} (FY {activeAllocFyOption?.label || '—'})
+                  {tx(language, 'Showing', 'দেখানো হচ্ছে')} {(allocPage - 1) * allocLimit + 1}–{Math.min(allocPage * allocLimit, allocTotal)} {tx(language, 'of', 'এর মধ্যে')}{' '}
+                  <strong>{allocTotal}</strong> {tx(language, 'records for', 'টি রেকর্ড')} {getMonthLabel(allocMonth, language)} ({tx(language, 'FY', 'অর্থবছর')} {activeAllocFyOption?.label || '—'})
                 </span>
                 {allocTotalPages > 1 && (
                   <div className="flex items-center gap-2">
@@ -1949,10 +2087,10 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                       className="inline-flex items-center gap-1 rounded-lg border border-[#E8E1D4] bg-white px-2.5 py-1 font-semibold text-[#29352D] hover:bg-neutral-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                     >
                       <ChevronLeft className="h-3.5 w-3.5" />
-                      <span>Prev</span>
+                      <span>{tx(language, 'Prev', 'পূর্ববর্তী')}</span>
                     </button>
                     <span className="font-semibold">
-                      Page {allocPage} of {allocTotalPages}
+                      {tx(language, `Page ${allocPage} of ${allocTotalPages}`, `পৃষ্ঠা ${allocPage} / ${allocTotalPages}`)}
                     </span>
                     <button
                       type="button"
@@ -1960,7 +2098,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                       onClick={() => setAllocPage((p) => Math.min(allocTotalPages, p + 1))}
                       className="inline-flex items-center gap-1 rounded-lg border border-[#E8E1D4] bg-white px-2.5 py-1 font-semibold text-[#29352D] hover:bg-neutral-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                     >
-                      <span>Next</span>
+                      <span>{tx(language, 'Next', 'পরবর্তী')}</span>
                       <ChevronRight className="h-3.5 w-3.5" />
                     </button>
                   </div>
@@ -1976,8 +2114,8 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
       {subTab === 'advances' && (
         <div className="rounded-2xl border border-[#E8E1D4] bg-white overflow-hidden shadow-2xs">
           <div className="p-4 border-b border-[#E8E1D4] bg-[#F7F4EC]">
-            <h3 className="font-bold text-[#29352D] text-sm">Advance Payments Register</h3>
-            <p className="text-xs text-gray-500">Unallocated payments held for future monthly billing</p>
+            <h3 className="font-bold text-[#29352D] text-sm">{tx(language, 'Advance Payments Register', 'অগ্রিম পেমেন্ট রেজিস্টার')}</h3>
+            <p className="text-xs text-gray-500">{tx(language, 'Unallocated payments held for future monthly billing', 'ভবিষ্যতের মাসিক বিলের জন্য সংরক্ষিত অসমন্বিত অগ্রিম টাকা')}</p>
           </div>
 
           <div className="p-6 space-y-4">
@@ -1987,19 +2125,19 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                 className="flex items-center justify-between p-4 rounded-xl bg-amber-50/60 border border-amber-200 text-xs"
               >
                 <div>
-                  <span className="font-bold text-amber-900 text-sm">Flat {rec.Flat_No} • {rec.Owner_Name}</span>
+                  <span className="font-bold text-amber-900 text-sm">{tx(language, 'Flat', 'ফ্ল্যাট')} {rec.Flat_No} • {rec.Owner_Name}</span>
                   <p className="text-gray-600 mt-0.5">
-                    Receipt: {rec.Receipt_Number || rec.Transaction_ID} | Received: ₹{fmtAmt(rec.Received_Amount)} via {rec.Received_Mode}
+                    {tx(language, 'Receipt:', 'রসিদ:')} {rec.Receipt_Number || rec.Transaction_ID} | {tx(language, 'Received:', 'প্রাপ্তি:')} ₹{fmtAmt(rec.Received_Amount)} {tx(language, 'via', 'মাধ্যমে')} {rec.Received_Mode}
                   </p>
                 </div>
                 <div className="text-right">
-                  <span className="text-[10px] text-gray-500 block">Available Advance Credit</span>
+                  <span className="text-[10px] text-gray-500 block">{tx(language, 'Available Advance Credit', 'উপলব্ধ অগ্রিম স্থিতি')}</span>
                   <span className="text-lg font-bold text-amber-900">₹{fmtAmt(rec.Unallocated_Amount)}</span>
                 </div>
               </div>
             ))}
             {advanceReceipts.length === 0 && (
-              <p className="text-xs text-gray-500 italic text-center p-6">No advance balances remaining.</p>
+              <p className="text-xs text-gray-500 italic text-center p-6">{tx(language, 'No advance balances remaining.', 'কোনো অগ্রিম স্থিতি অবশিষ্ট নেই।')}</p>
             )}
           </div>
         </div>
@@ -2010,29 +2148,31 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
           <div className="relative w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl border border-[#E8E1D4] space-y-4 text-xs">
             <h3 className="text-base font-bold text-[#29352D] border-b border-[#E8E1D4] pb-2">
-              Confirm Receipt & Allocate / পেমেন্ট যাচাই ও সমন্বয়
+              {tx(language, 'Confirm Receipt & Allocate', 'রসিদ যাচাই ও সমন্বয় করুন')}
             </h3>
             <p className="text-[#29352D]/80">
-              Confirm bank realization of <strong>₹{fmtAmt(confirmingReceipt.Received_Amount)}</strong> from{' '}
-              <strong>{confirmingReceipt.Owner_Name}</strong> (Flat {confirmingReceipt.Flat_No}).
+              {tx(language, 'Confirm bank realization of', 'ব্যাংকে জমার বিষয়টি নিশ্চিত করুন:')}{' '}
+              <strong>₹{fmtAmt(confirmingReceipt.Received_Amount)}</strong>{' '}
+              {tx(language, 'from', '— প্রদানকারী:')}{' '}
+              <strong>{confirmingReceipt.Owner_Name}</strong> ({tx(language, 'Flat', 'ফ্ল্যাট')} {confirmingReceipt.Flat_No}).
             </p>
             <div className="p-3 rounded-xl bg-[#F7F4EC] space-y-1 font-mono text-[11px]">
-              <p>Reference: {confirmingReceipt.Received_Reference}</p>
-              <p>Mode: {confirmingReceipt.Received_Mode}</p>
-              <p>Target Account: {confirmingReceipt.Bank_Account}</p>
+              <p>{tx(language, 'Reference:', 'রেফারেন্স:')} {confirmingReceipt.Received_Reference}</p>
+              <p>{tx(language, 'Mode:', 'মাধ্যম:')} {confirmingReceipt.Received_Mode}</p>
+              <p>{tx(language, 'Target Account:', 'গন্তব্য অ্যাকাউন্ট:')} {confirmingReceipt.Bank_Account}</p>
             </div>
             <div className="flex justify-end gap-2 pt-2 border-t border-[#E8E1D4]">
               <button
                 onClick={() => setConfirmingReceipt(null)}
                 className="px-4 py-2 rounded-xl border border-[#E8E1D4] text-[#29352D] hover:bg-neutral-100"
               >
-                Cancel
+                {tx(language, 'Cancel', 'বাতিল')}
               </button>
               <button
                 onClick={() => handleConfirmReceipt(confirmingReceipt)}
                 className="px-5 py-2 rounded-xl bg-emerald-700 text-white font-bold hover:bg-emerald-800 shadow-xs"
               >
-                Verify & Apply Allocation
+                {tx(language, 'Verify & Apply Allocation', 'যাচাই ও সমন্বয় প্রয়োগ করুন')}
               </button>
             </div>
           </div>
@@ -2045,14 +2185,18 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
             isOpen={Boolean(whatsappReceipt)}
             onClose={() => setWhatsappReceipt(null)}
             activeRole={activeRole}
-            title={`Send Money Receipt via WhatsApp — ${whatsappReceipt.rec.Receipt_Number || whatsappReceipt.rec.Transaction_ID}`}
+            title={tx(
+              language,
+              `Send Money Receipt via WhatsApp — ${whatsappReceipt.rec.Receipt_Number || whatsappReceipt.rec.Transaction_ID}`,
+              `হোয়াটসঅ্যাপে মানি রসিদ পাঠান — ${whatsappReceipt.rec.Receipt_Number || whatsappReceipt.rec.Transaction_ID}`
+            )}
             recipientName={contact.ownerName}
             flatNo={String(whatsappReceipt.rec.Flat_No || whatsappReceipt.rec.PropertyID || '')}
             initialPhone={contact.mobileNo}
             initialMessage={buildReceiptWhatsAppMessage({
               receipt: whatsappReceipt.rec,
               allocations: whatsappReceipt.allocs,
-              societyName: societySettings.societyName || t.apartmentName,
+              societyName: societySettings.societyName || translations.en.appName,
               ownerName: contact.ownerName,
             })}
             createPdf={() =>
@@ -2063,7 +2207,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                 owners,
                 ownerships,
                 creatorName: whatsappReceipt.rec.Created_By_Name || (whatsappReceipt.rec.Created_By === currentUser.UserID ? currentUser.Full_Name : undefined),
-                societyName: societySettings.societyName || t.apartmentName,
+                societyName: societySettings.societyName || translations.en.appName,
                 societyAddress: societySettings.societyAddress,
                 societyRegistrationNo: societySettings.societyRegistrationNo,
               })

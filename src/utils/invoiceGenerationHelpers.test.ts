@@ -586,3 +586,85 @@ test('normalizeAreaBasis, resolvePropertyAreaForBasis, and computePropertyInvoic
   assert.equal(preview.chargeAmount, 3300); // 1320 * 2.5
   assert.equal(preview.netChargeAmount, 3300);
 });
+
+test('computePropertyInvoicePreviewRow applies whole-rupee Net Amount round-off and stores difference in Discount', () => {
+  const prop = makeProperty('PROP-RO', '401', 1000);
+  const owner = makeOwner('OWN-RO', 'Round Off Resident');
+  const osh = makeOwnership('OSH-RO', 'PROP-RO', 'OWN-RO', '2025-01-01');
+  const rateDown: RateMaster = {
+    RateID: 'RATE-RO-DOWN',
+    Purpose: 'Fixed Fee',
+    Area_Basis: 'None',
+    Rate_Per_SqFt_Unit: 1250.49,
+    Effective_From: '2026-01-01',
+    Effective_To: null,
+    Calculation_Method: 'Fixed Amount',
+    Applicable_To: 'All Properties',
+    Status: 'Active',
+    Remarks: '',
+    Approved_By: 'Admin',
+    Approved_At: '2026-01-01',
+    File_Reference: '',
+    Created_By: 'Admin',
+    Created_At: '2026-01-01',
+  };
+  const eligDown = evaluatePropertyEligibilityForBatch({
+    property: prop,
+    purpose: 'Fixed Fee',
+    rates: [rateDown],
+    ownerships: [osh],
+    owners: [owner],
+    invoices: [],
+    billPeriodFrom: '2026-05-01',
+    billPeriodTo: '2026-05-31',
+    billingDate: '2026-05-01',
+  });
+  const rowDown = computePropertyInvoicePreviewRow({
+    eligibility: eligDown,
+    draft: {
+      propertyId: 'PROP-RO',
+      lateFee: 0,
+      discount: 0,
+      adjustment: 0,
+      previousReadingInput: '',
+      currentReadingInput: '',
+      readingDate: '',
+      meterResetApproved: false,
+      meterResetReason: '',
+    },
+    userRole: 'Admin',
+    purpose: 'Fixed Fee',
+  });
+  assert.equal(rowDown.valid, true);
+  assert.equal(rowDown.calculatedNetChargeAmount, 1250.49);
+  assert.equal(rowDown.netChargeAmount, 1250);
+  assert.equal(rowDown.roundOffAdjustment, 0.49);
+  assert.equal(rowDown.discount, 0.49);
+
+  const rowUp = computePropertyInvoicePreviewRow({
+    eligibility: {
+      ...eligDown,
+      rate: { ...rateDown, Rate_Per_SqFt_Unit: 1350.75 },
+    },
+    draft: {
+      propertyId: 'PROP-RO',
+      lateFee: 0,
+      discount: 100,
+      adjustment: 0,
+      previousReadingInput: '',
+      currentReadingInput: '',
+      readingDate: '',
+      meterResetApproved: false,
+      meterResetReason: '',
+    },
+    userRole: 'Admin',
+    purpose: 'Fixed Fee',
+  });
+  assert.equal(rowUp.valid, true);
+  assert.equal(rowUp.calculatedNetChargeAmount, 1250.75);
+  assert.equal(rowUp.netChargeAmount, 1251);
+  assert.equal(rowUp.roundOffAdjustment, -0.25);
+  assert.equal(rowUp.originalDiscount, 100);
+  assert.equal(rowUp.discount, 99.75);
+});
+

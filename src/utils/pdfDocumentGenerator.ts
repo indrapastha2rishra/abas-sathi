@@ -14,10 +14,8 @@ import type {
   RateMaster,
 } from '../types/database';
 import {
-  buildReceiptVerificationData,
   enrichReceiptAllocationRows,
   formatPaymentModeWithRef,
-  resolveReceiptCreatorName,
   resolveStrictOwnerDetails,
 } from './receiptPrintHelpers';
 import { formatDateDisplay } from './dateFormat';
@@ -31,6 +29,7 @@ import { formatRupeesInWords } from './numberToWords';
 import {
   formatMonthlyPaymentDescription,
   formatMonthlyReceiptDescription,
+  formatMonthlyReceiptOwnerFlat,
   MonthlyPaymentStatementRow,
   MonthlyReceiptStatementRow,
 } from './monthlyReceiptPaymentHelpers';
@@ -735,8 +734,6 @@ export function generateReceiptPdfFile(params: {
     invoices = [],
     owners = [],
     ownerships = [],
-    creatorName,
-    verificationBaseUrl,
     societyName = 'Housing Society',
     societyAddress,
     societyRegistrationNo,
@@ -758,13 +755,6 @@ export function generateReceiptPdfFile(params: {
   const flatNoStr = String(receipt.Flat_No || '').trim() || '-';
   const modeWithRef = formatPaymentModeWithRef(receipt.Received_Mode, receipt.Received_Reference);
   const enrichedAllocations = enrichReceiptAllocationRows(allocations, invoices);
-  const resolvedCreator = String(creatorName || '').trim() || resolveReceiptCreatorName(receipt);
-  const qrData = buildReceiptVerificationData({
-    receipt,
-    societyName,
-    receivedFrom: ownerDetails.ownerName,
-    verificationBaseUrl,
-  });
 
   // Compact A5 Header Band
   let y = 10;
@@ -886,7 +876,7 @@ export function generateReceiptPdfFile(params: {
     doc.text('Invoice Number', cInvX, y + 3.6);
     doc.text('Billing Period', cPerX, y + 3.6);
     doc.text('Purpose', cPurX, y + 3.6);
-    doc.text('Invoice Amount', cAmtR, y + 3.6, { align: 'right' });
+    doc.text('Outstanding Before', cAmtR, y + 3.6, { align: 'right' });
     doc.text('Allocated Amount', cAllR, y + 3.6, { align: 'right' });
     doc.text('Outstanding Amount', cOutR, y + 3.6, { align: 'right' });
     y += 5.2;
@@ -901,7 +891,7 @@ export function generateReceiptPdfFile(params: {
       doc.text(sanitizePdfText(row.invoiceNumber, 'N/A'), cInvX, y + 3.3, { maxWidth: 30 });
       doc.text(sanitizePdfText(row.billingPeriod, 'N/A'), cPerX, y + 3.3, { maxWidth: 48 });
       doc.text(sanitizePdfText(row.purpose, 'N/A'), cPurX, y + 3.3, { maxWidth: 30 });
-      doc.text(fmtPdfINR(row.invoiceAmount), cAmtR, y + 3.3, { align: 'right' });
+      doc.text(fmtPdfINR(row.outstandingBefore), cAmtR, y + 3.3, { align: 'right' });
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(16, 98, 66);
       doc.text(fmtPdfINR(row.allocatedAmount), cAllR, y + 3.3, { align: 'right' });
@@ -931,7 +921,7 @@ export function generateReceiptPdfFile(params: {
     doc.text(fmtPdfINR(unalloc), pageW - margin - 2.5, y + 4, { align: 'right' });
   }
 
-  // A5 Footer inside bottom edge with vector QR code and Received / Recorded By
+  // A5 Footer inside bottom edge with Honorary Treasurer authorization
   const dividerFooterY = pageH - 21;
   doc.setDrawColor(210, 210, 210);
   doc.line(margin, dividerFooterY, pageW - margin, dividerFooterY);
@@ -947,41 +937,16 @@ export function generateReceiptPdfFile(params: {
     doc.text(`Bank: ${sanitizePdfText(receipt.Bank_Account)}`, margin, footerBaseY + 3.6);
   }
 
-  // Vector QR Code (14.5mm square with white quiet zone)
-  const qrBoxSize = 14.5;
-  const qrX = pageW - margin - 58;
-  const qrY = dividerFooterY + 1.5;
-  doc.setFillColor(255, 255, 255);
-  doc.setDrawColor(225, 220, 208);
-  doc.rect(qrX, qrY, qrBoxSize, qrBoxSize, 'FD');
-  const cellSize = (qrBoxSize - 1.6) / qrData.size;
-  doc.setFillColor(41, 53, 45);
-  for (let rIdx = 0; rIdx < qrData.size; rIdx += 1) {
-    for (let cIdx = 0; cIdx < qrData.size; cIdx += 1) {
-      if (qrData.modules[rIdx][cIdx]) {
-        doc.rect(qrX + 0.8 + cIdx * cellSize, qrY + 0.8 + rIdx * cellSize, cellSize, cellSize, 'F');
-      }
-    }
-  }
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(5.8);
-  doc.setTextColor(100, 105, 102);
-  doc.text('Scan to Verify', qrX + qrBoxSize / 2, qrY + qrBoxSize + 2.6, { align: 'center' });
-
   doc.setDrawColor(156, 163, 175);
-  doc.line(pageW - margin - 38, footerBaseY - 3, pageW - margin, footerBaseY - 3);
+  doc.line(pageW - margin - 42, footerBaseY - 2, pageW - margin, footerBaseY - 2);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.2);
+  doc.setFontSize(7.6);
   doc.setTextColor(41, 53, 45);
-  doc.text('Received / Recorded By', pageW - margin, footerBaseY + 0.8, { align: 'right' });
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7);
-  doc.setTextColor(83, 107, 77);
-  doc.text(sanitizePdfText(resolvedCreator, 'Authorized Staff'), pageW - margin, footerBaseY + 4.2, { align: 'right' });
+  doc.text('Honorary Treasurer', pageW - margin, footerBaseY + 2, { align: 'right' });
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(6.5);
+  doc.setFontSize(6.8);
   doc.setTextColor(100, 105, 102);
-  doc.text(sanitizePdfText(societyName), pageW - margin, footerBaseY + 7.4, { align: 'right' });
+  doc.text(sanitizePdfText(societyName), pageW - margin, footerBaseY + 5.6, { align: 'right' });
 
   return finalizePdf(doc, `Money_Receipt_${receiptNo}`);
 }
@@ -1029,7 +994,7 @@ export function generateMonthlyStatementPdfFile(params: {
     societyName,
     societyAddress,
     societyRegistrationNo,
-    badge: 'MONTHLY RECEIPT & PAYMENT ACCOUNT',
+    badge: 'MONTHLY RECEIPT AND PAYMENT STATEMENT',
     metaLines: [
       `Period: ${periodLabel}`,
       `Opening Source: ${openingSource}`,
@@ -1098,9 +1063,9 @@ export function generateMonthlyStatementPdfFile(params: {
     ...(receiptRows.length > 0
       ? receiptRows.map((row) => ({
           kind: 'item' as const,
-          line1Left: `${sanitizePdfText(row.ownerName)} | Flat ${sanitizePdfText(row.flatNo)}`,
+          line1Left: sanitizePdfText(formatMonthlyReceiptOwnerFlat(row, '-')),
           line1Right: fmtPdfINR(row.receivedAmount),
-          line2: sanitizePdfText(formatMonthlyReceiptDescription(row)).replace(/[^\x20-\x7E]/g, '|'),
+          line2: sanitizePdfText(formatMonthlyReceiptDescription(row)),
         }))
       : [
           {
@@ -1117,7 +1082,7 @@ export function generateMonthlyStatementPdfFile(params: {
           kind: 'item' as const,
           line1Left: sanitizePdfText(row.expenseCategory),
           line1Right: fmtPdfINR(row.paymentAmount),
-          line2: sanitizePdfText(formatMonthlyPaymentDescription(row)).replace(/[^\x20-\x7E]/g, '|'),
+          line2: sanitizePdfText(formatMonthlyPaymentDescription(row)),
         }))
       : [
           {
@@ -1282,5 +1247,5 @@ export function generateMonthlyStatementPdfFile(params: {
     doc.text(`${sig.role} | Date: ________`, sx + sigW / 2, y + 22, { align: 'center' });
   });
 
-  return finalizePdf(doc, `Monthly_Receipt_Payment_${periodLabel}`);
+  return finalizePdf(doc, `Monthly_Receipt_Payment_Statement_${periodLabel}`);
 }

@@ -19,7 +19,7 @@ export interface MonthlyReceiptStatementRow {
   ownerName: string;
   flatNo: string;
   dateOfReceived: string;
-  invoicePeriod: string;
+  purpose: string;
   receivedAmount: number;
   receivedMode: string;
 }
@@ -33,21 +33,6 @@ export interface MonthlyPaymentStatementRow {
   particulars: string;
   paymentAmount: number;
   paymentMode: string;
-}
-
-function formatPeriodRange(fromRaw: unknown, toRaw: unknown): string {
-  const fromKey = toReportDateKey(fromRaw);
-  const toKey = toReportDateKey(toRaw);
-  if (fromKey && toKey) {
-    const fromText = formatDateDisplay(fromKey, '');
-    const toText = formatDateDisplay(toKey, '');
-    if (fromText && toText) {
-      return fromKey === toKey ? fromText : `${fromText} to ${toText}`;
-    }
-  }
-  if (fromKey) return formatDateDisplay(fromKey, '');
-  if (toKey) return formatDateDisplay(toKey, '');
-  return '';
 }
 
 export function buildMonthlyReceiptStatementRows(params: {
@@ -81,39 +66,47 @@ export function buildMonthlyReceiptStatementRows(params: {
     const txnKey = txnId.toUpperCase();
     const matchedAllocations = txnKey ? allocationsByTxn.get(txnKey) || [] : [];
 
-    const periodLabels: string[] = [];
-    const seenPeriods = new Set<string>();
+    const purposeLabels: string[] = [];
+    const seenPurposes = new Set<string>();
+
+    const serverPurpose = String((rec as any).Purpose || '').trim();
+    if (serverPurpose) {
+      serverPurpose
+        .split(',')
+        .map((part) => part.trim())
+        .filter(Boolean)
+        .forEach((part) => {
+          const key = part.toLowerCase();
+          if (!seenPurposes.has(key)) {
+            seenPurposes.add(key);
+            purposeLabels.push(part);
+          }
+        });
+    }
 
     matchedAllocations.forEach((alloc) => {
+      const allocPurpose = String((alloc as any).Purpose || '').trim();
       const invIdKey = String(alloc.InvoiceID || '').trim().toUpperCase();
       const invNumKey = String(alloc.Invoice_Number || '').trim().toUpperCase();
-      const inv = (invIdKey && invoiceById.get(invIdKey)) || (invNumKey && invoiceByNumber.get(invNumKey));
-      if (!inv) return;
-      const periodStr =
-        formatPeriodRange(inv.Bill_Period_From, inv.Bill_Period_To) ||
-        formatDateDisplay(inv.Billing_Date, '');
-      if (periodStr && !seenPeriods.has(periodStr)) {
-        seenPeriods.add(periodStr);
-        periodLabels.push(periodStr);
+      const inv =
+        (invIdKey ? invoiceById.get(invIdKey) : undefined) ||
+        (invNumKey ? invoiceByNumber.get(invNumKey) : undefined);
+      const pLabel = String(inv?.Purpose || allocPurpose || '').trim();
+      if (pLabel && !seenPurposes.has(pLabel.toLowerCase())) {
+        seenPurposes.add(pLabel.toLowerCase());
+        purposeLabels.push(pLabel);
       }
     });
 
-    const serverInvoicePeriod = String(
-      (rec as any).Invoice_Period || (rec as any).InvoicePeriod || ''
-    ).trim();
-
-    let invoicePeriod = periodLabels.join(', ');
-    if (!invoicePeriod && serverInvoicePeriod) {
-      invoicePeriod = serverInvoicePeriod;
-    }
-    if (!invoicePeriod) {
+    let purpose = purposeLabels.join(', ');
+    if (!purpose) {
       const remarks = String(rec.Remarks || '').trim();
       if (toReportAmount(rec.Unallocated_Amount) > 0 && toReportAmount(rec.Unallocated_Amount) >= toReportAmount(rec.Received_Amount)) {
-        invoicePeriod = 'Advance / Unallocated';
+        purpose = 'Advance Receipt';
       } else if (remarks) {
-        invoicePeriod = remarks;
+        purpose = remarks;
       } else {
-        invoicePeriod = '—';
+        purpose = '—';
       }
     }
 
@@ -123,7 +116,7 @@ export function buildMonthlyReceiptStatementRows(params: {
       ownerName: String(rec.Owner_Name || 'Resident').trim() || 'Resident',
       flatNo: String(rec.Flat_No || rec.PropertyID || '—').trim() || '—',
       dateOfReceived: toReportDateKey(rec.Date_Of_Received) || String(rec.Date_Of_Received || ''),
-      invoicePeriod,
+      purpose,
       receivedAmount: roundMoney(Math.max(0, toReportAmount(rec.Received_Amount))),
       receivedMode: String(rec.Received_Mode || '—').trim() || '—',
     };
@@ -145,11 +138,21 @@ export function buildMonthlyPaymentStatementRows(
   }));
 }
 
+export function formatMonthlyReceiptOwnerFlat(
+  row: Pick<MonthlyReceiptStatementRow, 'ownerName' | 'flatNo'>,
+  separator = '–'
+): string {
+  const owner = String(row.ownerName || 'Resident').trim() || 'Resident';
+  const rawFlat = String(row.flatNo || '—').trim() || '—';
+  const cleanFlat = rawFlat.replace(/^flat\s*/i, '').trim() || rawFlat;
+  return `${owner} ${separator} Flat ${cleanFlat}`;
+}
+
 export function formatMonthlyReceiptDescription(row: MonthlyReceiptStatementRow): string {
   const dateText = formatDateDisplay(row.dateOfReceived, '—');
-  const periodText = String(row.invoicePeriod || '—').trim() || '—';
+  const purposeText = String(row.purpose || '—').trim() || '—';
   const modeText = String(row.receivedMode || '—').trim() || '—';
-  return `${dateText} • ${periodText} • ${modeText}`;
+  return `${dateText} | ${purposeText} | ${modeText}`;
 }
 
 export function formatMonthlyPaymentDescription(row: MonthlyPaymentStatementRow): string {
@@ -157,6 +160,6 @@ export function formatMonthlyPaymentDescription(row: MonthlyPaymentStatementRow)
   const payeeText = String(row.payeeName || '—').trim() || '—';
   const particularsText = String(row.particulars || '—').trim() || '—';
   const modeText = String(row.paymentMode || '—').trim() || '—';
-  return `${dateText} • ${payeeText} • ${particularsText} • ${modeText}`;
+  return `${dateText} | ${payeeText} | ${particularsText} | ${modeText}`;
 }
 

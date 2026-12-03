@@ -4,32 +4,44 @@
  */
 
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { useApp } from '../../context/AppContext';
 import { formatDateDisplay } from '../../utils/dateFormat';
 import { toInvoiceAmount } from '../../utils/invoiceOutstanding';
-import { Printer, X, FileText } from 'lucide-react';
+import { translations } from '../../utils/i18n';
+import { Printer, X } from 'lucide-react';
 
 export const ExpenseVoucherModal: React.FC = () => {
-  const { previewVoucher, setPreviewVoucher, t } = useApp();
+  const { previewVoucher, setPreviewVoucher, societySettings, t } = useApp();
 
   if (!previewVoucher) return null;
+
+  const societyName = societySettings.societyName || translations.en.appName;
+  const societyAddress = societySettings.societyAddress || translations.en.apartmentAddress;
+  const societyRegistrationNo = String(societySettings.societyRegistrationNo || '').trim();
 
   const handlePrint = () => {
     window.print();
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto no-print backdrop-blur-xs">
-      <div className="relative w-full max-w-2xl rounded-2xl bg-white shadow-2xl overflow-hidden border border-[#E8E1D4] my-8 animate-in fade-in zoom-in-95 duration-200">
-        <div className="flex items-center justify-between border-b border-[#E8E1D4] bg-[#F7F4EC] px-6 py-4">
-          <div className="flex items-center gap-2">
-            <span className="h-3 w-3 rounded-full bg-[#C97958]"></span>
-            <span className="font-semibold text-[#29352D] text-sm md:text-base">
+  const modalContent = (
+    <div
+      role="dialog"
+      aria-modal="true"
+      data-testid="expense-voucher-modal"
+      className="invoice-print-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto backdrop-blur-xs print:static print:bg-transparent print:p-0 print:overflow-visible"
+    >
+      <div className="relative w-full max-w-2xl max-h-[92vh] flex flex-col rounded-2xl bg-white shadow-2xl overflow-hidden border border-[#E8E1D4] my-4 animate-in fade-in zoom-in-95 duration-200 print:block print:h-auto print:max-h-none print:shadow-none print:border-none print:overflow-visible">
+        <div className="invoice-print-controls shrink-0 flex items-center justify-between border-b border-[#E8E1D4] bg-[#F7F4EC] px-6 py-4 print:hidden no-print">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="h-3 w-3 rounded-full bg-[#C97958] shrink-0"></span>
+            <span className="font-semibold text-[#29352D] text-sm md:text-base truncate">
               {t.actionPrint} - {previewVoucher.Voucher_No}
             </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
+              type="button"
               onClick={handlePrint}
               className="flex items-center gap-2 rounded-lg bg-[#536B4D] px-4 py-2 text-xs md:text-sm font-medium text-white shadow-xs hover:bg-[#3F523A] transition-colors cursor-pointer"
             >
@@ -37,6 +49,7 @@ export const ExpenseVoucherModal: React.FC = () => {
               <span>{t.actionPrint}</span>
             </button>
             <button
+              type="button"
               onClick={() => setPreviewVoucher(null)}
               className="rounded-lg p-2 text-[#29352D]/70 hover:bg-[#E8E1D4] hover:text-[#29352D] transition-colors cursor-pointer"
               aria-label="Close"
@@ -46,29 +59,20 @@ export const ExpenseVoucherModal: React.FC = () => {
           </div>
         </div>
 
-        <div className="p-8 md:p-10 bg-white text-[#29352D] print:p-0">
+        <div data-testid="expense-voucher-sheet" className="p-6 md:p-8 bg-white text-[#29352D] overflow-y-auto flex-1 print:p-0 print:overflow-visible">
           <div className="flex flex-col md:flex-row md:items-start justify-between border-b-2 border-[#C97958] pb-5 gap-4">
             <div>
-              <div className="flex items-center gap-2">
-                <div className="w-10 h-10 rounded-xl bg-[#C97958] flex items-center justify-center text-white font-bold text-lg shadow-sm">
-                  AS
-                </div>
-                <div>
-                  <h1 className="text-xl font-bold tracking-tight text-[#29352D]">
-                    {t.appNameBengali} / {t.appName}
-                  </h1>
-                  <p className="text-xs font-medium text-[#C97958]">{t.tagline}</p>
-                </div>
-              </div>
-              <p className="mt-2 text-xs text-[#29352D]/80">
-                {t.apartmentName}
-                <br />
-                {t.apartmentAddress}
-              </p>
+              <h1 className="text-xl font-bold tracking-tight text-[#29352D]">{societyName}</h1>
+              <p className="mt-1 text-xs text-[#29352D]/80 whitespace-pre-line">{societyAddress}</p>
+              {societyRegistrationNo && (
+                <p className="mt-0.5 text-[11px] text-[#29352D]/75 font-medium">
+                  Society Registration No.: {societyRegistrationNo}
+                </p>
+              )}
             </div>
-            <div className="text-left md:text-right">
+            <div className="text-left md:text-right shrink-0">
               <span className="inline-block rounded-md bg-[#C97958]/10 px-3 py-1 text-xs font-bold tracking-wider text-[#C97958] uppercase">
-                EXPENSE PAYMENT VOUCHER / খরচের ভাউচার
+                EXPENSE PAYMENT VOUCHER
               </span>
               <p className="mt-2 text-base font-bold text-[#29352D]">{previewVoucher.Voucher_No}</p>
               <p className="text-xs text-gray-500">Date: {formatDateDisplay(previewVoucher.Payment_Date, '—')}</p>
@@ -82,23 +86,23 @@ export const ExpenseVoucherModal: React.FC = () => {
             </div>
           </div>
 
-          <div className="my-6 grid grid-cols-2 gap-4 text-xs">
+          <div className="my-6 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
             <div className="p-4 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4]">
-              <p className="text-[#536B4D] font-bold uppercase tracking-wider">Paid To / প্রাপক</p>
+              <p className="text-[#536B4D] font-bold uppercase tracking-wider">Paid To</p>
               <p className="text-sm font-bold text-[#29352D] mt-1">{previewVoucher.Payee_Name}</p>
               <p className="text-[#29352D]/70 mt-1">Payment Mode: <strong>{previewVoucher.Payment_Mode}</strong></p>
-              <p className="text-[#29352D]/70">Reference / UTR: {previewVoucher.Payment_Reference}</p>
+              <p className="text-[#29352D]/70">Reference / UTR: {previewVoucher.Payment_Reference || '—'}</p>
             </div>
             <div className="p-4 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4]">
-              <p className="text-[#536B4D] font-bold uppercase tracking-wider">Category & Account</p>
+              <p className="text-[#536B4D] font-bold uppercase tracking-wider">Category &amp; Account</p>
               <p className="text-sm font-bold text-[#29352D] mt-1">{previewVoucher.Expense_Category}</p>
-              <p className="text-[#29352D]/70 mt-1">Subcategory: {previewVoucher.Expense_Subcategory}</p>
-              <p className="text-[#29352D]/70">Bank Account: {previewVoucher.Bank_Account}</p>
+              <p className="text-[#29352D]/70 mt-1">Subcategory: {previewVoucher.Expense_Subcategory || '—'}</p>
+              <p className="text-[#29352D]/70">Bank Account: {previewVoucher.Bank_Account || '—'}</p>
             </div>
           </div>
 
           <div className="my-6 p-4 rounded-xl border border-[#E8E1D4]">
-            <p className="text-xs font-bold uppercase tracking-wider text-[#536B4D] mb-1">Particulars / বিবরণ</p>
+            <p className="text-xs font-bold uppercase tracking-wider text-[#536B4D] mb-1">Particulars</p>
             <p className="text-sm text-[#29352D]">{previewVoucher.Particulars}</p>
             {previewVoucher.Remarks && (
               <p className="mt-2 text-xs text-gray-500 italic">Notes: {previewVoucher.Remarks}</p>
@@ -131,4 +135,6 @@ export const ExpenseVoucherModal: React.FC = () => {
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };

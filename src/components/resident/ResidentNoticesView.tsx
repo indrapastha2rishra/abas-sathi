@@ -6,6 +6,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { formatDateDisplay } from '../../utils/dateFormat';
+import { tx } from '../../utils/i18n';
 import {
   filterResidentGalleryEvents,
   filterResidentNotices,
@@ -16,6 +17,7 @@ import { Bell, Calendar, Image as ImageIcon, Search, RefreshCw, AlertCircle, X, 
 
 export const ResidentNoticesView: React.FC = () => {
   const {
+    language,
     notices,
     gallery,
     galleryPhotos,
@@ -152,7 +154,7 @@ export const ResidentNoticesView: React.FC = () => {
       a.click();
       URL.revokeObjectURL(url);
     } catch (e: any) {
-      setErrorMsg(e?.message || 'Attachment download failed or access was denied.');
+      setErrorMsg(e?.message || tx(language, 'Attachment download failed or access was denied.', 'সংযুক্ত ফাইল ডাউনলোড ব্যর্থ হয়েছে বা প্রবেশাধিকার প্রত্যাখ্যাত হয়েছে।'));
     }
   };
 
@@ -168,15 +170,15 @@ export const ResidentNoticesView: React.FC = () => {
           <div>
             <h1 className="text-xl font-bold tracking-tight text-[#29352D] flex items-center gap-2">
               <Bell className="h-5 w-5 text-[#536B4D]" />
-              Notices & Society Gallery / নোটিশ ও গ্যালারি
+              {tx(language, 'Notices & Society Gallery', 'নোটিশ ও সোসাইটি গ্যালারি')}
             </h1>
             <p className="text-xs text-gray-500">
-              Live circulars from Notice Master and active events from Gallery Master & Gallery_Photos
+              {tx(language, 'Live circulars from Notice Master and active events from Gallery Master & Gallery Photos', 'নোটিশ মাস্টার ও গ্যালারি থেকে প্রাপ্ত লাইভ বিজ্ঞপ্তি ও অনুষ্ঠানের ছবি')}
             </p>
           </div>
           <div className="flex items-center gap-2">
             <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-[#536B4D]/10 text-[#536B4D]">
-              {activeNotices.length} Notices · {activeGalleryEvents.length} Events
+              {activeNotices.length} {tx(language, 'Notices', 'টি নোটিশ')} · {activeGalleryEvents.length} {tx(language, 'Events', 'টি অনুষ্ঠান')}
             </span>
             <button
               type="button"
@@ -185,7 +187,7 @@ export const ResidentNoticesView: React.FC = () => {
               className="inline-flex items-center gap-1.5 rounded-xl border border-[#E8E1D4] bg-white px-3 py-1.5 text-xs font-semibold text-[#536B4D] hover:bg-[#F7F4EC] cursor-pointer"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingData ? 'animate-spin' : ''}`} />
-              <span>{isRefreshingData ? 'Syncing…' : 'Sync'}</span>
+              <span>{isRefreshingData ? tx(language, 'Syncing…', 'সিঙ্ক হচ্ছে…') : tx(language, 'Sync', 'সিঙ্ক')}</span>
             </button>
           </div>
         </div>
@@ -202,7 +204,7 @@ export const ResidentNoticesView: React.FC = () => {
               disabled={isRefreshingData}
               className="rounded-lg bg-red-700 px-3 py-1 text-xs font-bold text-white hover:bg-red-800 cursor-pointer"
             >
-              Retry
+              {tx(language, 'Retry', 'পুনরায় চেষ্টা করুন')}
             </button>
           </div>
         )}
@@ -220,7 +222,7 @@ export const ResidentNoticesView: React.FC = () => {
             <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-gray-400" />
             <input
               type="text"
-              placeholder="Search notice title or details..."
+              placeholder={tx(language, 'Search notice title or details...', 'নোটিশের শিরোনাম বা বিবরণ খুঁজুন...')}
               value={noticeSearch}
               onChange={(e) => setNoticeSearch(e.target.value)}
               className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] pl-8 pr-3 py-1.5 text-xs text-[#29352D]"
@@ -236,7 +238,7 @@ export const ResidentNoticesView: React.FC = () => {
                   noticeCategory === cat ? 'bg-[#536B4D] text-white' : 'bg-[#F7F4EC] text-[#29352D]/80 hover:bg-[#E8E1D4]/60'
                 }`}
               >
-                {cat}
+                {cat === 'All' ? tx(language, 'All', 'সকল') : cat}
               </button>
             ))}
           </div>
@@ -245,7 +247,7 @@ export const ResidentNoticesView: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filteredNotices.length === 0 && (
             <p className="col-span-full text-xs text-gray-500 py-6 text-center bg-white rounded-2xl border border-[#E8E1D4]">
-              No active notices matching your filter.
+              {tx(language, 'No active notices matching your filter.', 'আপনার ফিল্টারের সাথে মিলে এমন কোনো সক্রিয় নোটিশ নেই।')}
             </p>
           )}
           {filteredNotices.map((notice) => {
@@ -271,8 +273,8 @@ export const ResidentNoticesView: React.FC = () => {
                 <div className="pt-3 border-t border-[#E8E1D4] flex flex-wrap items-center justify-between gap-2 text-[11px] text-gray-500">
                   <span className="flex items-center gap-1">
                     <Calendar className="h-3.5 w-3.5 text-[#536B4D]" />
-                    Published: {formatDateDisplay(notice.Publish_Date, '—')}
-                    {notice.Expiry_Date ? ` · Expires: ${formatDateDisplay(notice.Expiry_Date, '—')}` : ''}
+                    {tx(language, 'Published:', 'প্রকাশিত:')} {formatDateDisplay(notice.Publish_Date, '—')}
+                    {notice.Expiry_Date ? ` · ${tx(language, 'Expires:', 'মেয়াদোত্তীর্ণ:')} ${formatDateDisplay(notice.Expiry_Date, '—')}` : ''}
                   </span>
                   {attachmentRef && (
                     <button
@@ -281,7 +283,7 @@ export const ResidentNoticesView: React.FC = () => {
                       className="inline-flex items-center gap-1 font-semibold text-[#536B4D] hover:underline cursor-pointer"
                     >
                       <Download className="h-3.5 w-3.5" />
-                      <span>Download Attachment</span>
+                      <span>{tx(language, 'Download Attachment', 'সংযুক্ত ফাইল ডাউনলোড')}</span>
                     </button>
                   )}
                 </div>
@@ -297,21 +299,21 @@ export const ResidentNoticesView: React.FC = () => {
           <div>
             <h2 className="text-lg font-bold text-[#29352D] flex items-center gap-2">
               <ImageIcon className="h-5 w-5 text-[#536B4D]" />
-              Active Gallery / সক্রিয় গ্যালারি
+              {tx(language, 'Active Gallery', 'সক্রিয় গ্যালারি')}
             </h2>
             <p className="text-xs text-gray-500">
-              Click any photo to view full size. Powered by Gallery Master & Gallery_Photos.
+              {tx(language, 'Click any photo to view full size. Powered by Gallery Master & Gallery Photos.', 'বড় আকারে দেখতে যেকোনো ছবিতে ক্লিক করুন।')}
             </p>
           </div>
           <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#536B4D]/10 text-[#536B4D]">
-            {activeGalleryEvents.length} Active
+            {activeGalleryEvents.length} {tx(language, 'Active', 'টি সক্রিয়')}
           </span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
           {activeGalleryEvents.length === 0 && (
             <p className="col-span-full text-xs text-gray-500 py-6 text-center bg-white rounded-2xl border border-[#E8E1D4]">
-              No active gallery events at present.
+              {tx(language, 'No active gallery events at present.', 'বর্তমানে কোনো সক্রিয় গ্যালারি ইভেন্ট নেই।')}
             </p>
           )}
           {activeGalleryEvents.map(({ event, photos }) => {
@@ -339,7 +341,7 @@ export const ResidentNoticesView: React.FC = () => {
                   ) : (
                     <div className="h-full w-full flex flex-col items-center justify-center text-gray-400 text-xs gap-1">
                       <ImageIcon className="h-6 w-6 text-[#536B4D]/40" />
-                      <span>{photos.length > 0 ? 'Loading photo…' : 'No photos attached'}</span>
+                      <span>{photos.length > 0 ? tx(language, 'Loading photo…', 'ছবি লোড হচ্ছে…') : tx(language, 'No photos attached', 'কোনো ছবি যুক্ত নেই')}</span>
                     </div>
                   )}
                   {photos.length > 0 && (
@@ -366,7 +368,7 @@ export const ResidentNoticesView: React.FC = () => {
                               [event.Gallery_ID]: idx,
                             }))
                           }
-                          aria-label={`View photo ${idx + 1} for ${event.Event_Name}`}
+                          aria-label={tx(language, `View photo ${idx + 1} for ${event.Event_Name}`, `${event.Event_Name}-এর ${idx + 1} নং ছবি দেখুন`)}
                           className={`h-10 w-12 shrink-0 rounded-md overflow-hidden border-2 cursor-pointer ${
                             idx === activeIdx ? 'border-[#536B4D]' : 'border-[#E8E1D4] opacity-75 hover:opacity-100'
                           }`}
@@ -414,14 +416,14 @@ export const ResidentNoticesView: React.FC = () => {
                 <div>
                   <h3 className="text-sm font-bold text-[#29352D]">{activeLightboxEvent.event.Event_Name}</h3>
                   <p className="text-[11px] text-gray-500">
-                    {formatDateDisplay(activeLightboxEvent.event.Event_Date, '—')} · Photo {safeIdx + 1} of {photos.length}
+                    {formatDateDisplay(activeLightboxEvent.event.Event_Date, '—')} · {tx(language, `Photo ${safeIdx + 1} of ${photos.length}`, `ছবি ${safeIdx + 1} / ${photos.length}`)}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setLightboxState(null)}
                   className="rounded-lg p-1.5 text-gray-600 hover:bg-[#E8E1D4] cursor-pointer"
-                  aria-label="Close lightbox"
+                  aria-label={tx(language, 'Close lightbox', 'লাইটবক্স বন্ধ করুন')}
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -430,7 +432,7 @@ export const ResidentNoticesView: React.FC = () => {
                 {src ? (
                   <img src={src} alt={photo.caption || activeLightboxEvent.event.Event_Name} className="max-h-[68vh] w-auto object-contain" />
                 ) : (
-                  <div className="text-white/70 text-xs py-12">Loading photo…</div>
+                  <div className="text-white/70 text-xs py-12">{tx(language, 'Loading photo…', 'ছবি লোড হচ্ছে…')}</div>
                 )}
                 {photos.length > 1 && (
                   <>
@@ -442,7 +444,7 @@ export const ResidentNoticesView: React.FC = () => {
                           index: (safeIdx - 1 + photos.length) % photos.length,
                         })
                       }
-                      aria-label="Previous photo"
+                      aria-label={tx(language, 'Previous photo', 'পূর্ববর্তী ছবি')}
                       className="absolute left-3 top-1/2 -translate-y-1/2 rounded-full bg-black/60 hover:bg-black/80 text-white p-2 cursor-pointer"
                     >
                       <ChevronLeft className="h-5 w-5" />
@@ -455,7 +457,7 @@ export const ResidentNoticesView: React.FC = () => {
                           index: (safeIdx + 1) % photos.length,
                         })
                       }
-                      aria-label="Next photo"
+                      aria-label={tx(language, 'Next photo', 'পরবর্তী ছবি')}
                       className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full bg-black/60 hover:bg-black/80 text-white p-2 cursor-pointer"
                     >
                       <ChevronRight className="h-5 w-5" />

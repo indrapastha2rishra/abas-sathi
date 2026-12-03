@@ -40,7 +40,13 @@ export const Login: React.FC<Props> = ({ onLogin }) => {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [mode, setMode] = useState<Mode>('login');
-  const [language, setLanguage] = useState<Language>('en');
+  const [language, setLanguage] = useState<Language>(() => {
+    try {
+      return localStorage.getItem('abasSathiLanguage') === 'bn' ? 'bn' : 'en';
+    } catch {
+      return 'en';
+    }
+  });
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(false);
@@ -354,7 +360,12 @@ export const Login: React.FC<Props> = ({ onLogin }) => {
             </div>
             <button
               type="button"
-              onClick={() => { setLanguage(bn ? 'en' : 'bn'); setError(''); }}
+              onClick={() => {
+                const next: Language = bn ? 'en' : 'bn';
+                setLanguage(next);
+                try { localStorage.setItem('abasSathiLanguage', next); } catch {}
+                setError('');
+              }}
               className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl border border-[#E8E1D4] px-3 text-sm font-semibold text-[#536B4D] hover:bg-[#F7F4EC] focus:outline-none focus:ring-4 focus:ring-[#536B4D]/15"
               aria-label={bn ? 'Switch to English' : 'বাংলায় পরিবর্তন করুন'}
             >

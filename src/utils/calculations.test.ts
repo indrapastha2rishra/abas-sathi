@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyInvoiceNetRoundOff,
   calculateChargeAmount,
   calculateElectricityConsumption,
   calculateNetChargeAmount,
@@ -16,6 +17,7 @@ import {
   calculateFundSummary,
   isElectricityPurpose,
   normalizeCalculationMethod,
+  roundInvoiceNetAmount,
   validateInvoiceFinancialInputs,
 } from './calculations';
 
@@ -409,3 +411,48 @@ test('normalizeCalculationMethod and calculateChargeAmount handle ASCII x, *, Pe
   assert.equal(calculateChargeAmount('Per Sq.Ft.', 2, 1050, 1), 2100);
   assert.equal(calculateChargeAmount('', 2.5, 1100, 1, 'Super_Built-up'), 2750);
 });
+
+test('roundInvoiceNetAmount and applyInvoiceNetRoundOff follow half-up rounding and fold difference into Final Discount', () => {
+  assert.equal(roundInvoiceNetAmount(1250.49), 1250);
+  assert.equal(roundInvoiceNetAmount(1250.5), 1251);
+  assert.equal(roundInvoiceNetAmount(1250.75), 1251);
+  assert.equal(roundInvoiceNetAmount(1250), 1250);
+  assert.equal(roundInvoiceNetAmount(999.25), 999);
+
+  // Rounds down: 1250.49 -> 1250, Discount increases by +0.49
+  const down = applyInvoiceNetRoundOff({
+    chargeAmount: 1250.49,
+    lateFee: 0,
+    originalDiscountAmount: 0,
+    adjustmentAmount: 0,
+  });
+  assert.equal(down.calculatedNetAmount, 1250.49);
+  assert.equal(down.roundedNetAmount, 1250);
+  assert.equal(down.roundOffAdjustment, 0.49);
+  assert.equal(down.finalDiscountAmount, 0.49);
+
+  // Rounds up with 0 original discount -> Discount becomes negative (-0.25)
+  const upZeroDisc = applyInvoiceNetRoundOff({
+    chargeAmount: 1250.75,
+    lateFee: 0,
+    originalDiscountAmount: 0,
+    adjustmentAmount: 0,
+  });
+  assert.equal(upZeroDisc.calculatedNetAmount, 1250.75);
+  assert.equal(upZeroDisc.roundedNetAmount, 1251);
+  assert.equal(upZeroDisc.roundOffAdjustment, -0.25);
+  assert.equal(upZeroDisc.finalDiscountAmount, -0.25);
+
+  // Exact whole number -> unchanged
+  const whole = applyInvoiceNetRoundOff({
+    chargeAmount: 1250,
+    lateFee: 0,
+    originalDiscountAmount: 50,
+    adjustmentAmount: 50,
+  });
+  assert.equal(whole.calculatedNetAmount, 1250);
+  assert.equal(whole.roundedNetAmount, 1250);
+  assert.equal(whole.roundOffAdjustment, 0);
+  assert.equal(whole.finalDiscountAmount, 50);
+});
+

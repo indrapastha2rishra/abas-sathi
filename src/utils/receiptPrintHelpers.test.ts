@@ -69,6 +69,7 @@ test('enrichReceiptAllocationRows maps Billing Period & Purpose from matched Inv
   assert.equal(rows.length, 2);
   assert.equal(rows[0].billingPeriod, '01-Oct-2026 to 31-Oct-2026');
   assert.equal(rows[0].purpose, 'Monthly Maintenance');
+  assert.equal(rows[0].outstandingBefore, 3000);
   assert.equal(rows[0].invoiceAmount, 3000);
   assert.equal(rows[0].allocatedAmount, 2000);
   assert.equal(rows[0].outstandingAmount, 1000);

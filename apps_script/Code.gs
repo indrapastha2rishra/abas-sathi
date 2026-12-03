@@ -1159,20 +1159,20 @@ function getReports_(session, body) {
       .map(x=>{
         const tid = String(x.Transaction_ID || "").trim().toUpperCase();
         const matchedAllocs = tid ? (allocByTxn[tid] || []) : [];
-        const periods = [];
+        const purposes = [];
         matchedAllocs.forEach(al => {
           const iid = String(al.InvoiceID || al.Invoice_ID || "").trim().toUpperCase();
           const inum = String(al.Invoice_Number || al.Invoice_No || "").trim().toUpperCase();
           const inv = (iid && invById[iid]) || (inum && invByNum[inum]);
           if (!inv) return;
-          const pf = fmtDmy_(inv.Bill_Period_From), pt = fmtDmy_(inv.Bill_Period_To);
-          const lbl = (pf && pt) ? (pf === pt ? pf : pf + " to " + pt) : (pf || pt || fmtDmy_(inv.Billing_Date));
-          if (lbl && periods.indexOf(lbl) < 0) periods.push(lbl);
+          const p = String(inv.Purpose || "").trim();
+          if (p && purposes.indexOf(p) < 0) purposes.push(p);
         });
         const unalloc = fundMoney_(x.Unallocated_Amount);
         const recAmt = fundMoney_(x.Received_Amount);
-        const invoicePeriod = periods.length ? periods.join(", ") : (unalloc > 0 && unalloc >= recAmt ? "Advance / Unallocated" : String(x.Remarks || "").trim() || "—");
-        return {Transaction_ID:x.Transaction_ID,Receipt_Number:x.Receipt_Number,Date_Of_Received:fundDateKey_(x.Date_Of_Received),PropertyID:x.PropertyID,Flat_No:x.Flat_No,Owner_Name:x.Owner_Name,Invoice_Period:invoicePeriod,Received_Amount:recAmt,Unallocated_Amount:unalloc,Received_Mode:x.Received_Mode,Bank_Account:x.Bank_Account,Remarks:x.Remarks||""};
+        const explicitPurpose = String(x.Purpose || "").trim();
+        const resolvedPurpose = explicitPurpose || (purposes.length ? purposes.join(", ") : (unalloc > 0 && unalloc >= recAmt ? "Advance Receipt" : String(x.Remarks || "").trim() || "—"));
+        return {Transaction_ID:x.Transaction_ID,Receipt_Number:x.Receipt_Number,Date_Of_Received:fundDateKey_(x.Date_Of_Received),PropertyID:x.PropertyID,Flat_No:x.Flat_No,Owner_Name:x.Owner_Name,Purpose:resolvedPurpose,Received_Amount:recAmt,Unallocated_Amount:unalloc,Received_Mode:x.Received_Mode,Bank_Account:x.Bank_Account,Remarks:x.Remarks||""};
       });
     const expenses=sheetObjects_(ss.getSheetByName("Expense Register"))
       .filter(x=>String(x.Expense_Status||"").trim().toLowerCase()==="paid")
@@ -2931,8 +2931,58 @@ function cancelRecord_(session,body){
     writeOperation_(ledger,id,"cancelRecord",recordId,"STARTED",{});const patch={};patch[statusKey]=target?target[1]:"Cancelled";
     if(mod==="ownershipHistory")patch.Ownership_End_Date=new Date();if(h.includes("Cancellation_Reason"))patch.Cancellation_Reason=reason;if(h.includes("Cancelled_By"))patch.Cancelled_By=session.userId;if(h.includes("Cancelled_At"))patch.Cancelled_At=new Date();updateByHeaders_(sh,found.row,patch,[cfg.id,"Created_By","Created_At"]);auditEvent_(session,"CANCEL",cfg.sheet,recordId,reason,objectFromRow_(found.headers,found.values),patch);writeOperation_(ledger,id,"cancelRecord",recordId,"DONE",{recordId});bumpDashboardCacheVersion_(session.societyCode);return json_({status:"success",data:{recordId}});}finally{lock.releaseLock();}
 }
+const INVOICE_PURPOSE_CODE_MAP_={
+  "Maintenance":"MNT",
+  "Electricity":"ELE",
+  "Festival Fund":"FST",
+  "Water Charges":"WTR",
+  "Other Charges":"OTH"
+};
 function isElectricityPurpose_(purpose){
   return /electric/i.test(String(purpose||"").trim());
+}
+function resolveInvoicePurposeCode_(purpose){
+  const raw=String(purpose==null?"":purpose).trim();
+  const normalized=raw.toLowerCase().replace(/\s+/g," ");
+  if(!normalized)return INVOICE_PURPOSE_CODE_MAP_["Other Charges"]||"OTH";
+  const keys=Object.keys(INVOICE_PURPOSE_CODE_MAP_);
+  for(let i=0;i<keys.length;i++){
+    if(keys[i].toLowerCase().replace(/\s+/g," ")===normalized){
+      return String(INVOICE_PURPOSE_CODE_MAP_[keys[i]]||"OTH").trim().toUpperCase();
+    }
+  }
+  if(normalized.indexOf("electric")>=0)return INVOICE_PURPOSE_CODE_MAP_["Electricity"]||"ELE";
+  if(normalized.indexOf("maint")>=0)return INVOICE_PURPOSE_CODE_MAP_["Maintenance"]||"MNT";
+  if(normalized.indexOf("festival")>=0||normalized.indexOf("puja")>=0)return INVOICE_PURPOSE_CODE_MAP_["Festival Fund"]||"FST";
+  if(normalized.indexOf("water")>=0)return INVOICE_PURPOSE_CODE_MAP_["Water Charges"]||"WTR";
+  return INVOICE_PURPOSE_CODE_MAP_["Other Charges"]||"OTH";
+}
+function invoiceBillingDateFyCode_(billingDate){
+  const key=fundDateKey_(billingDate);
+  const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
+  if(!m)throw new Error("Valid Billing Date is required to determine Financial Year.");
+  const year=Number(m[1]),month=Number(m[2]);
+  if(!isFinite(year)||!isFinite(month)||month<1||month>12)throw new Error("Valid Billing Date is required to determine Financial Year.");
+  const fyStart=month>=4?year:year-1;
+  const fyEnd=fyStart+1;
+  return String(((fyStart%100)+100)%100).padStart(2,"0")+"-"+String(((fyEnd%100)+100)%100).padStart(2,"0");
+}
+function nextFormattedInvoiceSeed_(existingInvoices, societyCode, purposeCode, fyCode){
+  const soc=String(societyCode||"").trim().toUpperCase();
+  if(!soc)throw new Error("Society Code is required to generate Invoice Number.");
+  const prefix=soc+"/"+String(purposeCode||"OTH").trim().toUpperCase()+"/"+String(fyCode||"").trim()+"/";
+  let max=0;
+  (existingInvoices||[]).forEach(inv=>{
+    const v=String((inv&&(inv.Invoice_Number||inv.Invoice_No))||"").trim().toUpperCase();
+    if(v.indexOf(prefix)===0){
+      const suffix=v.slice(prefix.length).trim();
+      if(/^\d+$/.test(suffix)){
+        const n=parseInt(suffix,10);
+        if(Number.isFinite(n))max=Math.max(max,n);
+      }
+    }
+  });
+  return max;
 }
 function nextInvoiceSeed_(sh, year){
   const headers=headerMap_(sh),col=headers.indexOf("Invoice_Number"),prefix="INV-"+year+"-";
@@ -3073,7 +3123,7 @@ function parseAreaNumber_(val){
   const n=Number(cleaned);
   return isFinite(n)?n:0;
 }
-function processSingleInvoiceItem_(ctx, session, item, invoiceNo){
+function processSingleInvoiceItem_(ctx, session, item, resolveInvoiceNo){
   const norm=v=>String(v==null?"":v).trim().toUpperCase();
   const propertyId=cleanText_(item.propertyId,80),rateId=cleanText_(item.rateId,80);
   if(!propertyId||!rateId){const err=new Error("Property and Rate are required.");err.isDuplicate=false;throw err;}
@@ -3084,9 +3134,9 @@ function processSingleInvoiceItem_(ctx, session, item, invoiceNo){
     throw new Error("Invalid billing period or due date.");
   }
   const billingDateRaw=String(item.billingDate||"").trim();
-  const billingDate=billingDateRaw?(/^\d{4}-\d{2}-\d{2}$/.test(billingDateRaw.slice(0,10))?billingDateRaw.slice(0,10):null):null;
-  if(billingDateRaw&&!billingDate)throw new Error("Invalid billing date format.");
-  const billingDateVal=billingDate||new Date();
+  const billingDate=billingDateRaw?(fundDateKey_(billingDateRaw)||null):fundTodayKey_();
+  if(!billingDate||!/^\d{4}-\d{2}-\d{2}$/.test(billingDate))throw new Error("Invalid billing date format.");
+  const billingDateVal=billingDate;
   const candidates=ctx.ownerships.filter(x=>norm(x.PropertyID)===norm(propertyId)&&(!x.Ownership_Start_Date||String(x.Ownership_Start_Date).slice(0,10)<=from)&&(!x.Ownership_End_Date||String(x.Ownership_End_Date).slice(0,10)>=to));
   if(candidates.length!==1)throw new Error(candidates.length?"Billing period overlaps multiple/joint ownership rows. Split the period or resolve ownership mapping before invoicing.":"No single ownership record covers the full billing period. Split the billing period at the ownership transfer date.");
   const own=candidates[0];
@@ -3170,11 +3220,20 @@ function processSingleInvoiceItem_(ctx, session, item, invoiceNo){
     else charge=unitRate;
   }
 
-  const late=Number(item.lateFee||0),discount=Number(item.discount||0),adjust=Number(item.adjustment||0);
-  if(![late,discount,adjust].every(isFinite)||late<0||discount<0)throw new Error("Late fee and discount must be valid non-negative amounts.");
+  const late=Number(item.lateFee||0),originalDiscount=Number(item.discount||0),adjust=Number(item.adjustment||0);
+  if(![late,originalDiscount,adjust].every(isFinite)||late<0||originalDiscount<0)throw new Error("Late fee and discount must be valid non-negative amounts.");
   charge=Math.round(charge*100)/100;
-  const net=Math.round((charge+late-discount+adjust)*100)/100;
-  if(net<0)throw new Error("Net invoice amount cannot be negative.");
+  const rawNet=Math.round((charge+late-originalDiscount+adjust)*100)/100;
+  if(rawNet<0)throw new Error("Net invoice amount cannot be negative.");
+
+  const rawPaise=Math.round(rawNet*100);
+  const wholeRs=Math.floor(rawPaise/100);
+  const net=(rawPaise%100)>=50?wholeRs+1:wholeRs;
+  const roundOffAdj=Math.round((rawNet-net)*100)/100;
+  const finalDiscount=Math.round((originalDiscount+roundOffAdj)*100)/100;
+
+  const invoiceNo=typeof resolveInvoiceNo==="function"?resolveInvoiceNo(purposeStr, billingDateVal):String(resolveInvoiceNo||"");
+  if(!invoiceNo)throw new Error("Unable to resolve Invoice Number.");
 
   const invoiceId="INV-ID-"+randomHex_(8).toUpperCase();
   const customDesc=cleanText_(item.invoiceDescription,300);
@@ -3200,7 +3259,7 @@ function processSingleInvoiceItem_(ctx, session, item, invoiceNo){
     Quantity:quantity,
     Charge_Amount:charge,
     Late_Fee:Math.round(late*100)/100,
-    Discount_Amount:Math.round(discount*100)/100,
+    Discount_Amount:finalDiscount,
     Adjustment_Amount:Math.round(adjust*100)/100,
     Net_Charge_Amount:net,
     Paid_Amount:0,
@@ -3222,12 +3281,13 @@ function processSingleInvoiceItem_(ctx, session, item, invoiceNo){
     Electricity_Meter_Reading:meterReadingVal,
     Electricity_Meter_Reading_Date:meterReadingDateVal
   };
-  return {record,net,prop,own,rate};
+  return {record,net,rawNet,roundOffAdjustment:roundOffAdj,originalDiscount:Math.round(originalDiscount*100)/100,finalDiscount,prop,own,rate};
 }
 function generateInvoice_(session,body){
   requireRole_(session,FINANCE_ROLES.invoice);requirePermission_(session,"Maintenance & Invoices","Can_Create");const opId=requireOperationId_(body),propertyId=cleanText_(body.propertyId,80),rateId=cleanText_(body.rateId,80);if(!propertyId||!rateId)throw new Error("Property and Rate are required.");
+  const societyCode=normalizeSociety_(session.societyCode);
+  if(!societyCode)throw new Error("Society Code is missing from active session.");
   const lock=LockService.getScriptLock();lock.waitLock(20000);try{const {ss,sh}=societySheet_(session,"Invoice_Register"),ledger=operationLedger_(ss),prior=findOperation_(ledger,opId);if(prior&&prior.status==="DONE")return json_({status:"success",duplicate:true,data:JSON.parse(prior.result)});if(prior)throw new Error("A previous invoice generation is incomplete; reconcile it before retrying.");
-    const year=new Date().getFullYear(),seed=nextInvoiceSeed_(sh,year),invoiceNo="INV-"+year+"-"+String(seed+1).padStart(4,"0");
     const mapSh=ss.getSheetByName("Rate Property Mapping");
     const ctx={
       props:sheetObjects_(societySheet_(session,"Property Master").sh),
@@ -3237,8 +3297,13 @@ function generateInvoice_(session,body){
       mappings:mapSh?sheetObjects_(mapSh):[],
       existingInvoices:sheetObjects_(sh)
     };
-    const built=processSingleInvoiceItem_(ctx,session,body,invoiceNo);
-    const record=built.record,net=built.net,own=built.own,rate=built.rate;
+    const built=processSingleInvoiceItem_(ctx,session,body,(purposeStr,billingDateStr)=>{
+      const purposeCode=resolveInvoicePurposeCode_(purposeStr);
+      const fyCode=invoiceBillingDateFyCode_(billingDateStr);
+      const nextSeed=nextFormattedInvoiceSeed_(ctx.existingInvoices,societyCode,purposeCode,fyCode)+1;
+      return societyCode+"/"+purposeCode+"/"+fyCode+"/"+String(nextSeed).padStart(4,"0");
+    });
+    const record=built.record,net=built.net,own=built.own,rate=built.rate,invoiceNo=record.Invoice_Number;
     writeOperation_(ledger,opId,"generateInvoice",record.InvoiceID,"STARTED",{});
     appendByHeaders_(sh,record);
     postJournalEntry_(ss,"Invoice",record.InvoiceID,new Date(),[{accountName:"Accounts Receivable",accountType:"Asset",debit:net,credit:0,propertyId:record.PropertyID,ownershipId:own.Ownership_ID,narration:"Invoice "+invoiceNo},{accountName:String(rate.Purpose||"Maintenance")+" Income",accountType:"Income",debit:0,credit:net,propertyId:record.PropertyID,ownershipId:own.Ownership_ID,narration:"Invoice "+invoiceNo}],session);
@@ -3254,6 +3319,8 @@ function generateInvoicesBatch_(session,body){
   const items=Array.isArray(body.items)?body.items:[];
   if(!items.length)throw new Error("Select at least one property to generate invoices.");
   if(items.length>250)throw new Error("Maximum 250 properties can be processed in a single batch.");
+  const societyCode=normalizeSociety_(session.societyCode);
+  if(!societyCode)throw new Error("Society Code is missing from active session.");
   const lock=LockService.getScriptLock();lock.waitLock(30000);
   try{
     const {ss,sh}=societySheet_(session,"Invoice_Register"),ledger=operationLedger_(ss),prior=findOperation_(ledger,opId);
@@ -3269,8 +3336,7 @@ function generateInvoicesBatch_(session,body){
       mappings:mapSh?sheetObjects_(mapSh):[],
       existingInvoices:sheetObjects_(sh)
     };
-    const year=new Date().getFullYear();
-    let seq=nextInvoiceSeed_(sh,year);
+    const seqByPrefix={};
     const generatedInvoices=[],failures=[],duplicates=[];
     let totalAmount=0;
     const norm=v=>String(v==null?"":v).trim().toUpperCase();
@@ -3278,10 +3344,18 @@ function generateInvoicesBatch_(session,body){
       const flatLookup=ctx.props.find(p=>norm(p.PropertyID)===norm(item&&item.propertyId));
       const flatNo=String((item&&item.flatNo)||(flatLookup&&flatLookup.Flat_No)||(item&&item.propertyId)||"").trim();
       try{
-        const nextSeq=seq+1;
-        const invoiceNo="INV-"+year+"-"+String(nextSeq).padStart(4,"0");
-        const built=processSingleInvoiceItem_(ctx,session,item||{},invoiceNo);
-        seq=nextSeq;
+        const built=processSingleInvoiceItem_(ctx,session,item||{},(purposeStr,billingDateStr)=>{
+          const purposeCode=resolveInvoicePurposeCode_(purposeStr);
+          const fyCode=invoiceBillingDateFyCode_(billingDateStr);
+          const prefixKey=societyCode+"/"+purposeCode+"/"+fyCode;
+          if(seqByPrefix[prefixKey]===undefined){
+            seqByPrefix[prefixKey]=nextFormattedInvoiceSeed_(ctx.existingInvoices,societyCode,purposeCode,fyCode);
+          }
+          const nextSeq=seqByPrefix[prefixKey]+1;
+          seqByPrefix[prefixKey]=nextSeq;
+          return prefixKey+"/"+String(nextSeq).padStart(4,"0");
+        });
+        const invoiceNo=built.record.Invoice_Number;
         appendByHeaders_(sh,built.record);
         ctx.existingInvoices.push(built.record);
         postJournalEntry_(ss,"Invoice",built.record.InvoiceID,new Date(),[{accountName:"Accounts Receivable",accountType:"Asset",debit:built.net,credit:0,propertyId:built.record.PropertyID,ownershipId:built.own.Ownership_ID,narration:"Invoice "+invoiceNo},{accountName:String(built.rate.Purpose||"Maintenance")+" Income",accountType:"Income",debit:0,credit:built.net,propertyId:built.record.PropertyID,ownershipId:built.own.Ownership_ID,narration:"Invoice "+invoiceNo}],session);

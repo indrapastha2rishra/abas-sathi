@@ -50,7 +50,7 @@ export const translations = {
     navExpenseCategories: 'Expense Categories',
     navPendingApproval: 'Pending Approval',
     navReports: 'Financial Reports',
-    navMonthlyReceiptPayment: 'Monthly Receipt & Payment',
+    navMonthlyReceiptPayment: 'Monthly Receipt and Payment Statement',
     navFYReceiptPayment: 'FY Receipt & Payment',
     navBalanceSheet: 'FY Balance Sheet (Accrual)',
     navPropertyOutstanding: 'Property-wise Outstanding',
@@ -79,6 +79,21 @@ export const translations = {
     navMyRequests: 'My Requests',
     navNoticesGallery: 'Notices & Gallery',
     navMyReports: 'My Reports',
+    navAdvances: 'Advances',
+    navFinancialTransactions: 'Financial Transactions',
+    navReceiptVoucher: 'Receipt Voucher (RV)',
+    navPaymentVoucher: 'Payment Voucher (PV)',
+    navJournalVoucher: 'Journal Voucher (JV)',
+    navContraVoucher: 'Contra Voucher (CV)',
+    navYearEndClosing: 'Year-End Closing & Carry Forward',
+    navRolePermissions: 'Role Permission Management',
+    navMasterData: 'Master Data',
+    navPortalTitleResident: 'Resident Portal Navigation',
+    navPortalTitleSuffix: 'Navigation',
+    navHomeMobile: 'Home',
+    navBillsMobile: 'Bills',
+    navRequestsMobile: 'Requests',
+    navNoticesMobile: 'Notices',
 
     // Common Actions
     actionSearch: 'Search...',
@@ -139,6 +154,25 @@ export const translations = {
     statOutstandingCollection: '9. Outstanding Collection',
     statOutstandingCollectionDesc: 'Financial Year wise',
 
+    // Database Sync & Header
+    syncDatabaseProgress: 'Synchronizing Database...',
+    syncDatabaseCompleted: 'Synchronization Completed – 100%',
+    syncDatabaseFailed: 'Database Synchronization Failed',
+    syncStageVerifying: 'Verifying session & permissions',
+    syncStageLoading: 'Loading society records',
+    syncStageSummary: 'Finalizing summary',
+    syncRetry: 'Retry Sync',
+    headerProfile: 'Profile',
+    headerSignOut: 'Sign out',
+    headerViewAsResident: 'View as Resident',
+    headerStaffMode: 'Staff Mode',
+    headerResidentModeNotice: 'To enable Resident Mode, link your current PropertyID and Ownership_ID in User Master.',
+    headerDismiss: 'Dismiss',
+    headerSwitchLanguageTitle: 'Switch Language / ভাষা পরিবর্তন করুন',
+    headerPendingNotificationsSuffix: 'pending items',
+    invoiceSeriesPreviewLabel: 'Next Invoice Number Series (from Billing Date FY)',
+    invoiceSeriesFormatHint: 'Format: Society / Purpose / FY / Serial',
+
     // Currency
     currency: '₹',
   },
@@ -186,7 +220,7 @@ export const translations = {
     navExpenseCategories: 'খরচের বিভাগসমূহ',
     navPendingApproval: 'অনুমোদনের অপেক্ষায়',
     navReports: 'আর্থিক হিসাব ও রিপোর্ট',
-    navMonthlyReceiptPayment: 'মাসিক প্রাপ্তি ও পরিশোধ হিসাব',
+    navMonthlyReceiptPayment: 'মাসিক প্রাপ্তি ও পরিশোধ বিবরণী',
     navFYReceiptPayment: 'বার্ষিক প্রাপ্তি ও পরিশোধ হিসাব',
     navBalanceSheet: 'বার্ষিক ব্যালেন্স শিট (বকেয়া ভিত্তিক)',
     navPropertyOutstanding: 'ফ্ল্যাটভিত্তিক বকেয়া রিপোর্ট',
@@ -215,6 +249,21 @@ export const translations = {
     navMyRequests: 'আমার রিকোয়েস্টসমূহ',
     navNoticesGallery: 'নোটিশ ও সোসাইটি গ্যালারি',
     navMyReports: 'আমার রিপোর্ট',
+    navAdvances: 'অগ্রিম স্থিতি',
+    navFinancialTransactions: 'আর্থিক ভাউচার ও লেনদেন',
+    navReceiptVoucher: 'রসিদ ভাউচার (RV)',
+    navPaymentVoucher: 'পেমেন্ট ভাউচার (PV)',
+    navJournalVoucher: 'জার্নাল ভাউচার (JV)',
+    navContraVoucher: 'কন্ট্রা ভাউচার (CV)',
+    navYearEndClosing: 'বছর শেষ হিসাব বন্ধ ও জের',
+    navRolePermissions: 'ভূমিকা ও অনুমতি ব্যবস্থাপনা',
+    navMasterData: 'মাস্টার ডেটা',
+    navPortalTitleResident: 'বাসিন্দা পোর্টাল মেনু',
+    navPortalTitleSuffix: 'নেভিগেশন',
+    navHomeMobile: 'হোম',
+    navBillsMobile: 'বিল',
+    navRequestsMobile: 'রিকোয়েস্ট',
+    navNoticesMobile: 'নোটিশ',
 
     // Common Actions
     actionSearch: 'অনুসন্ধান করুন...',
@@ -275,7 +324,127 @@ export const translations = {
     statOutstandingCollection: '৯. বকেয়া রক্ষণাবেক্ষণ আদায়',
     statOutstandingCollectionDesc: 'অর্থবছরভিত্তিক',
 
+    // Database Sync & Header
+    syncDatabaseProgress: 'ডেটাবেস সিঙ্ক হচ্ছে...',
+    syncDatabaseCompleted: 'সিঙ্ক্রোনাইজেশন সম্পন্ন হয়েছে – ১০০%',
+    syncDatabaseFailed: 'ডেটাবেস সিঙ্ক ব্যর্থ হয়েছে',
+    syncStageVerifying: 'সেশন ও অনুমতি যাচাই করা হচ্ছে',
+    syncStageLoading: 'সোসাইটির তথ্য লোড হচ্ছে',
+    syncStageSummary: 'তথ্য সারাংশ চূড়ান্ত করা হচ্ছে',
+    syncRetry: 'পুনরায় চেষ্টা করুন',
+    headerProfile: 'প্রোফাইল',
+    headerSignOut: 'লগ আউট',
+    headerViewAsResident: 'বাসিন্দা হিসেবে দেখুন',
+    headerStaffMode: 'স্টাফ মোড',
+    headerResidentModeNotice: 'Resident Mode চালু করতে User Master-এ আপনার অ্যাকাউন্টের সাথে বর্তমান PropertyID ও Ownership_ID যুক্ত করতে হবে।',
+    headerDismiss: 'বন্ধ করুন',
+    headerSwitchLanguageTitle: 'ভাষা পরিবর্তন করুন / Switch Language',
+    headerPendingNotificationsSuffix: 'টি অপেক্ষমাণ বিষয়',
+    invoiceSeriesPreviewLabel: 'পরবর্তী ইনভয়েস নম্বর সিরিজ (বিলিং তারিখ অর্থবছর অনুযায়ী)',
+    invoiceSeriesFormatHint: 'ফরম্যাট: সোসাইটি / উদ্দেশ্য / অর্থবছর / ক্রমিক',
+
     // Currency
     currency: '₹',
   },
 };
+
+export function tx(language: Language, en: string, bn: string): string {
+  return language === 'bn' ? bn : en;
+}
+
+export function translateRole(role: unknown, language: Language): string {
+  const clean = String(role || '').trim();
+  if (language !== 'bn') return clean;
+  switch (clean) {
+    case 'Admin':
+      return translations.bn.roleAdmin;
+    case 'Committee':
+      return translations.bn.roleCommittee;
+    case 'Accountant':
+      return translations.bn.roleAccountant;
+    case 'Resident':
+      return translations.bn.roleResident;
+    default:
+      return clean;
+  }
+}
+
+export function translateStatus(status: unknown, language: Language): string {
+  const raw = String(status || '').trim();
+  if (!raw || language !== 'bn') return raw;
+  switch (raw) {
+    case 'Paid':
+      return translations.bn.statusPaid;
+    case 'Unpaid':
+      return translations.bn.statusUnpaid;
+    case 'Partially Paid':
+      return translations.bn.statusPartiallyPaid;
+    case 'Overdue':
+      return translations.bn.statusOverdue;
+    case 'Pending Verification':
+      return translations.bn.statusPendingVerification;
+    case 'Cancelled':
+      return translations.bn.statusCancelled;
+    case 'Confirmed':
+      return translations.bn.statusConfirmed;
+    case 'Draft':
+      return translations.bn.statusDraft;
+    case 'Approved':
+      return translations.bn.statusApproved;
+    case 'Pending':
+      return translations.bn.statusPending;
+    case 'Pending Approval':
+      return translations.bn.navPendingApproval;
+    case 'In Progress':
+      return translations.bn.statusInProgress;
+    case 'Completed':
+      return translations.bn.statusCompleted;
+    case 'Scheduled':
+      return translations.bn.statusScheduled;
+    case 'Active':
+      return translations.bn.statusActive;
+    case 'Inactive':
+      return translations.bn.statusInactive;
+    case 'Rejected':
+      return 'প্রত্যাখ্যাত';
+    case 'Current':
+      return 'বর্তমান';
+    case 'Transferred':
+      return 'হস্তান্তরিত';
+    case 'Self Occupied':
+      return 'নিজস্ব বসবাস';
+    case 'Tenant Occupied':
+      return 'ভাড়াটিয়া বসবাস';
+    case 'Vacant':
+      return 'খালি';
+    case 'Clear':
+      return 'পরিশোধিত';
+    case 'Unallocated Advance':
+      return 'অসমন্বিত অগ্রিম';
+    case 'Verified':
+      return 'যাচাইকৃত';
+    case 'Under Review':
+      return 'পর্যালোচনাধীন';
+    case 'Not Submitted':
+      return 'জমা হয়নি';
+    case 'Submitted':
+      return 'জমা হয়েছে';
+    case 'Balanced':
+      return 'সুষম (Balanced)';
+    case 'Not balanced':
+      return 'সুষম নয়';
+    case 'Posted':
+      return 'পোস্ট করা হয়েছে';
+    case 'Low':
+      return 'কম';
+    case 'Medium':
+      return 'মাঝারি';
+    case 'High':
+      return 'উচ্চ';
+    case 'Emergency':
+      return 'জরুরি';
+    default:
+      return raw;
+  }
+}
+

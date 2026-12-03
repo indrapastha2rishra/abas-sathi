@@ -6,6 +6,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useApp } from '../../context/AppContext';
+import { translations, tx, translateStatus } from '../../utils/i18n';
 import {
   Building2,
   Users,
@@ -76,6 +77,7 @@ export const AdminDashboard: React.FC = () => {
     societySettings,
     getPrivateFile,
     t,
+    language,
     setActiveTab,
     getFundBalanceSummary,
     hasPermission,
@@ -116,7 +118,7 @@ export const AdminDashboard: React.FC = () => {
       a.click();
       URL.revokeObjectURL(url);
     } catch (err: any) {
-      setNoticeAttachmentError(err?.message || 'Unable to download attachment.');
+      setNoticeAttachmentError(err?.message || tx(language, 'Unable to download attachment.', 'সংযুক্ত ফাইল ডাউনলোড করা যায়নি।'));
     }
   };
   useEffect(()=>{if(!['Admin','Accountant','Committee'].includes(currentUser.Role)||activeRole==='Resident'||isRefreshingData)return;let live=true;getFundBalanceSummary().then((r:any)=>{if(live && r?.data){setFundBalanceSummary(r.data);writeFundBalanceCache(sessionInfo.societyCode, sessionInfo.user?.userId, r.data);}}).catch((e:any)=>console.warn('Fund balance summary unavailable:',e?.message||e));return()=>{live=false;};},[currentUser.Role,activeRole,isRefreshingData]);
@@ -367,13 +369,13 @@ export const AdminDashboard: React.FC = () => {
             <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-white/20 text-white backdrop-blur-xs">
               {financialYearLabel}
             </span>
-            <span className="text-xs text-white/80">Society Management Overview</span>
+            <span className="text-xs text-white/80">{tx(language, 'Society Management Overview', 'সোসাইটি পরিচালনার সারসংক্ষেপ')}</span>
           </div>
           <h1 className="mt-2 text-2xl font-bold tracking-tight">
             {societySettings.societyName?.trim() || t.apartmentName}
           </h1>
           <p className="text-xs text-white/80 mt-0.5">
-            {societySettings.societyAddress?.trim() || `${t.tagline} • Live society overview.`}
+            {societySettings.societyAddress?.trim() || `${t.tagline} • ${tx(language, 'Live society overview.', 'সোসাইটির লাইভ বিবরণী।')}`}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -382,7 +384,7 @@ export const AdminDashboard: React.FC = () => {
               onClick={() => {
                 const ok = toggleResidentMode();
                 if (!ok) {
-                  setResidentModeNotice('Resident View চালু করতে User Master-এ আপনার user account-এর সঙ্গে current PropertyID ও Ownership_ID link করতে হবে।');
+                  setResidentModeNotice(t.headerResidentModeNotice);
                 } else {
                   setResidentModeNotice('');
                 }
@@ -390,7 +392,7 @@ export const AdminDashboard: React.FC = () => {
               className="flex items-center gap-1.5 rounded-xl border border-white/30 bg-white/15 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/25 transition-colors shadow-xs cursor-pointer"
             >
               <Home className="h-4 w-4" />
-              <span>{isResidentMode ? 'Staff Mode' : 'View as Resident'}</span>
+              <span>{isResidentMode ? t.headerStaffMode : t.headerViewAsResident}</span>
             </button>
           )}
           {hasPermission('Maintenance & Invoices','Can_Create') && <button
@@ -398,14 +400,14 @@ export const AdminDashboard: React.FC = () => {
             className="flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-bold text-[#536B4D] hover:bg-neutral-100 transition-colors shadow-xs cursor-pointer"
           >
             <PlusCircle className="h-4 w-4" />
-            <span>Generate Invoice</span>
+            <span>{t.navGenerateInvoice}</span>
           </button>}
           {hasPermission('Payments','Can_Create') && <button
             onClick={() => setActiveTab('payments_record')}
             className="flex items-center gap-1.5 rounded-xl bg-[#C97958] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#A95D3E] transition-colors shadow-xs cursor-pointer"
           >
             <Receipt className="h-4 w-4" />
-            <span>Record Payment</span>
+            <span>{t.navRecordPayment}</span>
           </button>}
         </div>
       </div>
@@ -413,7 +415,7 @@ export const AdminDashboard: React.FC = () => {
       {residentModeNotice && (
         <div role="status" className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-900">
           <span>{residentModeNotice}</span>
-          <button onClick={() => setResidentModeNotice('')} className="text-amber-700 hover:underline cursor-pointer">Dismiss</button>
+          <button onClick={() => setResidentModeNotice('')} className="text-amber-700 hover:underline cursor-pointer">{t.headerDismiss}</button>
         </div>
       )}
 
@@ -429,9 +431,9 @@ export const AdminDashboard: React.FC = () => {
           </div>
           <p className="text-2xl font-bold text-[#29352D] mt-2">{totalProperties}</p>
           <div className="flex items-center gap-1.5 text-xs text-[#29352D]/70 mt-1">
-            <span className="font-semibold text-[#536B4D]">Blocks: {new Set(properties.map(p => p.Block_Tower).filter(Boolean)).size}</span>
+            <span className="font-semibold text-[#536B4D]">{tx(language, 'Blocks', 'ব্লক')}: {new Set(properties.map(p => p.Block_Tower).filter(Boolean)).size}</span>
             <span>•</span>
-            <span className="font-semibold text-[#536B4D]">Active records: {properties.filter(p => String(p.Property_Status || '').trim().toLowerCase() === 'active').length}</span>
+            <span className="font-semibold text-[#536B4D]">{tx(language, 'Active records', 'সক্রিয় ফ্ল্যাট')}: {properties.filter(p => String(p.Property_Status || '').trim().toLowerCase() === 'active').length}</span>
           </div>
         </div>}
 
@@ -445,7 +447,7 @@ export const AdminDashboard: React.FC = () => {
           </div>
           <p className="text-2xl font-bold text-[#29352D] mt-2">{occupancyRate}%</p>
           <p className="text-xs text-gray-500 mt-1">
-            {occupiedProperties} occupied flats ({totalProperties - occupiedProperties} vacant)
+            {tx(language, `${occupiedProperties} occupied flats (${totalProperties - occupiedProperties} vacant)`, `${occupiedProperties}টি বসবাসরত ফ্ল্যাট (${totalProperties - occupiedProperties}টি খালি)`)}
           </p>
         </div>}
 
@@ -459,7 +461,7 @@ export const AdminDashboard: React.FC = () => {
           </div>
           <p className="text-2xl font-bold text-[#29352D] mt-2">{tenantRate}%</p>
           <p className="text-xs text-gray-500 mt-1">
-            {tenantProperties} flats with active tenant records
+            {tx(language, `${tenantProperties} flats with active tenant records`, `${tenantProperties}টি ফ্ল্যাটে সক্রিয় ভাড়াটিয়া রয়েছেন`)}
           </p>
         </div>}
 
@@ -476,7 +478,7 @@ export const AdminDashboard: React.FC = () => {
             ₹{maintenanceCollected.toLocaleString('en-IN', { maximumFractionDigits: 2 })} / ₹{maintenanceBilled.toLocaleString('en-IN', { maximumFractionDigits: 2 })} ({financialYearLabel})
           </p>
           <p className="text-xs text-amber-700 font-semibold mt-0.5">
-            Total Outstanding: ₹{totalOutstanding.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
+            {t.statTotalOutstanding}: ₹{totalOutstanding.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
           </p>
         </div>}
       </div>
@@ -501,7 +503,7 @@ export const AdminDashboard: React.FC = () => {
           {hasPermission('Bank Accounts','Can_View') && <div className="flex items-center gap-2 text-xs text-gray-500">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F7F4EC] border border-[#E8E1D4] font-medium text-[11px] text-[#29352D]">
               <Landmark className="h-3.5 w-3.5 text-[#536B4D]" />
-              {bankAccounts.length} bank accounts
+              {bankAccounts.length} {tx(language, 'bank accounts', 'টি ব্যাংক অ্যাকাউন্ট')}
             </span>
           </div>}
         </div>
@@ -522,14 +524,14 @@ export const AdminDashboard: React.FC = () => {
               <span>{t.statOpeningFundDesc}</span>
             </div>
             <p className="text-[10px] text-[#536B4D] font-medium mt-0.5">
-              {fundBalanceSummary?.sourceStatus || 'Opening balance from Fund Balance Register'}
+              {fundBalanceSummary?.sourceStatus || tx(language, 'Opening balance from Fund Balance Register', 'Fund Balance Register থেকে প্রারম্ভিক স্থিতি')}
             </p>
             {hasPermission('Reports', 'Can_Create') && actualRole === 'Admin' && (
               <button
                 onClick={() => setActiveTab('reports_year_end')}
                 className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-bold text-[#536B4D] hover:underline cursor-pointer"
               >
-                <span>Fund Balance Register</span>
+                <span>{tx(language, 'Fund Balance Register', 'তহবিল স্থিতি রেজিস্টার')}</span>
                 <ArrowUpRight className="h-3 w-3" />
               </button>
             )}
@@ -550,7 +552,7 @@ export const AdminDashboard: React.FC = () => {
               <span>{t.statTotalFundReceivedDesc}</span>
             </div>
             <p className="text-[10px] text-emerald-600 mt-0.5">
-              Realized maintenance collections
+              {tx(language, 'Realized maintenance collections', 'প্রাপ্ত রক্ষণাবেক্ষণ আদায়')}
             </p>
           </div>
 
@@ -569,7 +571,7 @@ export const AdminDashboard: React.FC = () => {
               <span>{t.statTotalFundUtilizedDesc}</span>
             </div>
             <p className="text-[10px] text-red-600 mt-0.5">
-              Verified & paid vouchers
+              {tx(language, 'Verified & paid vouchers', 'যাচাইকৃত ও পরিশোধিত ভাউচার')}
             </p>
           </div>
 
@@ -588,7 +590,7 @@ export const AdminDashboard: React.FC = () => {
               <span>{t.statAvailableFundDesc}</span>
             </div>
             <p className="text-[10px] text-[#536B4D] font-medium mt-0.5">
-              Net society liquid balance
+              {tx(language, 'Net society liquid balance', 'সোসাইটির নিট নগদ ও ব্যাংক স্থিতি')}
             </p>
           </div>
 
@@ -604,10 +606,10 @@ export const AdminDashboard: React.FC = () => {
               ₹{fundSummary.outstandingCollection.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
             </p>
             <div className="mt-1 text-[10px] text-amber-700 font-medium">
-              <span>Total Invoice Register − Bill Wise Details</span>
+              <span>{tx(language, 'Total Invoice Register − Bill Wise Details', 'মোট ইনভয়েস রেজিস্টার − বিল অনুযায়ী সমন্বয়')}</span>
             </div>
             <p className="text-[10px] text-amber-600 mt-0.5">
-              Invoice ₹{totalOutstandingSummary.totalInvoiceRegister.toLocaleString('en-IN', { maximumFractionDigits: 2 })} − Bill Wise ₹{totalOutstandingSummary.totalBillWiseDetails.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
+              {tx(language, 'Invoice', 'ইনভয়েস')} ₹{totalOutstandingSummary.totalInvoiceRegister.toLocaleString('en-IN', { maximumFractionDigits: 2 })} − {tx(language, 'Bill Wise', 'সমন্বয়')} ₹{totalOutstandingSummary.totalBillWiseDetails.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
             </p>
           </div>
         </div>
@@ -621,20 +623,20 @@ export const AdminDashboard: React.FC = () => {
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8E1D4] pb-3 mb-4">
               <div>
                 <h3 className="text-sm font-bold text-[#29352D]">
-                  Maintenance Status / রক্ষণাবেক্ষণ অবস্থা
+                  {tx(language, 'Maintenance Status', 'রক্ষণাবেক্ষণ বিল অবস্থা')}
                 </h3>
                 <p className="text-xs text-gray-500">
                   Invoice_Register · Bill Wise Details · Fund Inflow ({financialYearLabel})
                 </p>
               </div>
               <div className="flex items-center gap-3">
-                <span className="text-xs text-gray-500">{maintenanceInvoiceCount} Invoices</span>
+                <span className="text-xs text-gray-500">{maintenanceInvoiceCount} {tx(language, 'Invoices', 'টি ইনভয়েস')}</span>
                 <button
                   type="button"
                   onClick={() => setActiveTab('invoices_register')}
                   className="inline-flex items-center gap-1 text-xs font-bold text-[#536B4D] hover:underline cursor-pointer"
                 >
-                  <span>Invoices</span>
+                  <span>{tx(language, 'Invoices', 'ইনভয়েস')}</span>
                   <ArrowUpRight className="h-3.5 w-3.5" />
                 </button>
               </div>
@@ -670,7 +672,7 @@ export const AdminDashboard: React.FC = () => {
                 </svg>
                 <div className="absolute text-center">
                   <span className="text-xl font-bold text-[#29352D]">{maintenanceCollectionRate}%</span>
-                  <span className="block text-[10px] text-gray-500 uppercase">Settled</span>
+                  <span className="block text-[10px] text-gray-500 uppercase">{tx(language, 'Settled', 'আদায়')}</span>
                 </div>
               </div>
 
@@ -679,28 +681,28 @@ export const AdminDashboard: React.FC = () => {
                 <div className="flex items-center justify-between p-1.5 rounded-lg bg-emerald-50">
                   <span className="flex items-center gap-1.5 text-emerald-800 font-medium">
                     <span className="h-2.5 w-2.5 rounded-full bg-[#536B4D]"></span>
-                    Paid
+                    {t.statusPaid}
                   </span>
                   <span className="font-bold text-emerald-900">{maintenancePaidCount}</span>
                 </div>
                 <div className="flex items-center justify-between p-1.5 rounded-lg bg-blue-50">
                   <span className="flex items-center gap-1.5 text-blue-800 font-medium">
                     <span className="h-2.5 w-2.5 rounded-full bg-blue-500"></span>
-                    Partially Paid
+                    {t.statusPartiallyPaid}
                   </span>
                   <span className="font-bold text-blue-900">{maintenancePartialCount}</span>
                 </div>
                 <div className="flex items-center justify-between p-1.5 rounded-lg bg-amber-50">
                   <span className="flex items-center gap-1.5 text-amber-800 font-medium">
                     <span className="h-2.5 w-2.5 rounded-full bg-amber-500"></span>
-                    Unpaid
+                    {t.statusUnpaid}
                   </span>
                   <span className="font-bold text-amber-900">{maintenanceUnpaidCount}</span>
                 </div>
                 <div className="flex items-center justify-between p-1.5 rounded-lg bg-red-50">
                   <span className="flex items-center gap-1.5 text-red-800 font-medium">
                     <span className="h-2.5 w-2.5 rounded-full bg-[#C97958]"></span>
-                    Overdue
+                    {t.statusOverdue}
                   </span>
                   <span className="font-bold text-red-900">{maintenanceOverdueCount}</span>
                 </div>
@@ -709,9 +711,9 @@ export const AdminDashboard: React.FC = () => {
           </div>
 
           <div className="mt-3 pt-3 border-t border-[#E8E1D4] flex flex-wrap items-center justify-between gap-2 text-xs text-gray-600">
-            <span>Billed: <strong className="text-[#29352D]">₹{maintenanceBilled.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</strong></span>
-            <span>Paid: <strong className="text-emerald-700">₹{maintenanceCollected.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</strong></span>
-            <span>Due: <strong className="text-red-700">₹{maintenanceOutstanding.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</strong></span>
+            <span>{tx(language, 'Billed', 'বিল হয়েছে')}: <strong className="text-[#29352D]">₹{maintenanceBilled.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</strong></span>
+            <span>{t.statusPaid}: <strong className="text-emerald-700">₹{maintenanceCollected.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</strong></span>
+            <span>{tx(language, 'Due', 'বকেয়া')}: <strong className="text-red-700">₹{maintenanceOutstanding.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</strong></span>
           </div>
         </div>}
 
@@ -720,22 +722,22 @@ export const AdminDashboard: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8E1D4] pb-3 mb-4">
             <div>
               <h3 className="text-sm font-bold text-[#29352D]">
-                Collection Trend – Last 6 Months / বিগত ৬ মাসের আদায়
+                {tx(language, 'Collection Trend – Last 6 Months', 'বিগত ৬ মাসের আদায় ধারা')}
               </h3>
               <p className="text-xs text-gray-500">
-                Confirmed receipts recorded in Fund Inflow Register ({confirmedReceipts.length} total confirmed)
+                {tx(language, `Confirmed receipts recorded in Fund Inflow Register (${confirmedReceipts.length} total confirmed)`, `Fund Inflow Register-এ নথিভুক্ত নিশ্চিতকৃত রসিদ (মোট ${confirmedReceipts.length}টি)`)}
               </p>
             </div>
             <div className="flex items-center gap-3">
               <span className="text-xs font-semibold text-[#536B4D]">
-                6M Total ₹{Math.round(sixMonthTotalCollection).toLocaleString('en-IN')} · Avg ₹{Math.round(averageMonthlyCollection).toLocaleString('en-IN')}
+                {tx(language, '6M Total', '৬ মাসের মোট')} ₹{Math.round(sixMonthTotalCollection).toLocaleString('en-IN')} · {tx(language, 'Avg', 'গড়')} ₹{Math.round(averageMonthlyCollection).toLocaleString('en-IN')}
               </span>
               {hasPermission('Payments', 'Can_View') && (
                 <button
                   onClick={() => setActiveTab('payments_receipts')}
                   className="inline-flex items-center gap-1 text-xs font-bold text-[#536B4D] hover:underline cursor-pointer"
                 >
-                  <span>Fund Inflow</span>
+                  <span>{tx(language, 'Fund Inflow', 'প্রাপ্তি রেজিস্টার')}</span>
                   <ArrowUpRight className="h-3.5 w-3.5" />
                 </button>
               )}
@@ -752,7 +754,7 @@ export const AdminDashboard: React.FC = () => {
                   <div
                     className="w-full bg-[#536B4D] rounded-t-md transition-all group-hover:bg-[#3F523A]"
                     style={{ height: `${item.collected > 0 ? Math.max(3, (item.collected / maxMonthlyCollection) * 100) : 0}%` }}
-                    title={`Confirmed receipts (${item.count}): ₹${item.collected.toLocaleString('en-IN')}`}
+                    title={`${tx(language, 'Confirmed receipts', 'নিশ্চিতকৃত রসিদ')} (${item.count}): ₹${item.collected.toLocaleString('en-IN')}`}
                   ></div>
                 </div>
                 <span className="text-[10px] font-medium text-[#29352D]/70">{item.month}</span>
@@ -762,10 +764,10 @@ export const AdminDashboard: React.FC = () => {
 
           <div className="mt-3 flex items-center justify-center gap-4 text-xs text-gray-500">
             <span className="flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-sm bg-[#536B4D]"></span> Confirmed Collection
+              <span className="h-2.5 w-2.5 rounded-sm bg-[#536B4D]"></span> {tx(language, 'Confirmed Collection', 'নিশ্চিতকৃত আদায়')}
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-sm bg-[#E8E1D4]"></span> Fund Inflow Register monthly total
+              <span className="h-2.5 w-2.5 rounded-sm bg-[#E8E1D4]"></span> {tx(language, 'Fund Inflow Register monthly total', 'Fund Inflow Register মাসিক মোট')}
             </span>
           </div>
         </div>}
@@ -778,10 +780,10 @@ export const AdminDashboard: React.FC = () => {
             <div>
               <h3 className="text-sm font-bold text-[#29352D] flex items-center gap-2">
                 <AlertTriangle className="h-4 w-4 text-[#C97958]" />
-                7. Ownership-wise Outstanding / মালিকানার মেয়াদভিত্তিক বকেয়া রিপোর্ট
+                {tx(language, '7. Ownership-wise Outstanding', '৭. মালিকানার মেয়াদভিত্তিক বকেয়া রিপোর্ট')}
               </h3>
               <p className="text-xs text-gray-500">
-                Total Outstanding:{' '}
+                {t.statTotalOutstanding}:{' '}
                 <strong className="text-red-700">
                   ₹{Number(
                     activeOwnershipPurposeGroup
@@ -792,14 +794,14 @@ export const AdminDashboard: React.FC = () => {
                     maximumFractionDigits: 2,
                   })}
                 </strong>{' '}
-                across{' '}
+                {tx(language, 'across', '· মোট')}{' '}
                 {activeOwnershipPurposeGroup
                   ? activeOwnershipPurposeGroup.ownershipCount
                   : ownershipOutstanding.summary.ownershipCount}{' '}
-                ownership record(s)
+                {tx(language, 'ownership record(s)', 'টি মালিকানা রেকর্ড')}
                 {activeOwnershipPurposeGroup ? ` (${activeOwnershipPurposeGroup.purposeLabel})` : ''} • Net_Charge_Amount − Bill Wise Details (Invoice &amp; Owner wise)
                 {ownershipOutstanding.summary.unlinkedInvoiceCount > 0
-                  ? ` • ${ownershipOutstanding.summary.unlinkedInvoiceCount} unlinked invoice(s)`
+                  ? ` • ${ownershipOutstanding.summary.unlinkedInvoiceCount} ${tx(language, 'unlinked invoice(s)', 'টি অসংযুক্ত ইনভয়েস')}`
                   : ''}
               </p>
             </div>
@@ -815,7 +817,7 @@ export const AdminDashboard: React.FC = () => {
                 className="inline-flex items-center gap-1.5 rounded-xl bg-[#536B4D] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#3F523A] transition-colors shadow-2xs cursor-pointer"
               >
                 <Printer className="h-3.5 w-3.5" />
-                <span>Print/Download PDF</span>
+                <span>{t.actionPrint}</span>
               </button>
               {hasPermission('Reports', 'Can_View') && (
                 <button
@@ -823,7 +825,7 @@ export const AdminDashboard: React.FC = () => {
                   onClick={() => setActiveTab('reports_ownership_due')}
                   className="text-xs font-bold text-[#536B4D] hover:underline flex items-center gap-1 cursor-pointer"
                 >
-                  View Complete Ownership Outstanding <ArrowUpRight className="h-3.5 w-3.5" />
+                  {tx(language, 'View Complete Ownership Outstanding', 'সম্পূর্ণ মালিকানাভিত্তিক বকেয়া দেখুন')} <ArrowUpRight className="h-3.5 w-3.5" />
                 </button>
               )}
             </div>
@@ -831,7 +833,7 @@ export const AdminDashboard: React.FC = () => {
 
           {ownershipPurposeGroups.length > 0 && (
             <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
-              <span className="font-semibold text-[#536B4D]">By Purpose:</span>
+              <span className="font-semibold text-[#536B4D]">{tx(language, 'By Purpose:', 'উদ্দেশ্য অনুযায়ী:')}</span>
               <button
                 type="button"
                 onClick={() => setSelectedOwnershipPurpose('all')}
@@ -841,7 +843,7 @@ export const AdminDashboard: React.FC = () => {
                     : 'border-[#E8E1D4] bg-[#F7F4EC] text-[#29352D] hover:bg-[#EFECE4]'
                 }`}
               >
-                <span>All Purposes</span>
+                <span>{tx(language, 'All Purposes', 'সব উদ্দেশ্য')}</span>
                 <span>({ownershipPurposeGroups.length})</span>
               </button>
               {ownershipPurposeGroups.map((pGrp) => {
@@ -872,7 +874,7 @@ export const AdminDashboard: React.FC = () => {
 
           {ownershipFloorSummary.length > 0 && (
             <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
-              <span className="font-semibold text-[#536B4D]">By Floor:</span>
+              <span className="font-semibold text-[#536B4D]">{tx(language, 'By Floor:', 'তলা অনুযায়ী:')}</span>
               {ownershipFloorSummary.map((grp) => (
                 <span
                   key={grp.floorKey}
@@ -891,14 +893,14 @@ export const AdminDashboard: React.FC = () => {
             <table className="w-full text-left text-xs">
               <thead className="bg-[#F7F4EC] text-[#29352D]">
                 <tr>
-                  <th className="px-3 py-2.5 font-bold">Ownership ID</th>
-                  <th className="px-3 py-2.5 font-bold">Flat No.</th>
-                  <th className="px-3 py-2.5 font-bold">Floor</th>
-                  <th className="px-3 py-2.5 font-bold">Owner</th>
-                  <th className="px-3 py-2.5 font-bold">Purpose</th>
-                  <th className="px-3 py-2.5 font-bold">Ownership Period</th>
-                  <th className="px-3 py-2.5 font-bold text-right text-red-700">Outstanding</th>
-                  <th className="px-3 py-2.5 font-bold text-right" title="Pending duration in months from oldest unpaid bill">Due month</th>
+                  <th className="px-3 py-2.5 font-bold">{tx(language, 'Ownership ID', 'মালিকানা আইডি')}</th>
+                  <th className="px-3 py-2.5 font-bold">{tx(language, 'Flat No.', 'ফ্ল্যাট নং')}</th>
+                  <th className="px-3 py-2.5 font-bold">{tx(language, 'Floor', 'তলা')}</th>
+                  <th className="px-3 py-2.5 font-bold">{tx(language, 'Owner', 'মালিক')}</th>
+                  <th className="px-3 py-2.5 font-bold">{tx(language, 'Purpose', 'উদ্দেশ্য')}</th>
+                  <th className="px-3 py-2.5 font-bold">{tx(language, 'Ownership Period', 'মালিকানার সময়কাল')}</th>
+                  <th className="px-3 py-2.5 font-bold text-right text-red-700">{tx(language, 'Outstanding', 'বকেয়া')}</th>
+                  <th className="px-3 py-2.5 font-bold text-right" title={tx(language, 'Pending duration in months from oldest unpaid bill', 'সবচেয়ে পুরনো বকেয়া বিল থেকে মাসিক সময়কাল')}>{tx(language, 'Due month', 'বকেয়া মাস')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E8E1D4]">
@@ -915,19 +917,19 @@ export const AdminDashboard: React.FC = () => {
                       <td className="px-3 py-2.5 font-medium text-[#29352D]">{r.Owner_Name || r.OwnerID || '—'}</td>
                       <td className="px-3 py-2.5 font-medium text-[#536B4D]">{normalizePurposeLabel(r.Purpose)}</td>
                       <td className="px-3 py-2.5 whitespace-nowrap text-gray-600">
-                        {formatDateDisplay(r.Ownership_Start_Date, '—')} to {formatDateDisplay(r.Ownership_End_Date, 'Current')}
+                        {formatDateDisplay(r.Ownership_Start_Date, '—')} {tx(language, 'to', 'থেকে')} {formatDateDisplay(r.Ownership_End_Date, tx(language, 'Current', 'বর্তমান'))}
                       </td>
                       <td className="px-3 py-2.5 text-right font-bold text-red-700">
                         ₹{Number(r.Outstanding || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </td>
                       <td
                         className="px-3 py-2.5 text-right whitespace-nowrap text-gray-700"
-                        title={r.Oldest_Pending_Date ? `Oldest pending bill: ${formatDateDisplay(r.Oldest_Pending_Date, '')}` : undefined}
+                        title={r.Oldest_Pending_Date ? `${tx(language, 'Oldest pending bill', 'পুরনো বকেয়া বিল')}: ${formatDateDisplay(r.Oldest_Pending_Date, '')}` : undefined}
                       >
                         {dueMonths > 0
-                          ? `${dueMonths} ${dueMonths === 1 ? 'month' : 'months'}`
+                          ? `${dueMonths} ${tx(language, dueMonths === 1 ? 'month' : 'months', 'মাস')}`
                           : pendingCount > 0
-                            ? '< 1 month'
+                            ? tx(language, '< 1 month', '< ১ মাস')
                             : '—'}
                       </td>
                     </tr>
@@ -936,7 +938,7 @@ export const AdminDashboard: React.FC = () => {
                 {sortedOwnershipOutstandingRows.length === 0 && (
                   <tr>
                     <td colSpan={8} className="px-3 py-6 text-center text-gray-500">
-                      No outstanding ownership dues found.
+                      {tx(language, 'No outstanding ownership dues found.', 'মালিকানাভিত্তিক কোনো বকেয়া পাওয়া যায়নি।')}
                     </td>
                   </tr>
                 )}
@@ -945,7 +947,7 @@ export const AdminDashboard: React.FC = () => {
           </div>
           {sortedOwnershipOutstandingRows.length > 8 && (
             <p className="mt-3 text-[11px] text-gray-500 no-print">
-              Showing top 8 of {sortedOwnershipOutstandingRows.length} purpose-segregated ownership record(s).
+              {tx(language, `Showing top 8 of ${sortedOwnershipOutstandingRows.length} purpose-segregated ownership record(s).`, `মোট ${sortedOwnershipOutstandingRows.length}টি রেকর্ডের মধ্যে প্রথম ৮টি দেখানো হচ্ছে।`)}
             </p>
           )}
         </div>
@@ -958,18 +960,18 @@ export const AdminDashboard: React.FC = () => {
           <div className="flex items-center justify-between border-b border-[#E8E1D4] pb-3 mb-4">
             <h3 className="text-sm font-bold text-[#29352D] flex items-center gap-2">
               <Clock className="h-4 w-4 text-[#536B4D]" />
-              Recent Society Activity / সাম্প্রতিক কার্যক্রম
+              {tx(language, 'Recent Society Activity', 'সাম্প্রতিক সোসাইটি কার্যক্রম')}
             </h3>
             <button
               onClick={() => setActiveTab('requests_all')}
               className="text-xs text-[#536B4D] font-bold hover:underline"
             >
-              All Requests
+              {t.navAllRequests}
             </button>
           </div>
 
           <div className="space-y-3">
-            {recentRequests.length === 0 && <p className="text-xs text-gray-500">No society activity requests found.</p>}
+            {recentRequests.length === 0 && <p className="text-xs text-gray-500">{tx(language, 'No society activity requests found.', 'কোনো সার্ভিস রিকোয়েস্ট পাওয়া যায়নি।')}</p>}
             {recentRequests.map((request) => (
               <div
                 key={request.Request_ID}
@@ -986,7 +988,7 @@ export const AdminDashboard: React.FC = () => {
                     <span className="text-[10px] text-gray-500">{formatDateDisplay(request.Updated_At || request.Request_Date, '—')}</span>
                   </div>
                   <p className="text-[#29352D]/80 mt-0.5">{request.Subject || request.Description}</p>
-                  <p className="text-[10px] text-gray-500 mt-0.5">Status: {request.Request_Status || 'Pending'} • Priority: {request.Priority || 'Normal'}</p>
+                  <p className="text-[10px] text-gray-500 mt-0.5">{tx(language, 'Status', 'অবস্থা')}: {translateStatus(request.Request_Status || 'Pending', language)} • {tx(language, 'Priority', 'অগ্রাধিকার')}: {translateStatus(request.Priority || 'Medium', language)}</p>
                 </div>
               </div>
             ))}
@@ -998,18 +1000,18 @@ export const AdminDashboard: React.FC = () => {
           <div className="flex items-center justify-between border-b border-[#E8E1D4] pb-3 mb-4">
             <h3 className="text-sm font-bold text-[#29352D] flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-[#536B4D]" />
-              Preventive Maintenance Schedule / রক্ষণাবেক্ষণ
+              {tx(language, 'Preventive Maintenance Schedule', 'প্রতিরোধমূলক রক্ষণাবেক্ষণ সময়সূচী')}
             </h3>
             <button
               onClick={() => setActiveTab('settings_maintenance')}
               className="text-xs text-[#536B4D] font-bold hover:underline"
             >
-              Manage Assets
+              {tx(language, 'Manage Assets', 'যন্ত্রপাতি পরিচালনা')}
             </button>
           </div>
 
           <div className="space-y-3">
-            {scheduledMaintenance.length === 0 && <p className="text-xs text-gray-500">No upcoming preventive maintenance is scheduled.</p>}
+            {scheduledMaintenance.length === 0 && <p className="text-xs text-gray-500">{tx(language, 'No upcoming preventive maintenance is scheduled.', 'আসন্ন কোনো রক্ষণাবেক্ষণ নির্ধারিত নেই।')}</p>}
             {scheduledMaintenance.map((asset) => (
               <div
                 key={asset.Maintenance_ID}
@@ -1026,12 +1028,12 @@ export const AdminDashboard: React.FC = () => {
                         : 'bg-emerald-50 text-emerald-800'
                     }`}
                   >
-                    {asset.Maintenance_Status}
+                    {translateStatus(asset.Maintenance_Status, language)}
                   </span>
                 </div>
                 <div className="mt-1 flex items-center justify-between text-[11px] text-gray-500">
-                  <span>Vendor: {asset.Service_Provider}</span>
-                  <span className="font-semibold text-[#536B4D]">Next: {formatDateDisplay(asset.Next_Service_Date, '—')}</span>
+                  <span>{tx(language, 'Vendor', 'ভেন্ডর')}: {asset.Service_Provider}</span>
+                  <span className="font-semibold text-[#536B4D]">{tx(language, 'Next', 'পরবর্তী')}: {formatDateDisplay(asset.Next_Service_Date, '—')}</span>
                 </div>
               </div>
             ))}
@@ -1046,16 +1048,16 @@ export const AdminDashboard: React.FC = () => {
           <div className="flex items-center justify-between border-b border-[#E8E1D4] pb-3 mb-4">
             <h3 className="text-sm font-bold text-[#29352D] flex items-center gap-2">
               <Calendar className="h-4 w-4 text-[#536B4D]" />
-              Active Notices / সক্রিয় নোটিশ
+              {tx(language, 'Active Notices', 'সক্রিয় নোটিশ')}
             </h3>
             <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#536B4D]/10 text-[#536B4D]">
-              {activeNotices.length} Active
+              {activeNotices.length} {t.statusActive}
             </span>
           </div>
 
           <div className="space-y-3">
             {activeNotices.length === 0 && (
-              <p className="text-xs text-gray-500 py-4 text-center">No active notices at present.</p>
+              <p className="text-xs text-gray-500 py-4 text-center">{tx(language, 'No active notices at present.', 'বর্তমানে কোনো সক্রিয় নোটিশ নেই।')}</p>
             )}
             {activeNotices.slice(0, 5).map((notice) => (
               <button
@@ -1078,7 +1080,7 @@ export const AdminDashboard: React.FC = () => {
                   </div>
                   <span className="text-[10px] text-gray-500">
                     {formatDateDisplay(notice.Publish_Date, '—')}
-                    {notice.Expiry_Date ? ` · Valid till ${formatDateDisplay(notice.Expiry_Date, '—')}` : ''}
+                    {notice.Expiry_Date ? ` · ${tx(language, 'Valid till', 'মেয়াদ')} ${formatDateDisplay(notice.Expiry_Date, '—')}` : ''}
                   </span>
                 </div>
                 <h4 className="text-xs font-bold text-[#29352D] mt-1.5 group-hover:text-[#536B4D] transition-colors">
@@ -1086,7 +1088,7 @@ export const AdminDashboard: React.FC = () => {
                 </h4>
                 <p className="text-xs text-[#29352D]/80 line-clamp-2 mt-1">{notice.Notice_Description}</p>
                 <span className="mt-1.5 inline-block text-[11px] font-semibold text-[#536B4D] group-hover:underline">
-                  Read full notice →
+                  {tx(language, 'Read full notice →', 'সম্পূর্ণ নোটিশ পড়ুন →')}
                 </span>
               </button>
             ))}
@@ -1098,15 +1100,15 @@ export const AdminDashboard: React.FC = () => {
           <div className="flex items-center justify-between border-b border-[#E8E1D4] pb-3 mb-4">
             <h3 className="text-sm font-bold text-[#29352D] flex items-center gap-2">
               <ImageIcon className="h-4 w-4 text-[#536B4D]" />
-              Active Gallery / সক্রিয় গ্যালারি
+              {tx(language, 'Active Gallery', 'সক্রিয় গ্যালারি')}
             </h3>
             <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#536B4D]/10 text-[#536B4D]">
-              {activeGalleryEvents.length} Active
+              {activeGalleryEvents.length} {t.statusActive}
             </span>
           </div>
 
           {activeGalleryEvents.length === 0 ? (
-            <p className="text-xs text-gray-500 py-4 text-center">No active gallery events at present.</p>
+            <p className="text-xs text-gray-500 py-4 text-center">{tx(language, 'No active gallery events at present.', 'বর্তমানে কোনো সক্রিয় গ্যালারি ইভেন্ট নেই।')}</p>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {activeGalleryEvents.slice(0, 4).map(({ event, photos }) => {
@@ -1129,7 +1131,7 @@ export const AdminDashboard: React.FC = () => {
                       ) : (
                         <div className="h-full w-full flex flex-col items-center justify-center text-gray-400 text-[11px] gap-1">
                           <ImageIcon className="h-6 w-6 text-[#536B4D]/40" />
-                          <span>{photos.length > 0 ? 'Loading photo…' : 'No photos attached'}</span>
+                          <span>{photos.length > 0 ? tx(language, 'Loading photo…', 'ছবি লোড হচ্ছে…') : tx(language, 'No photos attached', 'কোনো ছবি সংযুক্ত নেই')}</span>
                         </div>
                       )}
                       {photos.length > 0 && (
@@ -1217,7 +1219,7 @@ export const AdminDashboard: React.FC = () => {
         )}
         unlinkedInvoiceCount={Number(ownershipOutstanding.summary.unlinkedInvoiceCount || 0)}
         printedDate={todayKey}
-        societyName={societySettings.societyName || t.apartmentName}
+        societyName={societySettings.societyName || translations.en.appName}
         societyAddress={societySettings.societyAddress}
         societyRegistrationNo={societySettings.societyRegistrationNo}
       />

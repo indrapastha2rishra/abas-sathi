@@ -9,6 +9,7 @@ import { isActiveAuthenticatedProfile, normalizeAuthRole } from './utils/authVal
 import { clearAllUserDataCaches } from './utils/localDataCache';
 import { Login } from './components/auth/Login';
 import { AppProvider, useApp } from './context/AppContext';
+import { tx, translateRole, type Language } from './utils/i18n';
 import { Header } from './components/common/Header';
 import { Sidebar } from './components/common/Sidebar';
 import { MobileBottomNav } from './components/common/MobileBottomNav';
@@ -69,12 +70,12 @@ class ViewErrorBoundary extends React.Component<
 }
 
 const MainLayout: React.FC = () => {
-  const { activeTab, activeRole, canAccessTab, isResidentMode, actualRole, permissionsReady } = useApp();
+  const { activeTab, activeRole, canAccessTab, isResidentMode, actualRole, permissionsReady, language } = useApp();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const renderContent = () => {
-    if (!permissionsReady) return <div className="min-h-[45vh] flex items-center justify-center"><div className="rounded-2xl bg-white border border-[#E8E1D4] p-6 text-center shadow-sm"><div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-4 border-[#E8E1D4] border-t-[#536B4D]"/><p className="text-sm font-semibold text-[#29352D]">Loading dashboard & permissions…</p><p className="mt-1 text-xs text-slate-500">Please wait while your society data is verified.</p></div></div>;
-    if (!canAccessTab(activeTab)) return <div className="rounded-2xl border border-red-200 bg-white p-6 md:p-10 text-center space-y-2"><h2 className="text-lg font-bold text-red-700">Access Denied</h2><p className="text-sm text-slate-600">Role_Permission configuration does not allow viewing this module. Missing permission defaults to DENY.</p><button onClick={()=>window.location.replace(window.location.pathname)} className="mt-3 px-4 py-2 rounded-lg bg-[#536B4D] text-white text-sm font-semibold">Return to Dashboard</button></div>;
+    if (!permissionsReady) return <div className="min-h-[45vh] flex items-center justify-center"><div className="rounded-2xl bg-white border border-[#E8E1D4] p-6 text-center shadow-sm"><div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-4 border-[#E8E1D4] border-t-[#536B4D]"/><p className="text-sm font-semibold text-[#29352D]">{tx(language, 'Loading dashboard & permissions…', 'ড্যাশবোর্ড ও অনুমতি লোড হচ্ছে…')}</p><p className="mt-1 text-xs text-slate-500">{tx(language, 'Please wait while your society data is verified.', 'অনুগ্রহ করে অপেক্ষা করুন, সোসাইটির তথ্য যাচাই হচ্ছে।')}</p></div></div>;
+    if (!canAccessTab(activeTab)) return <div className="rounded-2xl border border-red-200 bg-white p-6 md:p-10 text-center space-y-2"><h2 className="text-lg font-bold text-red-700">{tx(language, 'Access Denied', 'প্রবেশাধিকার সংরক্ষিত')}</h2><p className="text-sm text-slate-600">{tx(language, 'Role_Permission configuration does not allow viewing this module. Missing permission defaults to DENY.', 'বর্তমান Role_Permission সেটিংস অনুযায়ী এই মডিউলটি দেখার অনুমতি নেই।')}</p><button onClick={()=>window.location.replace(window.location.pathname)} className="mt-3 px-4 py-2 rounded-lg bg-[#536B4D] text-white text-sm font-semibold">{tx(language, 'Return to Dashboard', 'ড্যাশবোর্ডে ফিরে যান')}</button></div>;
     if (activeTab === 'profile') return <ProfileView />;
     if (activeTab === 'settings_users') return <AdminUsersView />;
     // 1. Dashboard (Role-specific)
@@ -191,7 +192,7 @@ const MainLayout: React.FC = () => {
 
         {/* Main Content Area */}
         <main className="flex-1 p-4 md:p-6 lg:p-8 max-w-7xl mx-auto w-full pb-20 md:pb-8 overflow-x-hidden">
-          {isResidentMode && <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-xs font-semibold text-blue-800 no-print">Resident Preview Mode — actual role remains {actualRole}; resident-scoped view is active.</div>}
+          {isResidentMode && <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-xs font-semibold text-blue-800 no-print">{tx(language, `Resident Preview Mode — actual role remains ${actualRole}; resident-scoped view is active.`, `বাসিন্দা প্রিভিউ মোড — আপনার মূল ভূমিকা ${translateRole(actualRole, language)}; বাসিন্দা-ভিত্তিক দৃশ্য সক্রিয় আছে।`)}</div>}
           <ViewErrorBoundary resetKey={`${activeTab}:${activeRole}`}>{renderContent()}</ViewErrorBoundary>
         </main>
       </div>
@@ -335,6 +336,10 @@ export default function App() {
     );
   }
 
+  const gateLang: Language = (() => {
+    try { return localStorage.getItem('abasSathiLanguage') === 'bn' ? 'bn' : 'en'; } catch { return 'en'; }
+  })();
+
   if (!session) return <Login onLogin={(newSession) => { setSession(newSession); setSessionCheck('verified'); }} />;
 
   return (
@@ -345,14 +350,14 @@ export default function App() {
       <>
         {sessionCheck === 'checking' && (
           <div className="w-full px-3 py-1.5 bg-emerald-50 text-emerald-800 text-xs font-medium text-center" role="status" aria-live="polite">
-            Session restored — verifying in background. App is opening.
+            {tx(gateLang, 'Session restored — verifying in background. App is opening.', 'সেশন পুনরুদ্ধার হয়েছে — ব্যাকগ্রাউন্ডে যাচাই চলছে। অ্যাপ খুলছে।')}
           </div>
         )}
         {sessionCheck === 'offline' && (
           <div className="w-full px-3 py-2 bg-amber-50 text-amber-900 text-xs font-medium text-center" role="status" aria-live="polite">
-            Offline / server unavailable. App shell is open; live data and any changes require connection.
-            <button className="ml-2 underline font-semibold" onClick={() => void validateSavedSession()}>Retry</button>
-            <button className="ml-2 underline font-semibold" onClick={() => void signOutFromGate()}>Sign out</button>
+            {tx(gateLang, 'Offline / server unavailable. App shell is open; live data and any changes require connection.', 'অফলাইন বা সার্ভার অনুপলব্ধ। লাইভ তথ্য ও পরিবর্তনের জন্য ইন্টারনেট সংযোগ প্রয়োজন।')}
+            <button className="ml-2 underline font-semibold" onClick={() => void validateSavedSession()}>{tx(gateLang, 'Retry', 'পুনরায় চেষ্টা')}</button>
+            <button className="ml-2 underline font-semibold" onClick={() => void signOutFromGate()}>{tx(gateLang, 'Sign out', 'লগ আউট')}</button>
           </div>
         )}
         <MainLayout />

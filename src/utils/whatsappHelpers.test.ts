@@ -239,5 +239,28 @@ test('validateIndianMobileNumber, Electricity invoice message, and prepareBulkWh
   assert.equal(bulk[0].status, 'Pending');
   assert.equal(bulk[1].selected, false);
   assert.equal(bulk[1].phoneValid, false);
+
+  const roundedMsg = buildInvoiceWhatsAppMessage({
+    invoice: {
+      InvoiceID: 'INV-R1',
+      Invoice_Number: 'SO001/MNT/26-27/0077',
+      Flat_Number: 'C-303',
+      Owner_Name: 'Test Owner',
+      Purpose: 'Maintenance',
+      Billing_Date: '2026-05-01',
+      Bill_Period_From: '2026-05-01',
+      Bill_Period_To: '2026-05-31',
+      Due_Date: '2026-05-15',
+      Charge_Amount: 1250.75,
+      Discount_Amount: -0.25,
+      Net_Charge_Amount: 1251,
+      Paid_Amount: 0,
+      Outstanding_Amount: 1251,
+    },
+    societyName: 'ABAS SATHI',
+  });
+  assert.match(roundedMsg, /Discount: \+₹0\.25/);
+  assert.match(roundedMsg, /Net Invoice Amount: \*₹1,251\.00\*/);
 });
+
 

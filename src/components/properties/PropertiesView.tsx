@@ -19,6 +19,8 @@ import {
   Home,
 } from 'lucide-react';
 
+import { tx, translateStatus } from '../../utils/i18n';
+
 type PropertySubTab = 'all' | 'owners' | 'history' | 'tenants';
 
 const resolvePropertySubTab = (subtab?: string): PropertySubTab => {
@@ -57,7 +59,7 @@ const formatAreaFromDatabase = (value: unknown): string => {
 
 
 export const PropertiesView: React.FC<{ subtab?: string }> = ({ subtab = 'properties_all' }) => {
-  const { properties, owners, ownerships, tenants, setActiveTab, canAccessTab, t } = useApp();
+  const { properties, owners, ownerships, tenants, setActiveTab, canAccessTab, language, t } = useApp();
 
   const [activeSubTab, setActiveSubTab] = useState<PropertySubTab>(() => resolvePropertySubTab(subtab));
 
@@ -137,10 +139,14 @@ export const PropertiesView: React.FC<{ subtab?: string }> = ({ subtab = 'proper
         <div>
           <h1 className="text-xl font-bold tracking-tight text-[#29352D] flex items-center gap-2">
             <Building2 className="h-5 w-5 text-[#536B4D]" />
-            {t.navPropertiesResidents} / সম্পত্তি ও বাসিন্দা
+            {t.navPropertiesResidents}
           </h1>
           <p className="text-xs text-gray-500">
-            Property records, owner details and ownership history
+            {tx(
+              language,
+              'Property records, owner details and ownership history',
+              'সম্পত্তির নথি, মালিকদের বিবরণ এবং মালিকানার ইতিহাস'
+            )}
           </p>
         </div>
 
@@ -154,7 +160,7 @@ export const PropertiesView: React.FC<{ subtab?: string }> = ({ subtab = 'proper
                 : 'text-[#29352D]/70 hover:text-[#29352D]'
             }`}
           >
-            All Flats ({properties.length})
+            {tx(language, 'All Flats', 'সমস্ত ফ্ল্যাট')} ({properties.length})
           </button>
           <button
             onClick={() => handleSelectSubTab('owners')}
@@ -164,7 +170,7 @@ export const PropertiesView: React.FC<{ subtab?: string }> = ({ subtab = 'proper
                 : 'text-[#29352D]/70 hover:text-[#29352D]'
             }`}
           >
-            Owners ({owners.length})
+            {tx(language, 'Owners', 'মালিকবৃন্দ')} ({owners.length})
           </button>
           <button
             onClick={() => handleSelectSubTab('history')}
@@ -174,7 +180,7 @@ export const PropertiesView: React.FC<{ subtab?: string }> = ({ subtab = 'proper
                 : 'text-[#29352D]/70 hover:text-[#29352D]'
             }`}
           >
-            Ownership History ({ownerships.length})
+            {t.navOwnershipHistory} ({ownerships.length})
           </button>
           <button
             onClick={() => handleSelectSubTab('tenants')}
@@ -184,7 +190,7 @@ export const PropertiesView: React.FC<{ subtab?: string }> = ({ subtab = 'proper
                 : 'text-[#29352D]/70 hover:text-[#29352D]'
             }`}
           >
-            Tenants ({tenants.length})
+            {tx(language, 'Tenants', 'ভাড়াটিয়া')} ({tenants.length})
           </button>
         </div>
       </div>
@@ -195,7 +201,7 @@ export const PropertiesView: React.FC<{ subtab?: string }> = ({ subtab = 'proper
           <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
           <input
             type="text"
-            placeholder="Search flat no, owner, phone..."
+            placeholder={tx(language, 'Search flat no, owner, phone...', 'ফ্ল্যাট নং, মালিক বা মোবাইল নম্বর খুঁজুন...')}
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] pl-9 pr-3 py-2 text-xs text-[#29352D] focus:border-[#536B4D] focus:outline-hidden"
@@ -209,7 +215,7 @@ export const PropertiesView: React.FC<{ subtab?: string }> = ({ subtab = 'proper
               onChange={(e) => setTowerFilter(e.target.value)}
               className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-medium text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
             >
-              <option value="All">All Towers</option>
+              <option value="All">{tx(language, 'All Towers', 'সকল টাওয়ার')}</option>
               {towerOptions.map((tower) => (
                 <option key={tower} value={tower}>{tower}</option>
               ))}
@@ -220,10 +226,10 @@ export const PropertiesView: React.FC<{ subtab?: string }> = ({ subtab = 'proper
               onChange={(e) => setOccupancyFilter(e.target.value)}
               className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-medium text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
             >
-              <option value="All">All Occupancy</option>
-              <option value="Self Occupied">Self Occupied</option>
-              <option value="Tenant Occupied">Tenant Occupied</option>
-              <option value="Vacant">Vacant</option>
+              <option value="All">{tx(language, 'All Occupancy', 'সকল বসবাস অবস্থা')}</option>
+              <option value="Self Occupied">{translateStatus('Self Occupied', language)}</option>
+              <option value="Tenant Occupied">{translateStatus('Tenant Occupied', language)}</option>
+              <option value="Vacant">{translateStatus('Vacant', language)}</option>
             </select>
           </div>
         )}
@@ -236,17 +242,17 @@ export const PropertiesView: React.FC<{ subtab?: string }> = ({ subtab = 'proper
             <table className="w-full text-left text-xs">
               <thead className="bg-[#536B4D] text-white">
                 <tr>
-                  <th className="px-4 py-3 font-semibold">Property ID</th>
-                  <th className="px-4 py-3 font-semibold">Flat No</th>
-                  <th className="px-4 py-3 font-semibold">Tower / Block</th>
-                  <th className="px-4 py-3 font-semibold">Floor</th>
-                  <th className="px-4 py-3 font-semibold">Type</th>
-                  <th className="px-4 py-3 font-semibold text-right">Carpet Area</th>
-                  <th className="px-4 py-3 font-semibold text-right">Allocated Common Area</th>
-                  <th className="px-4 py-3 font-semibold text-right">Structural Area</th>
-                  <th className="px-4 py-3 font-semibold text-right">Super Built-up Area</th>
-                  <th className="px-4 py-3 font-semibold text-center">Occupancy Status</th>
-                  <th className="px-4 py-3 font-semibold text-center">Status</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Property ID', 'সম্পত্তি আইডি')}</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Flat No', 'ফ্ল্যাট নং')}</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Tower / Block', 'টাওয়ার / ব্লক')}</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Floor', 'তলা')}</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Type', 'ধরন')}</th>
+                  <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Carpet Area', 'কার্পেট এরিয়া')}</th>
+                  <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Allocated Common Area', 'বরাদ্দ সাধারণ এরিয়া')}</th>
+                  <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Structural Area', 'স্ট্রাকচারাল এরিয়া')}</th>
+                  <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Super Built-up Area', 'সুপার বিল্ট-আপ এরিয়া')}</th>
+                  <th className="px-4 py-3 font-semibold text-center">{tx(language, 'Occupancy Status', 'বসবাসের অবস্থা')}</th>
+                  <th className="px-4 py-3 font-semibold text-center">{tx(language, 'Status', 'অবস্থা')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E8E1D4]">
@@ -255,12 +261,12 @@ export const PropertiesView: React.FC<{ subtab?: string }> = ({ subtab = 'proper
                     <td className="px-4 py-3 font-mono font-medium text-gray-500">{prop.PropertyID}</td>
                     <td className="px-4 py-3 font-bold text-[#29352D] text-sm">{prop.Flat_No}</td>
                     <td className="px-4 py-3 font-medium text-[#536B4D]">{prop.Block_Tower}</td>
-                    <td className="px-4 py-3">Floor {prop.Floor_No}</td>
+                    <td className="px-4 py-3">{tx(language, 'Floor', 'তলা')} {prop.Floor_No}</td>
                     <td className="px-4 py-3 font-semibold">{prop.Property_Type}</td>
-                    <td className="px-4 py-3 text-right">{formatAreaFromDatabase(prop.Carpet_Area)} sq.ft</td>
-                    <td className="px-4 py-3 text-right">{formatAreaFromDatabase(prop.Allocated_Common_Area)} sq.ft</td>
-                    <td className="px-4 py-3 text-right">{formatAreaFromDatabase(prop.Structural_Area)} sq.ft</td>
-                    <td className="px-4 py-3 text-right font-bold text-[#536B4D]">{formatAreaFromDatabase(prop.Super_Built_up_Area)} sq.ft</td>
+                    <td className="px-4 py-3 text-right">{formatAreaFromDatabase(prop.Carpet_Area)} {tx(language, 'sq.ft', 'বর্গফুট')}</td>
+                    <td className="px-4 py-3 text-right">{formatAreaFromDatabase(prop.Allocated_Common_Area)} {tx(language, 'sq.ft', 'বর্গফুট')}</td>
+                    <td className="px-4 py-3 text-right">{formatAreaFromDatabase(prop.Structural_Area)} {tx(language, 'sq.ft', 'বর্গফুট')}</td>
+                    <td className="px-4 py-3 text-right font-bold text-[#536B4D]">{formatAreaFromDatabase(prop.Super_Built_up_Area)} {tx(language, 'sq.ft', 'বর্গফুট')}</td>
                     <td className="px-4 py-3 text-center">
                       <span
                         className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
@@ -271,12 +277,12 @@ export const PropertiesView: React.FC<{ subtab?: string }> = ({ subtab = 'proper
                             : 'bg-neutral-100 text-neutral-700'
                         }`}
                       >
-                        {prop.Occupancy_Status}
+                        {translateStatus(prop.Occupancy_Status, language)}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-center">
                       <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-green-50 text-green-700">
-                        {prop.Property_Status}
+                        {translateStatus(prop.Property_Status, language)}
                       </span>
                     </td>
                   </tr>
@@ -285,8 +291,14 @@ export const PropertiesView: React.FC<{ subtab?: string }> = ({ subtab = 'proper
             </table>
           </div>
           <div className="p-4 border-t border-[#E8E1D4] text-xs text-gray-500 flex justify-between items-center">
-            <span>Showing {filteredProperties.length} of {properties.length} total properties</span>
-            <span className="font-semibold text-[#536B4D]">KMC Ward 93 Registered Records</span>
+            <span>
+              {tx(
+                language,
+                `Showing ${filteredProperties.length} of ${properties.length} total properties`,
+                `মোট ${properties.length}টির মধ্যে ${filteredProperties.length}টি ফ্ল্যাট দেখানো হচ্ছে`
+              )}
+            </span>
+            <span className="font-semibold text-[#536B4D]">{tx(language, 'KMC Ward 93 Registered Records', 'কেএমসি ওয়ার্ড ৯৩ নিবন্ধিত নথি')}</span>
           </div>
         </div>
       )}
@@ -298,12 +310,12 @@ export const PropertiesView: React.FC<{ subtab?: string }> = ({ subtab = 'proper
             <table className="w-full text-left text-xs">
               <thead className="bg-[#536B4D] text-white">
                 <tr>
-                  <th className="px-4 py-3 font-semibold">Owner ID</th>
-                  <th className="px-4 py-3 font-semibold">Owner Name</th>
-                  <th className="px-4 py-3 font-semibold">Mobile Number</th>
-                  <th className="px-4 py-3 font-semibold">Email ID</th>
-                  <th className="px-4 py-3 font-semibold">Emergency Contact</th>
-                  <th className="px-4 py-3 font-semibold">Registered Address</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Owner ID', 'মালিক আইডি')}</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Owner Name', 'মালিকের নাম')}</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Mobile Number', 'মোবাইল নম্বর')}</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Email ID', 'ইমেইল আইডি')}</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Emergency Contact', 'জরুরি যোগাযোগ')}</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Registered Address', 'নিবন্ধিত ঠিকানা')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E8E1D4]">
@@ -330,21 +342,21 @@ export const PropertiesView: React.FC<{ subtab?: string }> = ({ subtab = 'proper
             <table className="w-full text-left text-xs">
               <thead className="bg-[#536B4D] text-white">
                 <tr>
-                  <th className="px-4 py-3 font-semibold">Ownership ID</th>
-                  <th className="px-4 py-3 font-semibold">Owner Name</th>
-                  <th className="px-4 py-3 font-semibold">Flat No.</th>
-                  <th className="px-4 py-3 font-semibold">Floor No.</th>
-                  <th className="px-4 py-3 font-semibold">Property Type</th>
-                  <th className="px-4 py-3 font-semibold text-right">Carpet Area</th>
-                  <th className="px-4 py-3 font-semibold text-right">Allocated Common Area</th>
-                  <th className="px-4 py-3 font-semibold text-right">Structural Area</th>
-                  <th className="px-4 py-3 font-semibold text-right">Super Built-up Area</th>
-                  <th className="px-4 py-3 font-semibold">Deed Number</th>
-                  <th className="px-4 py-3 font-semibold">KMC Assessee No</th>
-                  <th className="px-4 py-3 font-semibold">KMC Holding No</th>
-                  <th className="px-4 py-3 font-semibold">Khatian / JL</th>
-                  <th className="px-4 py-3 font-semibold text-center">Share</th>
-                  <th className="px-4 py-3 font-semibold text-center">Status</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Ownership ID', 'মালিকানা আইডি')}</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Owner Name', 'মালিকের নাম')}</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Flat No.', 'ফ্ল্যাট নং')}</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Floor No.', 'তলা')}</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Property Type', 'ধরন')}</th>
+                  <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Carpet Area', 'কার্পেট এরিয়া')}</th>
+                  <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Allocated Common Area', 'বরাদ্দ সাধারণ এরিয়া')}</th>
+                  <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Structural Area', 'স্ট্রাকচারাল এরিয়া')}</th>
+                  <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Super Built-up Area', 'সুপার বিল্ট-আপ এরিয়া')}</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Deed Number', 'দলিল নম্বর')}</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'KMC Assessee No', 'কেএমসি অ্যাসেসি নং')}</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'KMC Holding No', 'কেএমসি হোল্ডিং নং')}</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Khatian / JL', 'খতিয়ান / জেএল')}</th>
+                  <th className="px-4 py-3 font-semibold text-center">{tx(language, 'Share', 'অংশ')}</th>
+                  <th className="px-4 py-3 font-semibold text-center">{tx(language, 'Status', 'অবস্থা')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E8E1D4]">
@@ -367,7 +379,7 @@ export const PropertiesView: React.FC<{ subtab?: string }> = ({ subtab = 'proper
                       <td className="px-4 py-3 font-mono">{osh.Municipality_Holding_No || '—'}</td>
                       <td className="px-4 py-3 font-mono">{osh.Khatian || '—'} (JL: {osh.JL_No || '—'})</td>
                       <td className="px-4 py-3 text-center font-bold">{osh.Ownership_Share}%</td>
-                      <td className="px-4 py-3 text-center"><span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">{osh.Ownership_Status}</span></td>
+                      <td className="px-4 py-3 text-center"><span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">{translateStatus(osh.Ownership_Status, language)}</span></td>
                     </tr>
                   );
                 })}
@@ -384,13 +396,13 @@ export const PropertiesView: React.FC<{ subtab?: string }> = ({ subtab = 'proper
             <table className="w-full text-left text-xs">
               <thead className="bg-[#536B4D] text-white">
                 <tr>
-                  <th className="px-4 py-3 font-semibold">Tenant ID</th>
-                  <th className="px-4 py-3 font-semibold">Property ID</th>
-                  <th className="px-4 py-3 font-semibold">Tenant Name</th>
-                  <th className="px-4 py-3 font-semibold">Contact Mobile</th>
-                  <th className="px-4 py-3 font-semibold">Lease Period</th>
-                  <th className="px-4 py-3 font-semibold">Agreement Document</th>
-                  <th className="px-4 py-3 font-semibold text-center">Status</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Tenant ID', 'ভাড়াটিয়া আইডি')}</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Property ID', 'সম্পত্তি আইডি')}</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Tenant Name', 'ভাড়াটিয়ার নাম')}</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Contact Mobile', 'মোবাইল নম্বর')}</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Lease Period', 'চুক্তির মেয়াদ')}</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Agreement Document', 'চুক্তিপত্রের নথি')}</th>
+                  <th className="px-4 py-3 font-semibold text-center">{tx(language, 'Status', 'অবস্থা')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E8E1D4]">
@@ -401,14 +413,14 @@ export const PropertiesView: React.FC<{ subtab?: string }> = ({ subtab = 'proper
                     <td className="px-4 py-3 font-bold text-[#29352D] text-sm">{ten.Tenant_Name}</td>
                     <td className="px-4 py-3 font-mono">{ten.Mobile_No}</td>
                     <td className="px-4 py-3 text-gray-600">
-                      {formatDateDisplay(ten.Occupancy_Start_Date) || '—'} to {formatDateDisplay(ten.Occupancy_End_Date) || 'Ongoing'}
+                      {formatDateDisplay(ten.Occupancy_Start_Date) || '—'} {tx(language, 'to', 'থেকে')} {formatDateDisplay(ten.Occupancy_End_Date) || tx(language, 'Ongoing', 'চলমান')}
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-[#536B4D] underline">
                       {ten.Tenant_Document}
                     </td>
                     <td className="px-4 py-3 text-center">
                       <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800">
-                        {ten.Status}
+                        {translateStatus(ten.Status, language)}
                       </span>
                     </td>
                   </tr>

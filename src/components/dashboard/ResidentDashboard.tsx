@@ -8,6 +8,7 @@ import { formatDateDisplay } from '../../utils/dateFormat';
 import { summarizeResidentPortalData } from '../../utils/residentPortalHelpers';
 import { linkPaymentHistoryWithAllocations } from '../../utils/paymentHistoryLinker';
 import { useApp } from '../../context/AppContext';
+import { tx, translateStatus } from '../../utils/i18n';
 import {
   Home,
   Receipt,
@@ -47,6 +48,7 @@ export const ResidentDashboard: React.FC = () => {
     isDashboardLoading,
     dataLoadError,
     t,
+    language,
     setActiveTab,
     hasPermission,
     setPreviewInvoice,
@@ -130,7 +132,9 @@ export const ResidentDashboard: React.FC = () => {
     [summary.sortedReceipts, summary.myAllocations, summary.billMetrics, residentProperty, owners, ownerships]
   );
 
-  const nextDueDate = summary.nextDueDate ? formatDateDisplay(summary.nextDueDate, 'None Pending') : 'None Pending';
+  const nextDueDate = summary.nextDueDate
+    ? formatDateDisplay(summary.nextDueDate, tx(language, 'None Pending', 'বকেয়া নেই'))
+    : tx(language, 'None Pending', 'বকেয়া নেই');
   const recentBills = summary.billMetrics.slice(0, 4);
   const recentReceipts = linkedPaymentHistory.entries.slice(0, 4);
   const recentRequests = summary.sortedRequests.slice(0, 2);
@@ -203,7 +207,7 @@ export const ResidentDashboard: React.FC = () => {
       a.click();
       URL.revokeObjectURL(url);
     } catch (err: any) {
-      setNoticeError(err?.message || 'Unable to download attachment.');
+      setNoticeError(err?.message || tx(language, 'Unable to download attachment.', 'সংযুক্ত ফাইল ডাউনলোড করা যায়নি।'));
     }
   };
 
@@ -214,15 +218,19 @@ export const ResidentDashboard: React.FC = () => {
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#C97958] text-white">
-              Resident Portal / বাসিন্দা কর্নার
+              {tx(language, 'Resident Portal', 'বাসিন্দা কর্নার')}
             </span>
             {myProperty ? (
               <span className="text-xs text-white/90 font-medium">
-                Flat {myProperty.Flat_No} ({myProperty.Block_Tower || 'Main Block'})
+                {tx(language, 'Flat', 'ফ্ল্যাট')} {myProperty.Flat_No} ({myProperty.Block_Tower || tx(language, 'Main Block', 'মূল ব্লক')})
               </span>
             ) : (
               <span className="text-xs text-amber-200 font-medium">
-                {dataLoadError ? 'Action Required' : isDashboardLoading ? 'Loading flat…' : 'Flat linkage pending'}
+                {dataLoadError
+                  ? tx(language, 'Action Required', 'পদক্ষেপ প্রয়োজন')
+                  : isDashboardLoading
+                    ? tx(language, 'Loading flat…', 'ফ্ল্যাটের তথ্য লোড হচ্ছে…')
+                    : tx(language, 'Flat linkage pending', 'ফ্ল্যাট সংযোগ বাকি')}
               </span>
             )}
             <button
@@ -232,39 +240,39 @@ export const ResidentDashboard: React.FC = () => {
               className="inline-flex items-center gap-1 rounded-full bg-white/15 hover:bg-white/25 px-2.5 py-0.5 text-[11px] font-semibold text-white transition-colors cursor-pointer disabled:opacity-60"
             >
               <RefreshCw className={`h-3 w-3 ${isRefreshingData ? 'animate-spin' : ''}`} />
-              <span>{isRefreshingData ? 'Syncing…' : 'Sync Sheet'}</span>
+              <span>{isRefreshingData ? tx(language, 'Syncing…', 'সিঙ্ক হচ্ছে…') : tx(language, 'Sync Sheet', 'সিঙ্ক করুন')}</span>
             </button>
           </div>
           <h1 className="mt-2 text-2xl font-bold tracking-tight">
-            Welcome, {currentUser.Full_Name || summary.currentOwner?.Owner_Name || 'Resident'}
+            {tx(language, 'Welcome,', 'স্বাগতম,')} {currentUser.Full_Name || summary.currentOwner?.Owner_Name || t.roleResident}
           </h1>
           <p className="text-xs text-white/80">
             {t.apartmentName}
-            {myProperty ? ` • ${myProperty.Block_Tower || 'Block'}, Floor ${myProperty.Floor_No ?? '—'}` : ''}
-            {summary.currentOwnership?.Ownership_ID ? ` • Ownership: ${summary.currentOwnership.Ownership_ID}` : ''}
+            {myProperty ? ` • ${myProperty.Block_Tower || tx(language, 'Block', 'ব্লক')}, ${tx(language, 'Floor', 'তলা')} ${myProperty.Floor_No ?? '—'}` : ''}
+            {summary.currentOwnership?.Ownership_ID ? ` • ${tx(language, 'Ownership', 'মালিকানা')}: ${summary.currentOwnership.Ownership_ID}` : ''}
           </p>
         </div>
 
         {/* 1) My Outstanding Dues Quick Action Card */}
         <div className="rounded-xl bg-white/10 p-4 backdrop-blur-xs border border-white/20 flex flex-col sm:flex-row sm:items-center justify-between gap-5 min-w-[280px]">
           <div className="space-y-1">
-            <span className="text-[11px] uppercase tracking-wider text-white/75 block">My Outstanding Dues</span>
+            <span className="text-[11px] uppercase tracking-wider text-white/75 block">{tx(language, 'My Outstanding Dues', 'আমার মোট বকেয়া')}</span>
             <span className="text-2xl font-bold text-white block">
               {dataLoadError && !myProperty ? '—' : money(summary.totalOutstanding)}
             </span>
             <span className="block text-[11px] text-amber-200">
-              Next Due: {dataLoadError && !myProperty ? 'Unavailable' : nextDueDate}
-              {!dataLoadError && summary.unpaidOrPartialCount > 0 ? ` (${summary.unpaidOrPartialCount} bill${summary.unpaidOrPartialCount > 1 ? 's' : ''})` : ''}
+              {tx(language, 'Next Due:', 'পরবর্তী শেষ তারিখ:')} {dataLoadError && !myProperty ? tx(language, 'Unavailable', 'পাওয়া যায়নি') : nextDueDate}
+              {!dataLoadError && summary.unpaidOrPartialCount > 0 ? ` (${summary.unpaidOrPartialCount} ${tx(language, summary.unpaidOrPartialCount > 1 ? 'bills' : 'bill', 'টি বিল')})` : ''}
             </span>
             <div className="flex flex-wrap gap-2 pt-0.5 text-[10px]">
               {summary.pendingVerificationCount > 0 && (
                 <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-amber-100 border border-amber-300/30">
-                  Pending Verification: {money(summary.pendingVerificationAmount)}
+                  {t.statusPendingVerification}: {money(summary.pendingVerificationAmount)}
                 </span>
               )}
               {summary.advanceCreditTotal > 0 && (
                 <span className="rounded-full bg-emerald-400/20 px-2 py-0.5 text-emerald-100 border border-emerald-300/30">
-                  Advance Credit: {money(summary.advanceCreditTotal)}
+                  {tx(language, 'Advance Credit:', 'অগ্রিম জমা:')} {money(summary.advanceCreditTotal)}
                 </span>
               )}
             </div>
@@ -275,7 +283,7 @@ export const ResidentDashboard: React.FC = () => {
               className="flex items-center justify-center gap-2 rounded-xl bg-[#C97958] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#A95D3E] shadow-sm transition-all cursor-pointer shrink-0"
             >
               <CreditCard className="h-4 w-4" />
-              <span>Pay Now</span>
+              <span>{t.navPayNow}</span>
             </button>
           )}
         </div>
@@ -291,7 +299,7 @@ export const ResidentDashboard: React.FC = () => {
             <div>
               <p className="text-sm font-bold">{dataLoadError}</p>
               <p className="text-xs text-red-700 mt-0.5">
-                Please contact your Society Admin if your flat or ownership mapping needs attention, or retry syncing.
+                {tx(language, 'Please contact your Society Admin if your flat or ownership mapping needs attention, or retry syncing.', 'আপনার ফ্ল্যাট বা মালিকানা সংযোগের প্রয়োজন হলে সোসাইটি অ্যাডমিনের সাথে যোগাযোগ করুন অথবা পুনরায় সিঙ্ক করুন।')}
               </p>
             </div>
           </div>
@@ -302,7 +310,7 @@ export const ResidentDashboard: React.FC = () => {
             className="inline-flex items-center gap-1.5 rounded-xl bg-red-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-red-800 cursor-pointer shrink-0 self-start sm:self-auto"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingData ? 'animate-spin' : ''}`} />
-            <span>Retry</span>
+            <span>{tx(language, 'Retry', 'পুনরায় চেষ্টা')}</span>
           </button>
         </div>
       )}
@@ -313,7 +321,7 @@ export const ResidentDashboard: React.FC = () => {
           className="rounded-2xl border border-[#E8E1D4] bg-white px-5 py-4 text-xs font-semibold text-[#536B4D] flex items-center gap-2.5"
         >
           <Loader2 className="h-4 w-4 animate-spin shrink-0" />
-          <span>Loading your flat details, bills, payment records, and notices…</span>
+          <span>{tx(language, 'Loading your flat details, bills, payment records, and notices…', 'আপনার ফ্ল্যাটের বিবরণ, বিল, পেমেন্ট এবং নোটিশ লোড হচ্ছে…')}</span>
         </div>
       )}
 
@@ -326,50 +334,50 @@ export const ResidentDashboard: React.FC = () => {
               <div className="flex items-center justify-between border-b border-[#E8E1D4] pb-3 mb-3">
                 <span className="text-xs font-bold uppercase tracking-wider text-[#536B4D] flex items-center gap-1.5">
                   <Home className="h-4 w-4" />
-                  Flat Information
+                  {tx(language, 'Flat Information', 'ফ্ল্যাটের তথ্য')}
                 </span>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                  {myProperty?.Occupancy_Status || 'Not Linked'}
+                  {myProperty?.Occupancy_Status ? translateStatus(myProperty.Occupancy_Status, language) : tx(language, 'Not Linked', 'সংযুক্ত নয়')}
                 </span>
               </div>
               {myProperty ? (
                 <div className="space-y-2 text-xs">
                   <div className="flex justify-between py-1 border-b border-[#E8E1D4]/50">
-                    <span className="text-[#29352D]/70">Flat / Floor:</span>
+                    <span className="text-[#29352D]/70">{tx(language, 'Flat / Floor:', 'ফ্ল্যাট / তলা:')}</span>
                     <span className="font-bold text-[#29352D]">
-                      {myProperty.Flat_No} ({myProperty.Block_Tower}) · Floor {myProperty.Floor_No}
+                      {myProperty.Flat_No} ({myProperty.Block_Tower}) · {tx(language, 'Floor', 'তলা')} {myProperty.Floor_No}
                     </span>
                   </div>
                   <div className="flex justify-between py-1 border-b border-[#E8E1D4]/50">
-                    <span className="text-[#29352D]/70">Registered Owner:</span>
+                    <span className="text-[#29352D]/70">{tx(language, 'Registered Owner:', 'নিবন্ধিত মালিক:')}</span>
                     <span className="font-semibold text-[#29352D]">{summary.currentOwner?.Owner_Name || currentUser.Full_Name || '—'}</span>
                   </div>
                   <div className="flex justify-between py-1 border-b border-[#E8E1D4]/50">
-                    <span className="text-[#29352D]/70">Unit Type:</span>
+                    <span className="text-[#29352D]/70">{tx(language, 'Unit Type:', 'ইউনিটের ধরন:')}</span>
                     <span className="font-semibold text-[#29352D]">{myProperty.Property_Type || '—'}</span>
                   </div>
                   <div className="flex justify-between py-1 border-b border-[#E8E1D4]/50">
-                    <span className="text-[#29352D]/70">Structural / Carpet Area:</span>
+                    <span className="text-[#29352D]/70">{tx(language, 'Structural / Carpet Area:', 'স্ট্রাকচারাল / কার্পেট এরিয়া:')}</span>
                     <span className="font-bold text-[#536B4D]">
                       {myProperty.Structural_Area ?? '—'} / {myProperty.Carpet_Area ?? '—'} Sq.Ft.
                     </span>
                   </div>
                   <div className="flex justify-between py-1">
-                    <span className="text-[#29352D]/70">Ownership / Property ID:</span>
+                    <span className="text-[#29352D]/70">{tx(language, 'Ownership / Property ID:', 'মালিকানা / প্রপার্টি আইডি:')}</span>
                     <span className="font-mono text-[11px] text-[#29352D]/80">
                       {summary.currentOwnership?.Ownership_ID || currentUser.Ownership_ID || '—'} · {myProperty.PropertyID}
                     </span>
                   </div>
                 </div>
               ) : (
-                <p className="text-xs text-gray-500 py-4 text-center">No flat profile linked to this account.</p>
+                <p className="text-xs text-gray-500 py-4 text-center">{tx(language, 'No flat profile linked to this account.', 'এই অ্যাকাউন্টের সাথে কোনো ফ্ল্যাট যুক্ত নেই।')}</p>
               )}
             </div>
             <button
               onClick={() => setActiveTab('resident_flat')}
               className="w-full mt-3 rounded-lg border border-[#E8E1D4] py-1.5 text-xs font-bold text-[#536B4D] hover:bg-[#F7F4EC] transition-colors cursor-pointer"
             >
-              View Flat, Utilities & Owner Details
+              {tx(language, 'View Flat, Utilities & Owner Details', 'ফ্ল্যাট, ইউটিলিটি ও মালিকানার বিস্তারিত দেখুন')}
             </button>
           </div>
         )}
@@ -381,39 +389,39 @@ export const ResidentDashboard: React.FC = () => {
               <div className="flex items-center justify-between border-b border-[#E8E1D4] pb-3 mb-3">
                 <span className="text-xs font-bold uppercase tracking-wider text-[#536B4D] flex items-center gap-1.5">
                   <Receipt className="h-4 w-4" />
-                  Billing Summary
+                  {tx(language, 'Billing Summary', 'বিলের সারসংক্ষেপ')}
                 </span>
                 <button
                   onClick={() => setActiveTab('resident_bills')}
                   className="text-xs font-bold text-[#536B4D] hover:underline cursor-pointer"
                 >
-                  All Bills
+                  {t.navAllBills}
                 </button>
               </div>
               <div className="space-y-2 text-xs">
                 <div className="flex justify-between py-1 border-b border-[#E8E1D4]/50">
-                  <span className="text-[#29352D]/70">Total Billed ({summary.billMetrics.length} Bills):</span>
+                  <span className="text-[#29352D]/70">{tx(language, 'Total Billed', 'মোট বিল')} ({summary.billMetrics.length}):</span>
                   <span className="font-bold text-[#29352D]">{money(summary.totalBilled)}</span>
                 </div>
                 <div className="flex justify-between py-1 border-b border-[#E8E1D4]/50">
-                  <span className="text-[#29352D]/70">Paid (Confirmed Allocations):</span>
+                  <span className="text-[#29352D]/70">{tx(language, 'Paid (Confirmed Allocations):', 'পরিশোধিত (সমন্বিত):')}</span>
                   <span className="font-semibold text-emerald-700">{money(summary.totalPaidAgainstBills)}</span>
                 </div>
                 <div className="flex justify-between py-1 border-b border-[#E8E1D4]/50">
-                  <span className="text-[#29352D]/70">Outstanding Balance:</span>
+                  <span className="text-[#29352D]/70">{tx(language, 'Outstanding Balance:', 'বকেয়া পরিমাণ:')}</span>
                   <span className="font-bold text-red-700">{money(summary.totalOutstanding)}</span>
                 </div>
                 <div className="flex justify-between py-1 border-b border-[#E8E1D4]/50">
-                  <span className="text-[#29352D]/70">Paid / Overdue Bills:</span>
+                  <span className="text-[#29352D]/70">{tx(language, 'Paid / Overdue Bills:', 'পরিশোধিত / মেয়াদোত্তীর্ণ বিল:')}</span>
                   <span className="font-semibold text-[#29352D]">
-                    <span className="text-emerald-700">{summary.paidBillCount} Paid</span> ·{' '}
+                    <span className="text-emerald-700">{summary.paidBillCount} {t.statusPaid}</span> ·{' '}
                     <span className={summary.overdueCount > 0 ? 'text-red-700 font-bold' : 'text-gray-500'}>
-                      {summary.overdueCount} Overdue
+                      {summary.overdueCount} {t.statusOverdue}
                     </span>
                   </span>
                 </div>
                 <div className="flex justify-between py-1">
-                  <span className="text-[#29352D]/70">Pending Verification Receipts:</span>
+                  <span className="text-[#29352D]/70">{tx(language, 'Pending Verification Receipts:', 'যাচাইয়ের অপেক্ষায় রসিদ:')}</span>
                   <span className="font-semibold text-amber-700">
                     {summary.pendingVerificationCount} ({money(summary.pendingVerificationAmount)})
                   </span>
@@ -424,7 +432,7 @@ export const ResidentDashboard: React.FC = () => {
               onClick={() => setActiveTab('resident_reports')}
               className="w-full mt-3 rounded-lg border border-[#E8E1D4] py-1.5 text-xs font-bold text-[#536B4D] hover:bg-[#F7F4EC] transition-colors cursor-pointer"
             >
-              Open Statement & My Reports
+              {tx(language, 'Open Statement & My Reports', 'হিসাব বিবরণী ও আমার রিপোর্ট দেখুন')}
             </button>
           </div>
         )}
@@ -436,23 +444,23 @@ export const ResidentDashboard: React.FC = () => {
               <div className="flex items-center justify-between border-b border-[#E8E1D4] pb-3 mb-3">
                 <span className="text-xs font-bold uppercase tracking-wider text-[#536B4D] flex items-center gap-1.5">
                   <Wrench className="h-4 w-4" />
-                  Service Requests
+                  {t.navActivityRequests}
                 </span>
                 <button
                   onClick={() => setActiveTab('resident_requests')}
                   className="text-xs font-bold text-[#536B4D] hover:underline cursor-pointer"
                 >
-                  View All ({summary.sortedRequests.length})
+                  {tx(language, 'View All', 'সব দেখুন')} ({summary.sortedRequests.length})
                 </button>
               </div>
               <div className="space-y-2 text-xs">
                 <div className="p-2.5 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4]">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-[#29352D]">Open Tickets: {summary.openReqCount}</span>
-                    <span className="text-[10px] text-gray-500">Total: {summary.sortedRequests.length}</span>
+                    <span className="text-[11px] font-bold text-[#29352D]">{tx(language, 'Open Tickets:', 'চলমান টিকিট:')} {summary.openReqCount}</span>
+                    <span className="text-[10px] text-gray-500">{tx(language, 'Total:', 'মোট:')} {summary.sortedRequests.length}</span>
                   </div>
                   <p className="text-[10px] text-gray-600 mt-0.5">
-                    {summary.pendingReqCount} pending · {summary.inProgressReqCount} in progress · {summary.completedReqCount} completed
+                    {summary.pendingReqCount} {t.statusPending} · {summary.inProgressReqCount} {t.statusInProgress} · {summary.completedReqCount} {t.statusCompleted}
                   </p>
                 </div>
 
@@ -477,13 +485,13 @@ export const ResidentDashboard: React.FC = () => {
                               : 'bg-red-100 text-red-800'
                           }`}
                         >
-                          {req.Request_Status}
+                          {translateStatus(req.Request_Status, language)}
                         </span>
                       </div>
                     ))}
                   </div>
                 ) : (
-                  <p className="text-[11px] text-gray-500 py-2">No service requests logged yet.</p>
+                  <p className="text-[11px] text-gray-500 py-2">{tx(language, 'No service requests logged yet.', 'এখনও কোনো সার্ভিস রিকোয়েস্ট জমা হয়নি।')}</p>
                 )}
               </div>
             </div>
@@ -491,7 +499,7 @@ export const ResidentDashboard: React.FC = () => {
               onClick={() => setActiveTab('resident_requests')}
               className="w-full mt-3 rounded-lg border border-[#536B4D] py-1.5 text-xs font-bold text-[#536B4D] hover:bg-[#536B4D] hover:text-white transition-colors cursor-pointer"
             >
-              + Raise / Track Service Request
+              {tx(language, '+ Raise / Track Service Request', '+ নতুন সার্ভিস রিকোয়েস্ট / ট্র্যাক করুন')}
             </button>
           </div>
         )}
@@ -505,13 +513,13 @@ export const ResidentDashboard: React.FC = () => {
             <div className="flex items-center justify-between border-b border-[#E8E1D4] pb-3 mb-4">
               <h3 className="text-sm font-bold text-[#29352D] flex items-center gap-2">
                 <Receipt className="h-4 w-4 text-[#536B4D]" />
-                Recent Bills / সাম্প্রতিক বিলসমূহ
+                {tx(language, 'Recent Bills', 'সাম্প্রতিক বিলসমূহ')}
               </h3>
               <button
                 onClick={() => setActiveTab('resident_bills')}
                 className="text-xs text-[#536B4D] font-bold hover:underline cursor-pointer"
               >
-                View All ({summary.billMetrics.length})
+                {tx(language, 'View All', 'সব দেখুন')} ({summary.billMetrics.length})
               </button>
             </div>
 
@@ -535,18 +543,18 @@ export const ResidentDashboard: React.FC = () => {
                             : 'bg-amber-100 text-amber-800'
                         }`}
                       >
-                        {inv.Invoice_Status}
+                        {translateStatus(inv.Invoice_Status, language)}
                       </span>
                     </div>
                     <p className="text-[11px] font-medium text-[#29352D]/80 mt-0.5 truncate">{inv.Purpose}</p>
                     <p className="text-[11px] text-gray-500 mt-0.5">
-                      Period: {formatDateDisplay(inv.Bill_Period_From, '—')} to {formatDateDisplay(inv.Bill_Period_To, '—')} · Due {formatDateDisplay(inv.Due_Date, '—')}
+                      {tx(language, 'Period:', 'সময়কাল:')} {formatDateDisplay(inv.Bill_Period_From, '—')} {tx(language, 'to', 'থেকে')} {formatDateDisplay(inv.Bill_Period_To, '—')} · {tx(language, 'Due', 'শেষ তারিখ')} {formatDateDisplay(inv.Due_Date, '—')}
                     </p>
                   </div>
                   <div className="text-right shrink-0">
                     <span className="font-bold text-sm text-[#29352D] block">₹{Number(inv.Net_Charge_Amount || 0).toFixed(2)}</span>
                     <span className="text-[10px] text-gray-500 block">
-                      Paid ₹{Number(inv.Paid_Amount || 0).toFixed(0)} · Due{' '}
+                      {t.statusPaid} ₹{Number(inv.Paid_Amount || 0).toFixed(0)} · {tx(language, 'Due', 'বকেয়া')}{' '}
                       <strong className={Number(inv.Outstanding_Amount || 0) > 0 ? 'text-red-700' : 'text-emerald-700'}>
                         ₹{Number(inv.Outstanding_Amount || 0).toFixed(0)}
                       </strong>
@@ -556,14 +564,14 @@ export const ResidentDashboard: React.FC = () => {
                         onClick={() => setPreviewInvoice(inv as any)}
                         className="text-[11px] font-semibold text-[#536B4D] hover:underline cursor-pointer"
                       >
-                        Download Bill
+                        {tx(language, 'Download Bill', 'বিল ডাউনলোড')}
                       </button>
                     </div>
                   </div>
                 </div>
               ))}
               {recentBills.length === 0 && (
-                <p className="text-xs text-gray-500 italic p-4 text-center">No bills found for your flat.</p>
+                <p className="text-xs text-gray-500 italic p-4 text-center">{tx(language, 'No bills found for your flat.', 'আপনার ফ্ল্যাটের জন্য কোনো বিল পাওয়া যায়নি।')}</p>
               )}
             </div>
           </div>
@@ -575,13 +583,13 @@ export const ResidentDashboard: React.FC = () => {
             <div className="flex items-center justify-between border-b border-[#E8E1D4] pb-3 mb-4">
               <h3 className="text-sm font-bold text-[#29352D] flex items-center gap-2">
                 <CheckCircle2 className="h-4 w-4 text-emerald-700" />
-                Payment History & Receipts / রসিদ
+                {tx(language, 'Payment History & Receipts', 'পেমেন্টের ইতিহাস ও রসিদ')}
               </h3>
               <button
                 onClick={() => setActiveTab('resident_history')}
                 className="text-xs text-[#536B4D] font-bold hover:underline cursor-pointer"
               >
-                All Receipts ({summary.sortedReceipts.length})
+                {tx(language, 'All Receipts', 'সমস্ত রসিদ')} ({summary.sortedReceipts.length})
               </button>
             </div>
 
@@ -605,11 +613,11 @@ export const ResidentDashboard: React.FC = () => {
                               : 'bg-amber-50 text-amber-800 border-amber-200'
                           }`}
                         >
-                          {entry.status}
+                          {translateStatus(entry.status, language)}
                         </span>
                       </div>
                       <p className="text-[11px] text-gray-500 mt-0.5">
-                        Date: {formatDateDisplay(entry.dateOfReceived, '—')} • via {entry.receivedMode}
+                        {tx(language, 'Date:', 'তারিখ:')} {formatDateDisplay(entry.dateOfReceived, '—')} • {entry.receivedMode}
                         {entry.receivedReference ? ` • ${entry.receivedReference}` : ''}
                       </p>
                       {entry.isConfirmed && entry.linkedAllocations.length > 0 && (
@@ -624,14 +632,14 @@ export const ResidentDashboard: React.FC = () => {
                           ))}
                           {entry.unallocatedAmount > 0 && (
                             <span className="rounded-md bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] text-amber-800">
-                              Advance: {money(entry.unallocatedAmount)}
+                              {tx(language, 'Advance:', 'অগ্রিম:')} {money(entry.unallocatedAmount)}
                             </span>
                           )}
                         </div>
                       )}
                       {entry.isConfirmed && entry.linkedAllocations.length === 0 && entry.unallocatedAmount > 0 && (
                         <p className="text-[10px] text-amber-700 mt-1">
-                          Unallocated Advance: {money(entry.unallocatedAmount)}
+                          {tx(language, 'Unallocated Advance:', 'অসমন্বিত অগ্রিম:')} {money(entry.unallocatedAmount)}
                         </p>
                       )}
                     </div>
@@ -645,12 +653,12 @@ export const ResidentDashboard: React.FC = () => {
                             onClick={() => setPreviewReceipt(rec)}
                             className="text-[11px] font-semibold text-[#536B4D] hover:underline cursor-pointer"
                           >
-                            View Receipt
+                            {tx(language, 'View Receipt', 'রসিদ দেখুন')}
                           </button>
                         ) : entry.isRejected ? (
-                          <span className="text-[11px] text-red-700">{entry.status}</span>
+                          <span className="text-[11px] text-red-700">{translateStatus(entry.status, language)}</span>
                         ) : (
-                          <span className="text-[11px] text-amber-700">Awaiting verification</span>
+                          <span className="text-[11px] text-amber-700">{tx(language, 'Awaiting verification', 'যাচাইয়ের অপেক্ষায়')}</span>
                         )}
                       </div>
                     </div>
@@ -658,7 +666,7 @@ export const ResidentDashboard: React.FC = () => {
                 );
               })}
               {recentReceipts.length === 0 && (
-                <p className="text-xs text-gray-500 italic p-4 text-center">No payment records found.</p>
+                <p className="text-xs text-gray-500 italic p-4 text-center">{tx(language, 'No payment records found.', 'কোনো পেমেন্ট রেকর্ড পাওয়া যায়নি।')}</p>
               )}
             </div>
           </div>
@@ -672,13 +680,13 @@ export const ResidentDashboard: React.FC = () => {
             <div className="flex items-center justify-between border-b border-[#E8E1D4] pb-3 mb-4">
               <h3 className="text-sm font-bold text-[#29352D] flex items-center gap-2">
                 <Calendar className="h-4 w-4 text-[#536B4D]" />
-                Active Notices / সক্রিয় নোটিশ
+                {tx(language, 'Active Notices', 'সক্রিয় নোটিশ')}
               </h3>
               <button
                 onClick={() => setActiveTab('resident_notices')}
                 className="text-xs text-[#536B4D] font-bold hover:underline cursor-pointer"
               >
-                View All ({summary.activeNotices.length})
+                {tx(language, 'View All', 'সব দেখুন')} ({summary.activeNotices.length})
               </button>
             </div>
 
@@ -691,7 +699,7 @@ export const ResidentDashboard: React.FC = () => {
 
             <div className="space-y-3">
               {summary.activeNotices.length === 0 && (
-                <p className="text-xs text-gray-500 py-4 text-center">No active notices at present.</p>
+                <p className="text-xs text-gray-500 py-4 text-center">{tx(language, 'No active notices at present.', 'বর্তমানে কোনো সক্রিয় নোটিশ নেই।')}</p>
               )}
               {summary.activeNotices.slice(0, 3).map((notice) => {
                 const attachmentRef = String((notice as any).Attachment_File_ID || notice.Attachment || '').trim();
@@ -716,8 +724,8 @@ export const ResidentDashboard: React.FC = () => {
                     <div className="flex justify-between items-center text-[10px] text-gray-500">
                       <span className="font-bold text-[#536B4D] uppercase">{notice.Notice_Category}</span>
                       <span>
-                        Published: {formatDateDisplay(notice.Publish_Date, '—')}
-                        {notice.Expiry_Date ? ` · Valid till ${formatDateDisplay(notice.Expiry_Date, '—')}` : ''}
+                        {tx(language, 'Published:', 'প্রকাশিত:')} {formatDateDisplay(notice.Publish_Date, '—')}
+                        {notice.Expiry_Date ? ` · ${tx(language, 'Valid till', 'মেয়াদ')} ${formatDateDisplay(notice.Expiry_Date, '—')}` : ''}
                       </span>
                     </div>
                     <h4 className="font-bold text-[#29352D] mt-1 group-hover:text-[#536B4D] transition-colors">
@@ -726,7 +734,7 @@ export const ResidentDashboard: React.FC = () => {
                     <p className="text-[#29352D]/80 mt-1 line-clamp-2">{notice.Notice_Description}</p>
                     <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[11px] font-semibold text-[#536B4D] group-hover:underline">
-                        Read full notice →
+                        {tx(language, 'Read full notice →', 'সম্পূর্ণ নোটিশ পড়ুন →')}
                       </span>
                       {attachmentRef && (
                         <button
@@ -738,7 +746,7 @@ export const ResidentDashboard: React.FC = () => {
                           className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#536B4D] hover:underline cursor-pointer"
                         >
                           <Download className="h-3 w-3" />
-                          <span>Download Circular</span>
+                          <span>{tx(language, 'Download Circular', 'বিজ্ঞপ্তি ডাউনলোড')}</span>
                         </button>
                       )}
                     </div>
@@ -754,17 +762,17 @@ export const ResidentDashboard: React.FC = () => {
             <div className="flex items-center justify-between border-b border-[#E8E1D4] pb-3 mb-4">
               <h3 className="text-sm font-bold text-[#29352D] flex items-center gap-2">
                 <ImageIcon className="h-4 w-4 text-[#536B4D]" />
-                Active Gallery / সক্রিয় গ্যালারি
+                {tx(language, 'Active Gallery', 'সক্রিয় গ্যালারি')}
               </h3>
               <button
                 onClick={() => setActiveTab('resident_notices')}
                 className="text-xs text-[#536B4D] font-bold hover:underline cursor-pointer"
               >
-                View Gallery ({summary.activeGalleryEvents.length})
+                {tx(language, 'View Gallery', 'গ্যালারি দেখুন')} ({summary.activeGalleryEvents.length})
               </button>
             </div>
             {summary.activeGalleryEvents.length === 0 ? (
-              <p className="text-xs text-gray-500 py-4 text-center">No active gallery events at present.</p>
+              <p className="text-xs text-gray-500 py-4 text-center">{tx(language, 'No active gallery events at present.', 'বর্তমানে কোনো সক্রিয় গ্যালারি ইভেন্ট নেই।')}</p>
             ) : (
               <div className="space-y-3">
                 {summary.activeGalleryEvents.slice(0, 3).map(({ event, photos }, idx) => {
@@ -787,14 +795,14 @@ export const ResidentDashboard: React.FC = () => {
                       ) : (
                         <div className="h-36 w-full bg-[#F7F4EC] flex items-center justify-center text-gray-400 text-xs">
                           <ImageIcon className="h-5 w-5 text-[#536B4D]/40 mr-1.5" />
-                          <span>{photos.length > 0 ? 'Loading photo…' : 'No photos attached'}</span>
+                          <span>{photos.length > 0 ? tx(language, 'Loading photo…', 'ছবি লোড হচ্ছে…') : tx(language, 'No photos attached', 'কোনো ছবি সংযুক্ত নেই')}</span>
                         </div>
                       )}
                       <div className="p-3 bg-[#F7F4EC]">
                         <p className="text-xs font-bold text-[#29352D]">{event.Event_Name}</p>
                         <p className="text-[10px] text-gray-500 mt-0.5">
                           {formatDateDisplay(event.Event_Date, '—')}
-                          {photos.length > 0 ? ` · ${photos.length} photo${photos.length > 1 ? 's' : ''}` : ''}
+                          {photos.length > 0 ? ` · ${photos.length} ${tx(language, photos.length > 1 ? 'photos' : 'photo', 'টি ছবি')}` : ''}
                         </p>
                       </div>
                     </div>

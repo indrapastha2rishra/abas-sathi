@@ -259,13 +259,11 @@ test('getModuleData_ filters billWiseDetails strictly by Allocation_Date for sel
   assert.equal(feb2027.data[0].Allocation_ID, 'AL-3');
 });
 
-test('getReports_ receiptPayment returns enriched Invoice_Period on receipts and Particulars on expenses', () => {
+test('getReports_ receiptPayment returns enriched Purpose on receipts and Particulars on expenses', () => {
   const { sandbox, session } = createStaffHarness();
   const invSheet = sandbox.SpreadsheetApp.openById(session.databaseId).getSheetByName('Invoice_Register');
-  // Append an invoice with explicit Bill_Period_From and Bill_Period_To for INV-3
+  // Append an invoice with explicit Purpose for INV-3B
   invSheet.appendRow(['INV-3B', 'INV-2026-11A', '2026-11-15', '102', 2000, 'Paid']);
-  const origInv = sandbox.SpreadsheetApp.openById(session.databaseId);
-  // Test expense Particulars presence in receiptPayment response
   const res = JSON.parse(sandbox.getReports_(session, {
     reportType: 'receiptPayment',
     fromDate: '2026-11-01',
@@ -275,5 +273,6 @@ test('getReports_ receiptPayment returns enriched Invoice_Period on receipts and
   assert.equal(res.data.expenses.length, 1);
   assert.equal(res.data.expenses[0].Particulars, 'November security bill');
   assert.equal(res.data.receipts.length, 1);
-  assert.ok('Invoice_Period' in res.data.receipts[0]);
+  assert.ok('Purpose' in res.data.receipts[0]);
+  assert.ok(String(res.data.receipts[0].Purpose || '').length > 0);
 });

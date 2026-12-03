@@ -14,6 +14,9 @@ import {
   LogOut,
   UserRound,
   Home,
+  RefreshCw,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react';
 
 interface Props {
@@ -29,11 +32,12 @@ export const Header: React.FC<Props> = ({ onToggleSidebar }) => {
     actualRole,
     isResidentMode,
     toggleResidentMode,
-    currentUser,
     activityRequests,
     receipts,
     setActiveTab,
     societySettings,
+    syncProgress,
+    refreshActiveData,
   } = useApp();
 
   const [residentModeNotice, setResidentModeNotice] = useState('');
@@ -60,9 +64,16 @@ export const Header: React.FC<Props> = ({ onToggleSidebar }) => {
   const pendingReceiptsCount = receipts.filter((r) => r.Receipt_Status === 'Pending Verification').length;
   const totalNotifications = pendingRequestsCount + pendingReceiptsCount;
 
+  const syncStageLabel =
+    syncProgress.stage === 'verifying'
+      ? t.syncStageVerifying
+      : syncProgress.stage === 'summary'
+      ? t.syncStageSummary
+      : t.syncStageLoading;
+
   return (
     <>
-      <header className="sticky top-0 z-30 flex h-16 w-full items-center justify-between border-b border-[#E8E1D4] bg-white px-4 md:px-6 shadow-2xs">
+      <header className="sticky top-0 z-30 flex h-16 w-full items-center justify-between border-b border-[#E8E1D4] bg-white px-4 md:px-6 shadow-2xs print:hidden no-print">
         {/* Left: Mobile hamburger & Brand */}
         <div className="flex items-center gap-3">
           <button
@@ -120,14 +131,35 @@ export const Header: React.FC<Props> = ({ onToggleSidebar }) => {
             onClick={() => setLanguage(language === 'en' ? 'bn' : 'en')}
             className="flex items-center gap-1.5 rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-2.5 py-1.5 text-xs font-semibold text-[#29352D] hover:bg-[#E8E1D4] transition-colors cursor-pointer"
             aria-label="Toggle language between English and Bengali"
-            title="Switch Language / ভাষা পরিবর্তন করুন"
+            title={t.headerSwitchLanguageTitle}
+            data-testid="language-switcher-btn"
           >
             <Languages className="h-4 w-4 text-[#536B4D]" />
             <span className="font-bold">{language === 'en' ? 'বাংলা' : 'English'}</span>
           </button>
 
-          {['Committee','Accountant'].includes(actualRole) && <button onClick={() => { const ok=toggleResidentMode(); if(!ok)setResidentModeNotice('Resident Mode চালু করতে User Master-এ আপনার user account-এর সঙ্গে current PropertyID ও Ownership_ID link করতে হবে।'); else setResidentModeNotice(''); }} className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors ${isResidentMode?'border-[#536B4D] bg-[#536B4D] text-white':'border-slate-200 text-slate-600 hover:bg-slate-50'}`} title={isResidentMode?'Back to Staff Mode':'View as Resident'}><Home size={15}/><span className="hidden sm:inline">{isResidentMode?'Staff Mode':'View as Resident'}</span></button>}
-          <button onClick={() => setActiveTab('profile')} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50" title="My Profile"><UserRound size={15}/><span className="hidden sm:inline">Profile</span></button>
+          {['Committee','Accountant'].includes(actualRole) && (
+            <button
+              onClick={() => {
+                const ok = toggleResidentMode();
+                if (!ok) setResidentModeNotice(t.headerResidentModeNotice);
+                else setResidentModeNotice('');
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${isResidentMode?'border-[#536B4D] bg-[#536B4D] text-white':'border-slate-200 text-slate-600 hover:bg-slate-50'}`}
+              title={isResidentMode ? t.headerStaffMode : t.headerViewAsResident}
+            >
+              <Home size={15}/>
+              <span className="hidden sm:inline">{isResidentMode ? t.headerStaffMode : t.headerViewAsResident}</span>
+            </button>
+          )}
+          <button
+            onClick={() => setActiveTab('profile')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+            title={t.headerProfile}
+          >
+            <UserRound size={15}/>
+            <span className="hidden sm:inline">{t.headerProfile}</span>
+          </button>
 
           {/* Notification Bell */}
           <div className="relative">
@@ -141,7 +173,7 @@ export const Header: React.FC<Props> = ({ onToggleSidebar }) => {
               }}
               className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#E8E1D4] text-[#29352D] hover:bg-[#F7F4EC] transition-colors cursor-pointer relative"
               aria-label="View notifications"
-              title={`${totalNotifications} pending items`}
+              title={`${totalNotifications} ${t.headerPendingNotificationsSuffix}`}
             >
               <Bell className="h-4 w-4" />
               {totalNotifications > 0 && (
@@ -151,16 +183,92 @@ export const Header: React.FC<Props> = ({ onToggleSidebar }) => {
               )}
             </button>
           </div>
-          <button onClick={signOut} className="ml-2 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50" title="Sign out"><LogOut size={15}/><span className="hidden sm:inline">Sign out</span></button>
+          <button
+            onClick={signOut}
+            className="ml-2 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+            title={t.headerSignOut}
+          >
+            <LogOut size={15}/>
+            <span className="hidden sm:inline">{t.headerSignOut}</span>
+          </button>
         </div>
       </header>
-      {residentModeNotice && (
-        <div role="status" className="w-full border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900 flex items-center justify-between gap-3">
-          <span>{residentModeNotice}</span>
-          <button onClick={() => setResidentModeNotice('')} className="text-amber-700 hover:underline cursor-pointer">Dismiss</button>
+
+      {/* Honest Database Sync Progress Indicator */}
+      {syncProgress.active && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="database-sync-progress"
+          className={`w-full border-b px-4 md:px-6 py-2 text-xs print:hidden no-print transition-colors ${
+            syncProgress.phase === 'error'
+              ? 'border-red-200 bg-red-50 text-red-800'
+              : syncProgress.phase === 'completed'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+              : 'border-[#E8E1D4] bg-[#F7F4EC] text-[#29352D]'
+          }`}
+        >
+          <div className="max-w-7xl mx-auto flex flex-col gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-semibold">
+                {syncProgress.phase === 'error' ? (
+                  <AlertCircle className="h-3.5 w-3.5 text-red-600 shrink-0" />
+                ) : syncProgress.phase === 'completed' ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5 text-[#536B4D] animate-spin shrink-0" />
+                )}
+                <span>
+                  {syncProgress.phase === 'error'
+                    ? `${t.syncDatabaseFailed}${syncProgress.error ? `: ${syncProgress.error}` : ''}`
+                    : syncProgress.phase === 'completed'
+                    ? t.syncDatabaseCompleted
+                    : `${t.syncDatabaseProgress} ${syncProgress.percent}%`}
+                </span>
+                {syncProgress.phase === 'syncing' && (
+                  <span className="hidden sm:inline text-[11px] font-normal text-gray-500">
+                    — {syncStageLabel}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                {syncProgress.phase === 'error' && (
+                  <button
+                    type="button"
+                    onClick={() => void refreshActiveData()}
+                    className="rounded-md bg-red-700 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-red-800 cursor-pointer"
+                  >
+                    {t.syncRetry}
+                  </button>
+                )}
+                <span className="font-mono text-[11px] font-bold">
+                  {syncProgress.percent}%
+                </span>
+              </div>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E8E1D4]">
+              <div
+                className={`h-full transition-all duration-300 ${
+                  syncProgress.phase === 'error'
+                    ? 'bg-red-600'
+                    : syncProgress.phase === 'completed'
+                    ? 'bg-emerald-600'
+                    : 'bg-[#536B4D]'
+                }`}
+                style={{ width: `${Math.max(0, Math.min(100, syncProgress.percent))}%` }}
+              />
+            </div>
+          </div>
         </div>
       )}
 
+      {residentModeNotice && (
+        <div role="status" className="w-full border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900 flex items-center justify-between gap-3 print:hidden no-print">
+          <span>{residentModeNotice}</span>
+          <button onClick={() => setResidentModeNotice('')} className="text-amber-700 hover:underline cursor-pointer">{t.headerDismiss}</button>
+        </div>
+      )}
     </>
   );
 };
+

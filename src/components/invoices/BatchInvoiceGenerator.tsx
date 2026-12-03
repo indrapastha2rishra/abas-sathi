@@ -32,6 +32,7 @@ import {
 } from '../../utils/invoiceGenerationHelpers';
 import { isElectricityPurpose, normalizeCalculationMethod } from '../../utils/calculations';
 import { formatDateDisplay } from '../../utils/dateFormat';
+import { generateNextFormattedInvoiceNumber } from '../../utils/invoiceNumbering';
 import { roundMoney, toInvoiceAmount } from '../../utils/invoiceOutstanding';
 import type { InvoiceRegister } from '../../types/database';
 import {
@@ -40,6 +41,7 @@ import {
   canUseWhatsAppMessaging,
   resolveOwnerContactForRecord,
 } from '../../utils/whatsappHelpers';
+import { tx, translations } from '../../utils/i18n';
 
 interface BatchInvoiceGeneratorProps {
   onCancel?: () => void;
@@ -111,6 +113,7 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
     generateInvoicesBatch,
     fetchElectricityPreviousReadings,
     setPreviewInvoice,
+    language,
     t,
   } = useApp();
 
@@ -149,6 +152,21 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
   const [dueDate, setDueDate] = useState<string>(() => addDaysIso(getTodayIso(), 30));
   const [commonDescription, setCommonDescription] = useState<string>('');
   const [commonRemarks, setCommonRemarks] = useState<string>('');
+
+  const nextInvoicePreview = useMemo(() => {
+    const code = String(societySettings.societyCode || '').trim().toUpperCase();
+    if (!code || !purpose || !billingDate) return '';
+    try {
+      return generateNextFormattedInvoiceNumber({
+        existingInvoices: invoices,
+        societyCode: code,
+        purpose,
+        billingDate,
+      });
+    } catch {
+      return '';
+    }
+  }, [societySettings.societyCode, purpose, billingDate, invoices]);
 
   // Electricity previous readings cache
   const [backendReadingsMap, setBackendReadingsMap] = useState<Record<string, ElectricityReadingSnapshot>>({});
@@ -382,24 +400,34 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
     setBatchResult(null);
 
     if (!purpose) {
-      setSubmitError('Please select an active billing Purpose.');
+      setSubmitError(tx(language, 'Please select an active billing Purpose.', 'একটি সক্রিয় বিলিং উদ্দেশ্য নির্বাচন করুন।'));
       return;
     }
     if (!billPeriodFrom || !billPeriodTo || !dueDate || !billingDate) {
-      setSubmitError('Billing Date, Period From, Period To, and Due Date are required.');
+      setSubmitError(
+        tx(language, 'Billing Date, Period From, Period To, and Due Date are required.', 'বিলিং তারিখ, সময়কাল শুরু, শেষ এবং শেষ তারিখ আবশ্যক।')
+      );
       return;
     }
     if (toIsoDateOnly(billPeriodFrom) > toIsoDateOnly(billPeriodTo)) {
-      setSubmitError('Period From date cannot be later than Period To date.');
+      setSubmitError(
+        tx(language, 'Period From date cannot be later than Period To date.', 'সময়কাল শুরুর তারিখ শেষ তারিখের পর হতে পারে না।')
+      );
       return;
     }
     if (!previewRows.length) {
-      setSubmitError('Select at least one eligible flat in Step 2 before generating invoices.');
+      setSubmitError(
+        tx(language, 'Select at least one eligible flat in Step 2 before generating invoices.', 'ইনভয়েস তৈরির আগে ধাপ ২-এ অন্তত একটি যোগ্য ফ্ল্যাট নির্বাচন করুন।')
+      );
       return;
     }
     if (invalidPreviewCount > 0) {
       setSubmitError(
-        `Please fix ${invalidPreviewCount} validation issue(s) highlighted in Step 3 before generating invoices.`
+        tx(
+          language,
+          `Please fix ${invalidPreviewCount} validation issue(s) highlighted in Step 3 before generating invoices.`,
+          `ইনভয়েস তৈরির আগে ধাপ ৩-এ চিহ্নিত ${invalidPreviewCount}টি ত্রুটি সংশোধন করুন।`
+        )
       );
       return;
     }
@@ -457,7 +485,9 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
       }
       onInvoicesGenerated?.();
     } catch (err: any) {
-      setSubmitError(err?.message || 'Batch invoice generation failed. Please review and retry.');
+      setSubmitError(
+        err?.message || tx(language, 'Batch invoice generation failed. Please review and retry.', 'একসাথে ইনভয়েস তৈরি ব্যর্থ হয়েছে। তথ্য যাচাই করে আবার চেষ্টা করুন।')
+      );
     } finally {
       setSubmitting(false);
     }
@@ -465,7 +495,7 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
 
   const handleOpenBatchWhatsApp = () => {
     if (!batchResult || !batchResult.generatedInvoices.length) return;
-    const socName = societySettings.societyName || t.apartmentName;
+    const socName = societySettings.societyName || translations.en.appName;
     const bulkItems: BulkWhatsAppRecipientInput[] = batchResult.generatedInvoices.map((inv, idx) => {
       const contact = resolveOwnerContactForRecord(inv, owners, ownerships);
       const prevReading =
@@ -515,29 +545,37 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
             <div>
               <h2 className="text-base font-bold text-[#29352D] flex items-center gap-2">
                 <Calculator className="h-4 w-4 text-[#536B4D]" />
-                <span>Step 1: Purpose &amp; Common Invoice Schedule</span>
+                <span>{tx(language, 'Step 1: Purpose & Common Invoice Schedule', 'ধাপ ১: উদ্দেশ্য ও সাধারণ ইনভয়েস সূচি')}</span>
               </h2>
               <p className="text-[11px] text-gray-500 mt-0.5">
-                Formula: Net Amount = (Basis × Rate) + Late Fee − Discount ± Adjustment (auto-rounded to nearest ₹1; round-off adjusted in Discount)
+                {tx(
+                  language,
+                  'Formula: Net Amount = (Basis × Rate) + Late Fee − Discount ± Adjustment (auto-rounded to nearest ₹1; round-off adjusted in Discount)',
+                  'সূত্র: নিট পরিমাণ = (ভিত্তি × রেট) + বিলম্ব ফি − ছাড় ± সমন্বয় (নিকটতম ₹১-এ স্বয়ংক্রিয় রাউন্ড-অফ; পার্থক্য ছাড় কলামে সমন্বিত)'
+                )}
               </p>
             </div>
             {isElectric && (
               <span className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1 text-[11px] font-bold text-amber-800">
                 <Zap className="h-3.5 w-3.5" />
-                <span>Electricity Meter Billing Mode</span>
+                <span>{tx(language, 'Electricity Meter Billing Mode', 'বিদ্যুৎ মিটার বিলিং মোড')}</span>
               </span>
             )}
           </div>
 
           {activePurposes.length === 0 ? (
             <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900">
-              No Active schedules found in Rate Master. Activate at least one Rate schedule first.
+              {tx(
+                language,
+                'No Active schedules found in Rate Master. Activate at least one Rate schedule first.',
+                'রেট মাস্টারে কোনো সক্রিয় রেট তালিকা পাওয়া যায়নি। অনুগ্রহ করে প্রথমে অন্তত একটি রেট সক্রিয় করুন।'
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
               <div>
                 <label htmlFor="batch-purpose-select" className="block font-semibold text-[#29352D] mb-1">
-                  Invoice Purpose (Active Rate Master) *
+                  {tx(language, 'Invoice Purpose (Active Rate Master) *', 'ইনভয়েসের উদ্দেশ্য (সক্রিয় রেট মাস্টার) *')}
                 </label>
                 <select
                   id="batch-purpose-select"
@@ -561,7 +599,7 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
 
               <div>
                 <label htmlFor="batch-rate-select" className="block font-semibold text-[#29352D] mb-1">
-                  Rate Schedule
+                  {tx(language, 'Rate Schedule', 'রেট শিডিউল')}
                 </label>
                 <select
                   id="batch-rate-select"
@@ -572,7 +610,7 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                   }}
                   className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 font-medium text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
                 >
-                  <option value="AUTO">Auto-resolve per Flat / Mapping</option>
+                  <option value="AUTO">{tx(language, 'Auto-resolve per Flat / Mapping', 'ফ্ল্যাট / ম্যাপিং অনুযায়ী স্বয়ংক্রিয় নির্ধারণ')}</option>
                   {purposeRates.map((r) => (
                     <option key={r.RateID} value={r.RateID}>
                       {r.RateID}: {normalizeCalculationMethod(r.Calculation_Method, r.Area_Basis)} @ ₹{resolveRateUnitAmount(r as unknown as Record<string, unknown>).toFixed(2)} ({r.Applicable_To || 'All'})
@@ -583,7 +621,7 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
 
               <div>
                 <label htmlFor="batch-billing-date" className="block font-semibold text-[#29352D] mb-1">
-                  Billing Date *
+                  {tx(language, 'Billing Date *', 'বিলের তারিখ *')}
                 </label>
                 <input
                   id="batch-billing-date"
@@ -597,7 +635,7 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
 
               <div>
                 <label htmlFor="batch-due-date" className="block font-semibold text-[#29352D] mb-1">
-                  Due Date *
+                  {tx(language, 'Due Date *', 'পরিশোধের শেষ তারিখ *')}
                 </label>
                 <input
                   id="batch-due-date"
@@ -611,7 +649,7 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
 
               <div>
                 <label htmlFor="batch-period-from" className="block font-semibold text-[#29352D] mb-1">
-                  Period From *
+                  {tx(language, 'Period From *', 'সময়কাল শুরু *')}
                 </label>
                 <input
                   id="batch-period-from"
@@ -625,7 +663,7 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
 
               <div>
                 <label htmlFor="batch-period-to" className="block font-semibold text-[#29352D] mb-1">
-                  Period To *
+                  {tx(language, 'Period To *', 'সময়কাল শেষ *')}
                 </label>
                 <input
                   id="batch-period-to"
@@ -639,12 +677,12 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
 
               <div>
                 <label htmlFor="batch-description" className="block font-semibold text-[#29352D] mb-1">
-                  Common Description (Optional)
+                  {tx(language, 'Common Description (Optional)', 'সাধারণ বিবরণ (ঐচ্ছিক)')}
                 </label>
                 <input
                   id="batch-description"
                   type="text"
-                  placeholder={`e.g. ${purpose || 'Maintenance'} Billing`}
+                  placeholder={tx(language, `e.g. ${purpose || 'Maintenance'} Billing`, `যেমন: ${purpose || 'Maintenance'} বিল`)}
                   value={commonDescription}
                   onChange={(e) => setCommonDescription(e.target.value)}
                   className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D] focus:border-[#536B4D] focus:outline-hidden"
@@ -653,17 +691,30 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
 
               <div>
                 <label htmlFor="batch-remarks" className="block font-semibold text-[#29352D] mb-1">
-                  Common Remarks (Optional)
+                  {tx(language, 'Common Remarks (Optional)', 'সাধারণ মন্তব্য (ঐচ্ছিক)')}
                 </label>
                 <input
                   id="batch-remarks"
                   type="text"
-                  placeholder="Optional resolution / billing notes..."
+                  placeholder={tx(language, 'Optional resolution / billing notes...', 'ঐচ্ছিক রেজোলিউশন বা বিল সংক্রান্ত নোট...')}
                   value={commonRemarks}
                   onChange={(e) => setCommonRemarks(e.target.value)}
                   className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D] focus:border-[#536B4D] focus:outline-hidden"
                 />
               </div>
+              {nextInvoicePreview && (
+                <div className="sm:col-span-2 lg:col-span-4 rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3.5 py-2 text-[11px] text-[#29352D] flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    {t.invoiceSeriesPreviewLabel}:{' '}
+                    <strong className="font-mono text-[#536B4D]" data-testid="batch-invoice-series-preview">
+                      {nextInvoicePreview}
+                    </strong>
+                  </span>
+                  <span className="text-[10px] text-gray-500">
+                    {t.invoiceSeriesFormatHint}
+                  </span>
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -673,12 +724,12 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-[#E8E1D4] pb-3">
             <div>
               <h2 className="text-base font-bold text-[#29352D]">
-                Step 2: Select Flats for {purpose || 'Billing'}
+                {tx(language, `Step 2: Select Flats for ${purpose || 'Billing'}`, `ধাপ ২: ${purpose || 'বিলিং'}-এর জন্য ফ্ল্যাট নির্বাচন করুন`)}
               </h2>
               <p className="text-[11px] text-gray-500">
-                Selected <strong>{selectedPropertyIds.length}</strong> of{' '}
-                <strong>{eligibilityList.filter((e) => e.eligible).length}</strong> eligible flats
-                {isElectric && readingsLoading ? ' • Syncing previous meter readings…' : ''}
+                {tx(language, 'Selected', 'নির্বাচিত')} <strong>{selectedPropertyIds.length}</strong> {tx(language, 'of', '/')}{' '}
+                <strong>{eligibilityList.filter((e) => e.eligible).length}</strong> {tx(language, 'eligible flats', 'টি যোগ্য ফ্ল্যাট')}
+                {isElectric && readingsLoading ? tx(language, ' • Syncing previous meter readings…', ' • পূর্ববর্তী মিটার রিডিং সিঙ্ক হচ্ছে…') : ''}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -686,8 +737,8 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                 <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-gray-400" />
                 <input
                   type="text"
-                  aria-label="Filter properties"
-                  placeholder="Search flat, owner, block..."
+                  aria-label={tx(language, 'Filter properties', 'ফ্ল্যাট অনুসন্ধান')}
+                  placeholder={tx(language, 'Search flat, owner, block...', 'ফ্ল্যাট, মালিক, ব্লক খুঁজুন...')}
                   value={propertySearch}
                   onChange={(e) => setPropertySearch(e.target.value)}
                   className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] pl-8 pr-3 py-1.5 text-xs text-[#29352D] focus:border-[#536B4D] focus:outline-hidden"
@@ -695,15 +746,15 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
               </div>
               {blockOptions.length > 0 && (
                 <select
-                  aria-label="Filter by Block or Tower"
+                  aria-label={tx(language, 'Filter by Block or Tower', 'ব্লক বা টাওয়ার অনুযায়ী ফিল্টার')}
                   value={blockFilter}
                   onChange={(e) => setBlockFilter(e.target.value)}
                   className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-2.5 py-1.5 text-xs font-medium text-[#29352D] cursor-pointer"
                 >
-                  <option value="ALL">All Blocks</option>
+                  <option value="ALL">{tx(language, 'All Blocks', 'সকল ব্লক')}</option>
                   {blockOptions.map((blk) => (
                     <option key={blk} value={blk}>
-                      Block {blk}
+                      {tx(language, 'Block', 'ব্লক')} {blk}
                     </option>
                   ))}
                 </select>
@@ -715,21 +766,21 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                   onChange={(e) => setShowEligibleOnly(e.target.checked)}
                   className="accent-[#536B4D]"
                 />
-                <span className="font-medium text-[#29352D]">Eligible Only</span>
+                <span className="font-medium text-[#29352D]">{tx(language, 'Eligible Only', 'শুধুমাত্র যোগ্য')}</span>
               </label>
               <button
                 type="button"
                 onClick={handleSelectAllEligible}
                 className="rounded-xl bg-[#536B4D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#3F523A] cursor-pointer"
               >
-                Select All Eligible
+                {tx(language, 'Select All Eligible', 'সকল যোগ্য নির্বাচন করুন')}
               </button>
               <button
                 type="button"
                 onClick={handleClearSelection}
                 className="rounded-xl border border-[#E8E1D4] bg-white px-3 py-1.5 text-xs font-semibold text-[#29352D] hover:bg-neutral-50 cursor-pointer"
               >
-                Clear
+                {tx(language, 'Clear', 'পরিষ্কার করুন')}
               </button>
             </div>
           </div>
@@ -739,12 +790,12 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
               <table className="w-full text-left text-xs">
                 <thead className="bg-[#536B4D] text-white sticky top-0 z-10">
                   <tr>
-                    <th className="px-3 py-2 font-semibold w-10">Sel</th>
-                    <th className="px-3 py-2 font-semibold">Flat No</th>
-                    <th className="px-3 py-2 font-semibold">Block</th>
-                    <th className="px-3 py-2 font-semibold">Owner &amp; Ownership</th>
-                    <th className="px-3 py-2 font-semibold">Applicable Rate</th>
-                    <th className="px-3 py-2 font-semibold">Eligibility</th>
+                    <th className="px-3 py-2 font-semibold w-10">{tx(language, 'Sel', 'নির্বাচন')}</th>
+                    <th className="px-3 py-2 font-semibold">{tx(language, 'Flat No', 'ফ্ল্যাট')}</th>
+                    <th className="px-3 py-2 font-semibold">{tx(language, 'Block', 'ব্লক')}</th>
+                    <th className="px-3 py-2 font-semibold">{tx(language, 'Owner & Ownership', 'মালিক ও মালিকানা')}</th>
+                    <th className="px-3 py-2 font-semibold">{tx(language, 'Applicable Rate', 'প্রযোজ্য রেট')}</th>
+                    <th className="px-3 py-2 font-semibold">{tx(language, 'Eligibility', 'যোগ্যতা')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E8E1D4]">
@@ -802,7 +853,7 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                         <td className="px-3 py-2">
                           {item.eligible ? (
                             <span className="inline-block rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                              Eligible
+                              {tx(language, 'Eligible', 'যোগ্য')}
                             </span>
                           ) : (
                             <span className="inline-block rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
@@ -816,7 +867,7 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                   {filteredEligibilityList.length === 0 && (
                     <tr>
                       <td colSpan={6} className="p-6 text-center text-gray-500 italic">
-                        No properties match your search or block filter.
+                        {tx(language, 'No properties match your search or block filter.', 'আপনার অনুসন্ধান বা ব্লক ফিল্টার অনুযায়ী কোনো ফ্ল্যাট পাওয়া যায়নি।')}
                       </td>
                     </tr>
                   )}
@@ -831,17 +882,25 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-[#E8E1D4] pb-3">
             <div>
               <h2 className="text-base font-bold text-[#29352D]">
-                Step 3: Review &amp; Edit Flat-Wise Calculation Preview
+                {tx(language, 'Step 3: Review & Edit Flat-Wise Calculation Preview', 'ধাপ ৩: ফ্ল্যাটভিত্তিক হিসাব পর্যালোচনা ও সম্পাদনা')}
               </h2>
               <p className="text-[11px] text-gray-500">
                 {isElectric
-                  ? 'Previous meter readings auto-load strictly for each current Ownership ID. Enter Current Reading & Date to compute units.'
-                  : 'Adjust Late Fee, Discount, or (+/-) Adjustment per flat before generating.'}
+                  ? tx(
+                      language,
+                      'Previous meter readings auto-load strictly for each current Ownership ID. Enter Current Reading & Date to compute units.',
+                      'প্রতিটি বর্তমান Ownership ID অনুযায়ী পূর্ববর্তী মিটার রিডিং স্বয়ংক্রিয়ভাবে লোড হয়। ইউনিট হিসাব করতে বর্তমান রিডিং ও তারিখ দিন।'
+                    )
+                  : tx(
+                      language,
+                      'Adjust Late Fee, Discount, or (+/-) Adjustment per flat before generating.',
+                      'ইনভয়েস তৈরির আগে ফ্ল্যাট অনুযায়ী বিলম্ব ফি, ছাড় বা (+/-) সমন্বয় পরিবর্তন করুন।'
+                    )}
               </p>
             </div>
             <div className="flex flex-wrap items-end gap-2 bg-[#F7F4EC] p-2.5 rounded-xl border border-[#E8E1D4]">
               <div>
-                <label className="block text-[10px] font-semibold text-[#536B4D]">Default Late Fee</label>
+                <label className="block text-[10px] font-semibold text-[#536B4D]">{tx(language, 'Default Late Fee', 'ডিফল্ট বিলম্ব ফি')}</label>
                 <input
                   type="number"
                   min="0"
@@ -852,7 +911,7 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-[10px] font-semibold text-[#536B4D]">Default Discount</label>
+                <label className="block text-[10px] font-semibold text-[#536B4D]">{tx(language, 'Default Discount', 'ডিফল্ট ছাড়')}</label>
                 <input
                   type="number"
                   min="0"
@@ -863,7 +922,7 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-[10px] font-semibold text-[#536B4D]">Default Adj (+/-)</label>
+                <label className="block text-[10px] font-semibold text-[#536B4D]">{tx(language, 'Default Adj (+/-)', 'ডিফল্ট সমন্বয় (+/-)')}</label>
                 <input
                   type="number"
                   step="0.01"
@@ -874,7 +933,7 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
               </div>
               {isElectric && (
                 <div>
-                  <label className="block text-[10px] font-semibold text-[#536B4D]">Reading Date</label>
+                  <label className="block text-[10px] font-semibold text-[#536B4D]">{tx(language, 'Reading Date', 'রিডিং তারিখ')}</label>
                   <input
                     type="date"
                     value={defaultReadingDate}
@@ -890,40 +949,44 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                 className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-[#536B4D] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#3F523A] disabled:opacity-50 cursor-pointer"
               >
                 <Sparkles className="h-3 w-3" />
-                <span>Apply Defaults to Selected</span>
+                <span>{tx(language, 'Apply Defaults to Selected', 'নির্বাচিত ফ্ল্যাটে প্রয়োগ করুন')}</span>
               </button>
             </div>
           </div>
 
           {previewRows.length === 0 ? (
             <div className="rounded-xl border border-dashed border-[#E8E1D4] bg-[#F7F4EC]/50 p-8 text-center text-gray-500">
-              Select one or more eligible flats in Step 2 to inspect and edit their invoice lines.
+              {tx(
+                language,
+                'Select one or more eligible flats in Step 2 to inspect and edit their invoice lines.',
+                'হিসাব পর্যালোচনা ও সম্পাদনার জন্য ধাপ ২ থেকে এক বা একাধিক যোগ্য ফ্ল্যাট নির্বাচন করুন।'
+              )}
             </div>
           ) : (
             <div className="rounded-xl border border-[#E8E1D4] overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-[#536B4D] text-white">
                   <tr>
-                    <th className="px-2 py-2 font-semibold">Flat &amp; Owner</th>
+                    <th className="px-2 py-2 font-semibold">{tx(language, 'Flat & Owner', 'ফ্ল্যাট ও মালিক')}</th>
                     {isElectric ? (
                       <>
-                        <th className="px-2 py-2 font-semibold">Prev Reading</th>
-                        <th className="px-2 py-2 font-semibold">Current *</th>
-                        <th className="px-2 py-2 font-semibold">Reading Date *</th>
-                        <th className="px-2 py-2 font-semibold text-right">Units / Rate</th>
+                        <th className="px-2 py-2 font-semibold">{tx(language, 'Prev Reading', 'পূর্ববর্তী রিডিং')}</th>
+                        <th className="px-2 py-2 font-semibold">{tx(language, 'Current *', 'বর্তমান *')}</th>
+                        <th className="px-2 py-2 font-semibold">{tx(language, 'Reading Date *', 'রিডিং তারিখ *')}</th>
+                        <th className="px-2 py-2 font-semibold text-right">{tx(language, 'Units / Rate', 'ইউনিট / রেট')}</th>
                       </>
                     ) : (
                       <>
-                        <th className="px-2 py-2 font-semibold text-right">Basis / Area</th>
-                        <th className="px-2 py-2 font-semibold text-right">Rate</th>
+                        <th className="px-2 py-2 font-semibold text-right">{tx(language, 'Basis / Area', 'ভিত্তি / ক্ষেত্রফল')}</th>
+                        <th className="px-2 py-2 font-semibold text-right">{tx(language, 'Rate', 'রেট')}</th>
                       </>
                     )}
-                    <th className="px-2 py-2 font-semibold text-right">Basic</th>
-                    <th className="px-2 py-2 font-semibold text-right">Late Fee</th>
-                    <th className="px-2 py-2 font-semibold text-right">Discount</th>
-                    <th className="px-2 py-2 font-semibold text-right">Adj (+/-)</th>
-                    <th className="px-2 py-2 font-semibold text-right">Net Amount</th>
-                    <th className="px-2 py-2 font-semibold">Status / Checks</th>
+                    <th className="px-2 py-2 font-semibold text-right">{tx(language, 'Basic', 'মূল চার্জ')}</th>
+                    <th className="px-2 py-2 font-semibold text-right">{tx(language, 'Late Fee', 'বিলম্ব ফি')}</th>
+                    <th className="px-2 py-2 font-semibold text-right">{tx(language, 'Discount', 'ছাড়')}</th>
+                    <th className="px-2 py-2 font-semibold text-right">{tx(language, 'Adj (+/-)', 'সমন্বয় (+/-)')}</th>
+                    <th className="px-2 py-2 font-semibold text-right">{tx(language, 'Net Amount', 'নিট পরিমাণ')}</th>
+                    <th className="px-2 py-2 font-semibold">{tx(language, 'Status / Checks', 'অবস্থা / যাচাই')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E8E1D4]">
@@ -1075,7 +1138,7 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                               className="mt-1 space-y-0.5 text-[10px] leading-tight whitespace-nowrap"
                             >
                               <div className="text-gray-500">
-                                Round-off:{' '}
+                                {tx(language, 'Round-off:', 'রাউন্ড-অফ:')}{' '}
                                 <span
                                   className={
                                     row.roundOffAdjustment > 0
@@ -1089,7 +1152,7 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                                 </span>
                               </div>
                               <div className="font-semibold text-[#29352D]">
-                                Final:{' '}
+                                {tx(language, 'Final:', 'চূড়ান্ত:')}{' '}
                                 {row.discount < 0
                                   ? `-₹${Math.abs(row.discount).toFixed(2)}`
                                   : `₹${row.discount.toFixed(2)}`}
@@ -1118,7 +1181,7 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                         <td className="px-2 py-2 align-top min-w-[140px]">
                           {row.valid ? (
                             <span className="inline-block rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                              Ready
+                              {tx(language, 'Ready', 'প্রস্তুত')}
                             </span>
                           ) : (
                             <span className="block text-[10px] font-semibold text-red-700 leading-snug">
@@ -1139,12 +1202,12 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                                   }
                                   className="accent-[#536B4D]"
                                 />
-                                <span>Meter Reset / Correction</span>
+                                <span>{tx(language, 'Meter Reset / Correction', 'মিটার রিসেট / সংশোধন')}</span>
                               </label>
                               {draft.meterResetApproved && (
                                 <input
                                   type="text"
-                                  placeholder="Reset / replacement reason *"
+                                  placeholder={tx(language, 'Reset / replacement reason *', 'রিসেট বা পরিবর্তনের কারণ *')}
                                   aria-label={`Meter reset reason for Flat ${row.property.Flat_No}`}
                                   value={draft.meterResetReason}
                                   onChange={(e) =>
@@ -1169,23 +1232,23 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
             <div className="space-y-0.5">
               <div className="flex flex-wrap items-center gap-3 text-xs text-[#29352D]">
                 <span>
-                  Selected Flats: <strong>{previewRows.length}</strong>
+                  {tx(language, 'Selected Flats:', 'নির্বাচিত ফ্ল্যাট:')} <strong>{previewRows.length}</strong>
                 </span>
                 <span>•</span>
                 <span className="text-emerald-800">
-                  Valid: <strong>{previewRows.length - invalidPreviewCount}</strong>
+                  {tx(language, 'Valid:', 'সঠিক:')} <strong>{previewRows.length - invalidPreviewCount}</strong>
                 </span>
                 {invalidPreviewCount > 0 && (
                   <>
                     <span>•</span>
                     <span className="text-red-700 font-semibold">
-                      Issues: <strong>{invalidPreviewCount}</strong>
+                      {tx(language, 'Issues:', 'সমস্যা:')} <strong>{invalidPreviewCount}</strong>
                     </span>
                   </>
                 )}
               </div>
               <p className="text-sm font-bold text-[#536B4D]">
-                Estimated Total Invoice Amount: ₹
+                {tx(language, 'Estimated Total Invoice Amount:', 'সম্ভাব্য মোট ইনভয়েস পরিমাণ:')} ₹
                 {totalEstimatedAmount.toLocaleString('en-IN', {
                   minimumFractionDigits: 2,
                   maximumFractionDigits: 2,
@@ -1200,7 +1263,7 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                   onClick={onCancel}
                   className="rounded-xl border border-[#E8E1D4] bg-white px-4 py-2.5 text-xs font-semibold text-[#29352D] hover:bg-neutral-100 cursor-pointer"
                 >
-                  Back to Register
+                  {tx(language, 'Back to Register', 'রেজিস্টারে ফিরুন')}
                 </button>
               )}
               <button
@@ -1211,12 +1274,12 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                 {submitting ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Generating {previewRows.length} Invoice(s)...</span>
+                    <span>{tx(language, `Generating ${previewRows.length} Invoice(s)...`, `${previewRows.length}টি ইনভয়েস তৈরি হচ্ছে...`)}</span>
                   </>
                 ) : (
                   <>
                     <RotateCcw className="h-4 w-4 hidden" />
-                    <span>GENERATE ALL INVOICES ({previewRows.length})</span>
+                    <span>{tx(language, `GENERATE ALL INVOICES (${previewRows.length})`, `সব ইনভয়েস তৈরি করুন (${previewRows.length})`)}</span>
                   </>
                 )}
               </button>
@@ -1246,10 +1309,14 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
               <CheckCircle2 className="h-5 w-5 text-emerald-700" />
               <div>
                 <h3 className="text-sm font-bold text-[#29352D]">
-                  Batch Invoice Generation Summary
+                  {tx(language, 'Batch Invoice Generation Summary', 'ব্যাচ ইনভয়েস তৈরির সারাংশ')}
                 </h3>
                 <p className="text-[11px] text-gray-500">
-                  Processed {batchResult.summary.totalSelected} flat(s) via server transaction
+                  {tx(
+                    language,
+                    `Processed ${batchResult.summary.totalSelected} flat(s) via server transaction`,
+                    `সার্ভার লেনদেনের মাধ্যমে ${batchResult.summary.totalSelected}টি ফ্ল্যাট প্রক্রিয়াকরণ সম্পন্ন হয়েছে`
+                  )}
                 </p>
               </div>
             </div>
@@ -1261,30 +1328,36 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                 className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 shadow-xs cursor-pointer"
               >
                 <MessageCircle className="h-4 w-4" />
-                <span>SEND INVOICE VIA WHATSAPP ({batchResult.generatedInvoices.length})</span>
+                <span>
+                  {tx(
+                    language,
+                    `SEND INVOICE VIA WHATSAPP (${batchResult.generatedInvoices.length})`,
+                    `WhatsApp-এ ইনভয়েস পাঠান (${batchResult.generatedInvoices.length})`
+                  )}
+                </span>
               </button>
             )}
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
             <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] p-3">
-              <span className="text-[11px] text-gray-500 block">Total Selected</span>
+              <span className="text-[11px] text-gray-500 block">{tx(language, 'Total Selected', 'মোট নির্বাচিত')}</span>
               <strong className="text-lg text-[#29352D]">{batchResult.summary.totalSelected}</strong>
             </div>
             <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
-              <span className="text-[11px] text-emerald-700 block">Successfully Generated</span>
+              <span className="text-[11px] text-emerald-700 block">{tx(language, 'Successfully Generated', 'সফলভাবে তৈরি')}</span>
               <strong className="text-lg text-emerald-800">{batchResult.summary.successCount}</strong>
             </div>
             <div className="rounded-xl border border-red-200 bg-red-50/70 p-3">
-              <span className="text-[11px] text-red-700 block">Failed</span>
+              <span className="text-[11px] text-red-700 block">{tx(language, 'Failed', 'ব্যর্থ')}</span>
               <strong className="text-lg text-red-800">{batchResult.summary.failedCount}</strong>
             </div>
             <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3">
-              <span className="text-[11px] text-amber-800 block">Duplicate / Skipped</span>
+              <span className="text-[11px] text-amber-800 block">{tx(language, 'Duplicate / Skipped', 'ডুপ্লিকেট / বাদ পড়া')}</span>
               <strong className="text-lg text-amber-900">{batchResult.summary.duplicateCount}</strong>
             </div>
             <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] p-3">
-              <span className="text-[11px] text-gray-500 block">Total Invoice Amount</span>
+              <span className="text-[11px] text-gray-500 block">{tx(language, 'Total Invoice Amount', 'মোট ইনভয়েস পরিমাণ')}</span>
               <strong className="text-lg text-[#536B4D]">
                 ₹{roundMoney(batchResult.summary.totalAmount).toLocaleString('en-IN', {
                   minimumFractionDigits: 2,
@@ -1296,15 +1369,15 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
 
           {(batchResult.failures.length > 0 || batchResult.duplicates.length > 0) && (
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs space-y-1.5">
-              <p className="font-bold text-amber-900">Skipped / Failed Flats:</p>
+              <p className="font-bold text-amber-900">{tx(language, 'Skipped / Failed Flats:', 'বাদ পড়া / ব্যর্থ ফ্ল্যাটসমূহ:')}</p>
               {batchResult.duplicates.map((d, idx) => (
                 <p key={`dup-${idx}`} className="text-amber-900">
-                  • <strong>Flat {d.flatNo || d.propertyId}</strong> (Duplicate): {d.reason}
+                  • <strong>{tx(language, 'Flat', 'ফ্ল্যাট')} {d.flatNo || d.propertyId}</strong> ({tx(language, 'Duplicate', 'ডুপ্লিকেট')}): {d.reason}
                 </p>
               ))}
               {batchResult.failures.map((f, idx) => (
                 <p key={`fail-${idx}`} className="text-red-800">
-                  • <strong>Flat {f.flatNo || f.propertyId}</strong> (Failed): {f.reason}
+                  • <strong>{tx(language, 'Flat', 'ফ্ল্যাট')} {f.flatNo || f.propertyId}</strong> ({tx(language, 'Failed', 'ব্যর্থ')}): {f.reason}
                 </p>
               ))}
             </div>
@@ -1315,12 +1388,12 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
               <table className="w-full text-left text-xs">
                 <thead className="bg-[#536B4D] text-white">
                   <tr>
-                    <th className="px-3 py-2 font-semibold">Invoice No</th>
-                    <th className="px-3 py-2 font-semibold">Flat No</th>
-                    <th className="px-3 py-2 font-semibold">Owner</th>
-                    <th className="px-3 py-2 font-semibold">Purpose</th>
-                    <th className="px-3 py-2 font-semibold text-right">Net Amount</th>
-                    <th className="px-3 py-2 font-semibold text-right">Print / View</th>
+                    <th className="px-3 py-2 font-semibold">{tx(language, 'Invoice No', 'ইনভয়েস নম্বর')}</th>
+                    <th className="px-3 py-2 font-semibold">{tx(language, 'Flat No', 'ফ্ল্যাট')}</th>
+                    <th className="px-3 py-2 font-semibold">{tx(language, 'Owner', 'মালিক')}</th>
+                    <th className="px-3 py-2 font-semibold">{tx(language, 'Purpose', 'উদ্দেশ্য')}</th>
+                    <th className="px-3 py-2 font-semibold text-right">{tx(language, 'Net Amount', 'নিট পরিমাণ')}</th>
+                    <th className="px-3 py-2 font-semibold text-right">{tx(language, 'Print / View', 'প্রিন্ট / দেখুন')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E8E1D4]">
@@ -1340,7 +1413,7 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                           className="inline-flex items-center gap-1 text-xs font-semibold text-[#536B4D] hover:underline cursor-pointer"
                         >
                           <Printer className="h-3.5 w-3.5" />
-                          <span>View / Print</span>
+                          <span>{tx(language, 'View / Print', 'দেখুন / প্রিন্ট')}</span>
                         </button>
                       </td>
                     </tr>

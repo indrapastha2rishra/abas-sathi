@@ -2,10 +2,10 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
-const ts=require('typescript');
+const esbuild=require('esbuild');
 const root=path.resolve(__dirname,'..');
 const utilSrc=fs.readFileSync(path.join(root,'src/utils/permissions.ts'),'utf8');
-const transpiled=ts.transpileModule(utilSrc,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+const transpiled=esbuild.transformSync(utilSrc,{loader:'ts',format:'cjs',target:'es2022'}).code;
 const exportBag={};const moduleBag={exports:exportBag};new Function('exports','module',transpiled)(exportBag,moduleBag);
 const {permissionGranted,actionForTab,moduleForTab,PERMISSION_MODULES}=moduleBag.exports;
 
@@ -36,9 +36,9 @@ test('backend uses database permission sheet and default-deny enforcement',()=>{
  assert.match(backend,/requireRole_\(session,\["Admin"\]\);\s*requirePermission_\(session,"Role Permission Management","Can_View"\)/);
  assert.match(backend,/Permission denied by Role_Permission configuration/);
  assert.match(backend,/function residentViewSession_\(session,viewAsResident\)/);
- assert.ok(backend.includes("String(session.ownershipId||\"\")+\"|\"+String(session.ownerId||\"\")"),"Dashboard cache must isolate resident ownership sessions");
+ assert.ok(backend.includes('String(viewSession.ownershipId||"")+"|"+String(viewSession.ownerId||"")'),"Dashboard cache must isolate resident ownership sessions");
  assert.match(backend,/Resident View requires both PropertyID and Ownership_ID linked to your user account/);
- assert.match(backend,/const currentRows=findRowsByHeaderValue_\(ss.getSheetByName\("Ownership History"\),"PropertyID",propertyId\)/);
+ assert.match(backend,/sheetObjects_\(societySheet_\(session,"Ownership History"\)\.sh\)/);
  assert.match(backend,/case "deleteRolePermission": return deleteRolePermission_\(session, body\)/);
 });
 
@@ -56,8 +56,11 @@ test('front-end resident mode uses actual role and Resident permissions separate
  assert.match(context,/!currentUser\.Ownership_ID/);
  assert.match(context,/permissionGranted\(rolePermissions, effectiveRole/);
  const header=fs.readFileSync(path.join(root,'src/components/common/Header.tsx'),'utf8');
- assert.match(header,/View as Resident/);
- assert.match(header,/Staff Mode/);
+ const i18nSrc=fs.readFileSync(path.join(root,'src/utils/i18n.ts'),'utf8');
+ assert.match(header,/headerViewAsResident/);
+ assert.match(header,/headerStaffMode/);
+ assert.match(i18nSrc,/View as Resident/);
+ assert.match(i18nSrc,/Staff Mode/);
 });
 
 test('empty Role_Permission sheet is seeded with segregated starter permissions for all four roles',()=>{

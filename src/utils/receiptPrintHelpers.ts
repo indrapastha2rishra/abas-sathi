@@ -100,6 +100,7 @@ export interface EnrichedReceiptAllocationRow {
   invoiceNumber: string;
   billingPeriod: string;
   purpose: string;
+  outstandingBefore: number;
   invoiceAmount: number;
   allocatedAmount: number;
   outstandingAmount: number;
@@ -141,6 +142,7 @@ export function enrichReceiptAllocationRows(
       invoiceNumber: cleanStr(alloc.Invoice_Number || matchedInv?.Invoice_Number || alloc.InvoiceID) || 'N/A',
       billingPeriod,
       purpose,
+      outstandingBefore: toInvoiceAmount(alloc.Outstanding_Before),
       invoiceAmount: toInvoiceAmount(alloc.Invoice_Amount),
       allocatedAmount: toInvoiceAmount(alloc.Allocated_Amount),
       outstandingAmount: toInvoiceAmount(alloc.Outstanding_After),

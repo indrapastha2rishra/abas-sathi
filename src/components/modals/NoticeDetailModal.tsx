@@ -7,6 +7,8 @@ import React, { useEffect, useState } from 'react';
 import { Calendar, Download, FileText, X, AlertCircle } from 'lucide-react';
 import { NoticeMaster } from '../../types/database';
 import { formatDateDisplay } from '../../utils/dateFormat';
+import { useApp } from '../../context/AppContext';
+import { tx } from '../../utils/i18n';
 
 interface NoticeDetailModalProps {
   notice: NoticeMaster | null;
@@ -21,6 +23,7 @@ export const NoticeDetailModal: React.FC<NoticeDetailModalProps> = ({
   onDownloadAttachment,
   downloadError,
 }) => {
+  const { language, t } = useApp();
   const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
@@ -84,7 +87,7 @@ export const NoticeDetailModal: React.FC<NoticeDetailModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close notice"
+            aria-label={tx(language, 'Close notice', 'নোটিশ বন্ধ করুন')}
             className="shrink-0 rounded-lg p-1.5 text-[#29352D]/70 hover:bg-[#E8E1D4] hover:text-[#29352D] transition-colors cursor-pointer"
           >
             <X className="h-5 w-5" />
@@ -97,20 +100,20 @@ export const NoticeDetailModal: React.FC<NoticeDetailModalProps> = ({
             <span className="inline-flex items-center gap-1.5">
               <Calendar className="h-3.5 w-3.5 text-[#536B4D]" />
               <span>
-                Published: <strong className="text-[#29352D]">{formatDateDisplay(notice.Publish_Date, '—')}</strong>
+                {tx(language, 'Published:', 'প্রকাশিত:')} <strong className="text-[#29352D]">{formatDateDisplay(notice.Publish_Date, '—')}</strong>
               </span>
             </span>
             <span>
-              Valid Till:{' '}
+              {tx(language, 'Valid Till:', 'মেয়াদ:')}{' '}
               <strong className="text-[#29352D]">
-                {notice.Expiry_Date ? formatDateDisplay(notice.Expiry_Date, '—') : 'No Expiry'}
+                {notice.Expiry_Date ? formatDateDisplay(notice.Expiry_Date, '—') : tx(language, 'No Expiry', 'মেয়াদহীন')}
               </strong>
             </span>
           </div>
           {notice.Created_By && (
             <span className="inline-flex items-center gap-1 text-[11px] text-gray-500">
               <FileText className="h-3.5 w-3.5 text-[#536B4D]" />
-              Issued by: <strong className="text-[#29352D]">{notice.Created_By}</strong>
+              {tx(language, 'Issued by:', 'প্রদানকারী:')} <strong className="text-[#29352D]">{notice.Created_By}</strong>
             </span>
           )}
         </div>
@@ -126,7 +129,7 @@ export const NoticeDetailModal: React.FC<NoticeDetailModalProps> = ({
 
           <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC]/50 p-4 md:p-5">
             <p className="text-sm leading-relaxed text-[#29352D] whitespace-pre-wrap break-words">
-              {notice.Notice_Description || 'No detailed description provided.'}
+              {notice.Notice_Description || tx(language, 'No detailed description provided.', 'কোনো বিস্তারিত বিবরণ দেওয়া হয়নি।')}
             </p>
           </div>
         </div>
@@ -142,7 +145,7 @@ export const NoticeDetailModal: React.FC<NoticeDetailModalProps> = ({
                 className="inline-flex items-center gap-2 rounded-xl bg-[#536B4D] px-4 py-2 text-xs font-bold text-white hover:bg-[#3F523A] transition-colors cursor-pointer disabled:opacity-60"
               >
                 <Download className="h-4 w-4" />
-                <span>{downloading ? 'Downloading…' : 'Download Circular'}</span>
+                <span>{downloading ? tx(language, 'Downloading…', 'ডাউনলোড হচ্ছে…') : tx(language, 'Download Circular', 'বিজ্ঞপ্তি ডাউনলোড')}</span>
               </button>
             )}
           </div>
@@ -151,7 +154,7 @@ export const NoticeDetailModal: React.FC<NoticeDetailModalProps> = ({
             onClick={onClose}
             className="rounded-xl border border-[#E8E1D4] bg-white px-4 py-2 text-xs font-bold text-[#29352D] hover:bg-[#E8E1D4]/50 transition-colors cursor-pointer"
           >
-            Close
+            {t.actionClose}
           </button>
         </div>
       </div>

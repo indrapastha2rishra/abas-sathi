@@ -9,22 +9,23 @@ import { toReportDateKey } from './reportHelpers';
 export interface MonthOption {
   value: number;
   label: string;
+  bnLabel: string;
   shortLabel: string;
 }
 
 export const MONTH_OPTIONS: MonthOption[] = [
-  { value: 1, label: 'January', shortLabel: 'Jan' },
-  { value: 2, label: 'February', shortLabel: 'Feb' },
-  { value: 3, label: 'March', shortLabel: 'Mar' },
-  { value: 4, label: 'April', shortLabel: 'Apr' },
-  { value: 5, label: 'May', shortLabel: 'May' },
-  { value: 6, label: 'June', shortLabel: 'Jun' },
-  { value: 7, label: 'July', shortLabel: 'Jul' },
-  { value: 8, label: 'August', shortLabel: 'Aug' },
-  { value: 9, label: 'September', shortLabel: 'Sep' },
-  { value: 10, label: 'October', shortLabel: 'Oct' },
-  { value: 11, label: 'November', shortLabel: 'Nov' },
-  { value: 12, label: 'December', shortLabel: 'Dec' },
+  { value: 1, label: 'January', bnLabel: 'জানুয়ারি', shortLabel: 'Jan' },
+  { value: 2, label: 'February', bnLabel: 'ফেব্রুয়ারি', shortLabel: 'Feb' },
+  { value: 3, label: 'March', bnLabel: 'মার্চ', shortLabel: 'Mar' },
+  { value: 4, label: 'April', bnLabel: 'এপ্রিল', shortLabel: 'Apr' },
+  { value: 5, label: 'May', bnLabel: 'মে', shortLabel: 'May' },
+  { value: 6, label: 'June', bnLabel: 'জুন', shortLabel: 'Jun' },
+  { value: 7, label: 'July', bnLabel: 'জুলাই', shortLabel: 'Jul' },
+  { value: 8, label: 'August', bnLabel: 'আগস্ট', shortLabel: 'Aug' },
+  { value: 9, label: 'September', bnLabel: 'সেপ্টেম্বর', shortLabel: 'Sep' },
+  { value: 10, label: 'October', bnLabel: 'অক্টোবর', shortLabel: 'Oct' },
+  { value: 11, label: 'November', bnLabel: 'নভেম্বর', shortLabel: 'Nov' },
+  { value: 12, label: 'December', bnLabel: 'ডিসেম্বর', shortLabel: 'Dec' },
 ];
 
 export interface FinancialYearOption {
@@ -119,8 +120,10 @@ export function resolveDefaultMonth(referenceDate: Date = new Date()): number {
   return referenceDate.getMonth() + 1;
 }
 
-export function getMonthLabel(month: number): string {
-  return MONTH_OPTIONS.find((m) => m.value === month)?.label || '';
+export function getMonthLabel(month: number, language: 'en' | 'bn' = 'en'): string {
+  const found = MONTH_OPTIONS.find((m) => m.value === month);
+  if (!found) return '';
+  return language === 'bn' ? found.bnLabel : found.label;
 }
 
 export function resolveEffectiveMonthRangeInFY(

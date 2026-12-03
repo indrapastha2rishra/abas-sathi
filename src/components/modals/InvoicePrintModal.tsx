@@ -388,7 +388,7 @@ export const InvoicePrintModal: React.FC = () => {
               </div>
               <div className="text-left sm:text-right print:text-right shrink-0">
                 <span className="inline-block rounded-md bg-[#536B4D]/10 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-[#536B4D] uppercase">
-                  MAINTENANCE INVOICE / বিল
+                  MAINTENANCE INVOICE
                 </span>
                 <p className="mt-1 text-sm font-bold text-[#29352D]">{previewInvoice.Invoice_Number}</p>
                 <p className="text-[11px] text-gray-500">Billing Date: {formatDateDisplay(previewInvoice.Billing_Date, '—')}</p>
@@ -402,7 +402,7 @@ export const InvoicePrintModal: React.FC = () => {
               className="grid grid-cols-1 sm:grid-cols-12 print:grid-cols-12 gap-3 my-3 p-3 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4]"
             >
             <div className="sm:col-span-5 print:col-span-5">
-              <p className="text-xs font-bold uppercase tracking-wider text-[#536B4D]">Billed To / সদস্যের নাম</p>
+              <p className="text-xs font-bold uppercase tracking-wider text-[#536B4D]">Billed To</p>
               <h3 className="text-base font-bold text-[#29352D] mt-1">{ownerDetails.ownerName || '—'}</h3>
               <div data-testid="invoice-owner-contact-details" className="mt-1 space-y-0.5 text-[11px] text-[#29352D]/80 leading-snug">
                 <p className="break-words">
@@ -433,7 +433,7 @@ export const InvoicePrintModal: React.FC = () => {
             </div>
             <div className="sm:col-span-7 print:col-span-7 sm:border-l print:border-l sm:border-[#E8E1D4] print:border-[#E8E1D4] sm:pl-5 print:pl-5">
               <p className="text-xs font-bold uppercase tracking-wider text-[#536B4D]">
-                Property Details / সম্পত্তির বিবরণ
+                Property Details
               </p>
               <div className="mt-2 grid grid-cols-2 sm:grid-cols-3 print:grid-cols-3 gap-x-4 gap-y-1.5 text-xs text-[#29352D]/85">
                 <div>
@@ -528,7 +528,7 @@ export const InvoicePrintModal: React.FC = () => {
                 {Number(previewInvoice.Late_Fee || 0) > 0 && (
                   <tr>
                     <td className="px-3 py-1.5 font-medium">2</td>
-                    <td className="px-3 py-1.5 text-amber-700">Late Payment Surcharge / বিলম্ব ফি</td>
+                    <td className="px-3 py-1.5 text-amber-700">Late Payment Surcharge</td>
                     <td className="px-3 py-1.5 text-right">-</td>
                     <td className="px-3 py-1.5 text-right">-</td>
                     <td className="px-3 py-1.5 text-right font-medium text-amber-700">+₹{Number(previewInvoice.Late_Fee || 0).toFixed(2)}</td>
@@ -540,7 +540,7 @@ export const InvoicePrintModal: React.FC = () => {
                     <tr>
                       <td className="px-3 py-1.5 font-medium">3</td>
                       <td className={`px-3 py-1.5 ${disc > 0 ? 'text-emerald-700' : 'text-amber-700'}`}>
-                        {disc > 0 ? 'Early Bird Concession / রিবেট' : 'Discount / Round-Off Adjustment'}
+                        {disc > 0 ? 'Early Bird Concession' : 'Discount / Round-Off Adjustment'}
                       </td>
                       <td className="px-3 py-1.5 text-right">-</td>
                       <td className="px-3 py-1.5 text-right">-</td>
@@ -553,7 +553,7 @@ export const InvoicePrintModal: React.FC = () => {
                 {Number(previewInvoice.Adjustment_Amount || 0) !== 0 && (
                   <tr>
                     <td className="px-3 py-1.5 font-medium">4</td>
-                    <td className="px-3 py-1.5">Prior Adjustment / সমন্বয়</td>
+                    <td className="px-3 py-1.5">Prior Adjustment</td>
                     <td className="px-3 py-1.5 text-right">-</td>
                     <td className="px-3 py-1.5 text-right">-</td>
                     <td className="px-3 py-1.5 text-right font-medium">
@@ -570,7 +570,7 @@ export const InvoicePrintModal: React.FC = () => {
           {/* Totals & Status */}
           <div className="flex flex-col sm:flex-row print:flex-row justify-between items-start sm:items-center print:items-center gap-4 pt-3 border-t border-[#E8E1D4]">
             <div className="text-[11px] text-[#29352D]/80 max-w-md leading-snug">
-              <p className="font-semibold text-[#536B4D]">Payment Instructions / পেমেন্ট নির্দেশিকা:</p>
+              <p className="font-semibold text-[#536B4D]">Payment Instructions:</p>
               <p>• Please obtain current verified bank/UPI details from your Society Admin.</p>
               <p>• Please quote Flat No &amp; Invoice No in payment remarks.</p>
             </div>
@@ -604,7 +604,7 @@ export const InvoicePrintModal: React.FC = () => {
           {/* Last Payment Details */}
           <div data-testid="invoice-last-payment-section" className="my-3 p-3 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4] break-inside-avoid">
             <h4 className="text-[11px] font-bold uppercase tracking-wider text-[#536B4D] mb-1.5">
-              Last Payment Details / সর্বশেষ পেমেন্ট বিবরণ
+              Last Payment Details
             </h4>
             {lastPayment ? (
               <div className="grid grid-cols-2 sm:grid-cols-4 print:grid-cols-4 gap-2.5 text-xs">

@@ -23,10 +23,8 @@ import {
 import { formatRupeesInFigures, formatRupeesInWords } from '../../utils/numberToWords';
 import { generateReceiptPdfFile } from '../../utils/pdfDocumentGenerator';
 import {
-  buildReceiptVerificationData,
   enrichReceiptAllocationRows,
   formatPaymentModeWithRef,
-  resolveReceiptCreatorName,
   resolveStrictOwnerDetails,
 } from '../../utils/receiptPrintHelpers';
 
@@ -50,7 +48,6 @@ export const ReceiptPrintModal: React.FC = () => {
     invoices,
     owners,
     ownerships,
-    currentUser,
     t,
     activeRole,
     residentProperty,
@@ -163,21 +160,7 @@ export const ReceiptPrintModal: React.FC = () => {
     [allocations, mergedInvoices]
   );
 
-  const creatorName = useMemo(
-    () => resolveReceiptCreatorName(previewReceipt, { currentUser }),
-    [previewReceipt, currentUser]
-  );
-
-  const qrData = useMemo(() => {
-    if (!previewReceipt) return null;
-    return buildReceiptVerificationData({
-      receipt: previewReceipt,
-      societyName,
-      receivedFrom: ownerDetails.ownerName,
-    });
-  }, [previewReceipt, societyName, ownerDetails.ownerName]);
-
-  if (!isVisible || !previewReceipt || !qrData) return null;
+  if (!isVisible || !previewReceipt) return null;
 
   const receiptDateDisplay = formatDateDisplay(previewReceipt.Date_Of_Received, '—');
   const flatNoDisplay = String(previewReceipt.Flat_No || '').trim() || '—';
@@ -197,7 +180,6 @@ export const ReceiptPrintModal: React.FC = () => {
       invoices: mergedInvoices,
       owners,
       ownerships,
-      creatorName,
       societyName,
       societyAddress,
       societyRegistrationNo,
@@ -217,19 +199,28 @@ export const ReceiptPrintModal: React.FC = () => {
       data-testid="receipt-print-modal"
       className="receipt-print-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto backdrop-blur-xs print:static print:bg-transparent print:p-0 print:overflow-visible"
     >
-      <div className="relative w-full max-w-3xl max-h-[92vh] flex flex-col rounded-2xl bg-[#F7F4EC] shadow-2xl overflow-hidden border border-[#E8E1D4] animate-in fade-in zoom-in-95 duration-200 print:block print:h-auto print:max-h-none print:bg-white print:shadow-none print:border-none print:overflow-visible">
+      <div className="relative w-full max-w-4xl max-h-[92vh] flex flex-col rounded-2xl bg-[#F7F4EC] shadow-2xl overflow-hidden border border-[#E8E1D4] animate-in fade-in zoom-in-95 duration-200 print:block print:h-auto print:max-h-none print:bg-white print:shadow-none print:border-none print:overflow-visible">
+        {/* Pinned Extreme Top-Right Close (X) Button */}
+        <button
+          type="button"
+          onClick={() => setPreviewReceipt(null)}
+          data-testid="receipt-modal-close-btn"
+          className="print:hidden no-print absolute top-2.5 right-2.5 z-20 flex h-8 w-8 items-center justify-center rounded-lg text-[#29352D]/70 hover:bg-[#E8E1D4] hover:text-[#29352D] transition-colors cursor-pointer"
+          aria-label="Close"
+          title={t.actionClose || 'Close'}
+        >
+          <X className="h-5 w-5" />
+        </button>
+
         {/* Modal Controls Header */}
-        <div className="invoice-print-controls shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[#E8E1D4] bg-[#F7F4EC] px-5 py-3.5">
+        <div className="invoice-print-controls shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[#E8E1D4] bg-[#F7F4EC] pl-4 sm:pl-5 pr-12 py-3.5 print:hidden">
           <div className="flex items-center gap-2 min-w-0">
             <span className="h-3 w-3 rounded-full bg-emerald-600 shrink-0"></span>
             <span className="font-semibold text-[#29352D] text-sm md:text-base truncate">
               {t.actionPrint} - {previewReceipt.Receipt_Number}
             </span>
-            <span className="hidden sm:inline-block rounded-md bg-white px-2 py-0.5 text-[10px] font-semibold text-[#536B4D] border border-[#E8E1D4]">
-              A5 / Half-A4 Layout
-            </span>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 max-w-full">
             {canUseWhatsAppMessaging(activeRole) && (
               <button
                 type="button"
@@ -246,7 +237,7 @@ export const ReceiptPrintModal: React.FC = () => {
               className="flex items-center gap-1.5 rounded-lg border border-[#536B4D] bg-white px-3 py-2 text-xs md:text-sm font-medium text-[#536B4D] shadow-xs hover:bg-[#536B4D]/10 transition-colors cursor-pointer"
             >
               <Download className="h-4 w-4" />
-              <span>Download PDF</span>
+              <span>{t.actionDownload || 'Download PDF'}</span>
             </button>
             <button
               type="button"
@@ -256,23 +247,15 @@ export const ReceiptPrintModal: React.FC = () => {
               <Printer className="h-4 w-4" />
               <span>{t.actionPrint}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setPreviewReceipt(null)}
-              className="rounded-lg p-2 text-[#29352D]/70 hover:bg-[#E8E1D4] hover:text-[#29352D] transition-colors cursor-pointer"
-              aria-label="Close"
-            >
-              <X className="h-5 w-5" />
-            </button>
           </div>
         </div>
 
-        {/* Printable Money Receipt Document Body (A5 / Half-A4 Compact Slip) */}
+        {/* Printable Money Receipt Document Body (Always English, A5 / Half-A4 Compact Slip) */}
         <div className="receipt-print-scroll p-4 md:p-5 overflow-y-auto flex-1 print:p-0 print:overflow-visible">
           <div
             ref={sheetRef}
             data-testid="receipt-half-a4-sheet"
-            className={`receipt-half-a4-sheet mx-auto w-full max-w-[760px] rounded-xl border border-[#E8E1D4] bg-white p-4 md:p-5 text-[#29352D] shadow-xs ${printZoomClass}`}
+            className={`receipt-half-a4-sheet mx-auto w-full max-w-[800px] rounded-xl border border-[#E8E1D4] bg-white p-4 md:p-5 text-[#29352D] shadow-xs ${printZoomClass}`}
           >
             {/* Compact Header */}
             <div className="flex flex-col sm:flex-row sm:items-start justify-between border-b-2 border-emerald-700 pb-2.5 gap-2">
@@ -291,7 +274,7 @@ export const ReceiptPrintModal: React.FC = () => {
               </div>
               <div className="text-left sm:text-right shrink-0">
                 <span className="inline-block rounded bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-emerald-800 uppercase">
-                  MONEY RECEIPT / মানি রসিদ
+                  MONEY RECEIPT
                 </span>
                 <p className="mt-1 text-sm font-bold text-[#29352D] leading-tight">{previewReceipt.Receipt_Number}</p>
                 <p className="text-[11px] text-gray-500">
@@ -352,30 +335,30 @@ export const ReceiptPrintModal: React.FC = () => {
             {/* Compact Bill-wise Settlement Details */}
             <div className="my-2">
               <h4 className="text-[11px] font-bold uppercase tracking-wider text-[#536B4D] mb-1">
-                Bill-wise Allocation Details / বিল অনুযায়ী সমন্বয়
+                Bill-wise Allocation Details
               </h4>
               {enrichedAllocations.length > 0 ? (
                 <div className="overflow-x-auto border border-[#E8E1D4] rounded-lg">
-                  <table className="w-full text-left text-[10.5px]">
+                  <table className="w-full text-left text-[10px]">
                     <thead className="bg-[#E8E1D4] text-[#29352D]">
                       <tr>
-                        <th className="px-2 py-1 font-semibold whitespace-nowrap">Invoice Number</th>
-                        <th className="px-2 py-1 font-semibold whitespace-nowrap">Billing Period</th>
-                        <th className="px-2 py-1 font-semibold">Purpose</th>
-                        <th className="px-2 py-1 font-semibold text-right whitespace-nowrap">Invoice Amount</th>
-                        <th className="px-2 py-1 font-semibold text-right whitespace-nowrap">Allocated Amount</th>
-                        <th className="px-2 py-1 font-semibold text-right whitespace-nowrap">Outstanding Amount</th>
+                        <th className="px-1.5 py-1 font-semibold whitespace-nowrap">Invoice Number</th>
+                        <th className="px-1.5 py-1 font-semibold leading-tight">Billing Period</th>
+                        <th className="px-1.5 py-1 font-semibold">Purpose</th>
+                        <th className="px-1.5 py-1 font-semibold text-right leading-tight">Outstanding Before</th>
+                        <th className="px-1.5 py-1 font-semibold text-right leading-tight">Allocated Amount</th>
+                        <th className="px-1.5 py-1 font-semibold text-right leading-tight">Outstanding Amount</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E8E1D4]">
                       {enrichedAllocations.map((row) => (
                         <tr key={row.allocationId}>
-                          <td className="px-2 py-1 font-medium whitespace-nowrap">{row.invoiceNumber}</td>
-                          <td className="px-2 py-1 whitespace-nowrap">{row.billingPeriod}</td>
-                          <td className="px-2 py-1">{row.purpose}</td>
-                          <td className="px-2 py-1 text-right whitespace-nowrap">₹{row.invoiceAmount.toFixed(2)}</td>
-                          <td className="px-2 py-1 text-right font-bold text-emerald-700 whitespace-nowrap">₹{row.allocatedAmount.toFixed(2)}</td>
-                          <td className="px-2 py-1 text-right whitespace-nowrap">₹{row.outstandingAmount.toFixed(2)}</td>
+                          <td className="px-1.5 py-1 font-medium whitespace-nowrap">{row.invoiceNumber}</td>
+                          <td className="px-1.5 py-1 whitespace-nowrap">{row.billingPeriod}</td>
+                          <td className="px-1.5 py-1">{row.purpose}</td>
+                          <td className="px-1.5 py-1 text-right whitespace-nowrap">₹{row.outstandingBefore.toFixed(2)}</td>
+                          <td className="px-1.5 py-1 text-right font-bold text-emerald-700 whitespace-nowrap">₹{row.allocatedAmount.toFixed(2)}</td>
+                          <td className="px-1.5 py-1 text-right whitespace-nowrap">₹{row.outstandingAmount.toFixed(2)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -395,7 +378,7 @@ export const ReceiptPrintModal: React.FC = () => {
               )}
             </div>
 
-            {/* Compact Footer with QR Verification & Recorded By */}
+            {/* Compact Footer with Honorary Treasurer Authorization */}
             <div className="mt-3 flex justify-between items-end border-t border-dashed border-[#E8E1D4] pt-2 text-[11px] text-gray-500 gap-3">
               <div>
                 <p className="flex items-center gap-1 text-emerald-700 font-medium">
@@ -405,37 +388,12 @@ export const ReceiptPrintModal: React.FC = () => {
                 {activeRole !== 'Resident' && <p className="text-[10px]">Bank: {previewReceipt.Bank_Account || '—'}</p>}
               </div>
 
-              <div className="flex items-end gap-4 shrink-0">
-                <div className="flex flex-col items-center">
-                  <svg
-                    data-testid="receipt-qr-code"
-                    viewBox={`0 0 ${qrData.size + 4} ${qrData.size + 4}`}
-                    width={52}
-                    height={52}
-                    role="img"
-                    aria-label={`Verification QR code for ${previewReceipt.Receipt_Number}`}
-                    className="rounded border border-[#E8E1D4] bg-white p-0.5 shrink-0"
-                  >
-                    <rect x={0} y={0} width={qrData.size + 4} height={qrData.size + 4} fill="#FFFFFF" />
-                    {qrData.modules.map((row, rIdx) =>
-                      row.map((dark, cIdx) =>
-                        dark ? (
-                          <rect key={`${rIdx}-${cIdx}`} x={cIdx + 2} y={rIdx + 2} width={1} height={1} fill="#29352D" />
-                        ) : null
-                      )
-                    )}
-                  </svg>
-                  <span className="mt-0.5 text-[9px] text-gray-500 font-medium">Scan to Verify</span>
-                </div>
-
-                <div className="text-right min-w-[130px]">
-                  <div className="w-32 border-b border-gray-400 mb-1 ml-auto"></div>
-                  <p className="font-semibold text-[#29352D]">Received / Recorded By</p>
-                  <p data-testid="receipt-recorded-by-name" className="text-[10.5px] font-medium text-[#536B4D]">
-                    {creatorName}
-                  </p>
-                  <p className="text-[10px]">{societyName}</p>
-                </div>
+              <div className="text-right min-w-[150px] pt-4 shrink-0">
+                <div className="w-36 border-b border-gray-400 mb-1 ml-auto"></div>
+                <p data-testid="receipt-treasurer-title" className="font-semibold text-[#29352D]">
+                  Honorary Treasurer
+                </p>
+                <p className="text-[10px] text-gray-600">{societyName}</p>
               </div>
             </div>
           </div>
@@ -465,7 +423,6 @@ export const ReceiptPrintModal: React.FC = () => {
                 invoices: mergedInvoices,
                 owners,
                 ownerships,
-                creatorName,
                 societyName,
                 societyAddress,
                 societyRegistrationNo,

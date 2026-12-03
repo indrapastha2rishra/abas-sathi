@@ -28,6 +28,10 @@ import {
   ChevronRight,
   Loader2,
 } from 'lucide-react';
+import {
+  tx,
+  translateStatus,
+} from '../../utils/i18n';
 import { ExpenseRegister, PaymentMode } from '../../types/database';
 
 interface Props {
@@ -50,6 +54,7 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
     setActiveTab,
     canAccessTab,
     hasPermission,
+    language,
     t,
   } = useApp();
 
@@ -140,7 +145,10 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
         setRegisterExpenses([]);
         setRegisterTotal(0);
         setRegisterTotalPages(0);
-        setRegisterError(err?.message || 'Unable to load expenses for the selected period.');
+        setRegisterError(
+          err?.message ||
+            tx(language, 'Unable to load expenses for the selected period.', 'নির্বাচিত সময়কালের খরচের তথ্য লোড করা যায়নি।')
+        );
       })
       .finally(() => {
         if (!cancelled) setRegisterLoading(false);
@@ -249,16 +257,28 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
     });
     if (voucherFile) {
       try { await uploadPrivateFile(voucherFile, 'Expense Voucher', undefined, undefined, 'expenses', newExp.Expense_ID); }
-      catch (uploadError:any) { window.alert(`Expense ${newExp.Voucher_No} was saved, but voucher upload failed: ${uploadError?.message||'Unknown error'}. Retry from Settings → Documents.`); }
+      catch (uploadError:any) {
+        window.alert(
+          tx(
+            language,
+            `Expense ${newExp.Voucher_No} was saved, but voucher upload failed: ${uploadError?.message || 'Unknown error'}. Retry from Settings → Documents.`,
+            `খরচ ${newExp.Voucher_No} সংরক্ষিত হয়েছে, তবে ভাউচার আপলোড ব্যর্থ হয়েছে: ${uploadError?.message || 'অজানা ত্রুটি'}। সেটিংস → ডকুমেন্টস থেকে পুনরায় চেষ্টা করুন।`
+          )
+        );
+      }
     }
 
-    setFormSuccess(`Voucher ${newExp.Voucher_No} created successfully!`);
+    setFormSuccess(
+      tx(language, `Voucher ${newExp.Voucher_No} created successfully!`, `ভাউচার ${newExp.Voucher_No} সফলভাবে তৈরি হয়েছে!`)
+    );
     setTimeout(() => {
       setFormSuccess('');
       setPreviewVoucher(newExp);
       handleSelectSubTab('register');
     }, 1200);
-    } catch (error:any) { window.alert(error?.message || 'Expense could not be saved.'); }
+    } catch (error:any) {
+      window.alert(error?.message || tx(language, 'Expense could not be saved.', 'খরচ সংরক্ষণ করা যায়নি।'));
+    }
     finally { setSavingExpense(false); }
   };
 
@@ -291,10 +311,14 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
         <div>
           <h1 className="text-xl font-bold tracking-tight text-[#29352D] flex items-center gap-2">
             <TrendingDown className="h-5 w-5 text-[#C97958]" />
-            {t.navExpenses} / সোসাইটির খরচ ও ভাউচার
+            {t.navExpenses}
           </h1>
           <p className="text-xs text-gray-500">
-            Realized society expenditures with category breakdown, bank reconciliation, and vouchers
+            {tx(
+              language,
+              'Realized society expenditures with category breakdown, bank reconciliation, and vouchers',
+              'বিভাগভিত্তিক বিশ্লেষণ, ব্যাংক সমন্বয় এবং ভাউচারসহ সোসাইটির প্রকৃত খরচের বিবরণ'
+            )}
           </p>
         </div>
 
@@ -305,7 +329,7 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
               activeSubTab === 'register' ? 'bg-white text-[#536B4D] shadow-xs' : 'text-[#29352D]/70'
             }`}
           >
-            {activeSubTab === 'register' ? `Expense Register (${registerTotal})` : 'Expense Register'}
+            {activeSubTab === 'register' ? `${t.navExpenseRegister} (${registerTotal})` : t.navExpenseRegister}
           </button>
           {hasPermission('Expenses','Can_Create') && <button
             onClick={() => handleSelectSubTab('add')}
@@ -314,7 +338,7 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
             }`}
           >
             <PlusCircle className="h-3.5 w-3.5" />
-            Add Expense
+            {t.navAddExpense}
           </button>}
           {(activeRole === 'Admin' || hasPermission('Expenses', 'Can_View')) && <button
             onClick={() => handleSelectSubTab('categories')}
@@ -322,7 +346,7 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
               activeSubTab === 'categories' ? 'bg-white text-[#536B4D] shadow-xs' : 'text-[#29352D]/70'
             }`}
           >
-            Categories Master ({expenseCategories.length})
+            {tx(language, 'Categories Master', 'বিভাগ মাস্টার')} ({expenseCategories.length})
           </button>}
           {canApproveExpenses && <button
             onClick={() => handleSelectSubTab('pending')}
@@ -330,7 +354,7 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
               activeSubTab === 'pending' ? 'bg-white text-amber-700 shadow-xs' : 'text-[#29352D]/70'
             }`}
           >
-            Pending Approvals ({pendingExpenses.length})
+            {tx(language, 'Pending Approvals', 'অপেক্ষমাণ অনুমোদন')} ({pendingExpenses.length})
           </button>}
         </div>
       </div>
@@ -345,20 +369,20 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap items-end gap-3 flex-1">
                   <div className="min-w-[170px]">
                     <label htmlFor="expense-fy-filter" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
-                      Financial Year
+                      {tx(language, 'Financial Year', 'অর্থবছর (FY)')}
                     </label>
                     <div className="relative">
                       <Calendar className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-[#536B4D]" />
                       <select
                         id="expense-fy-filter"
-                        aria-label="Financial Year"
+                        aria-label={tx(language, 'Financial Year', 'অর্থবছর (FY)')}
                         value={activeFyOption?.fyId || ''}
                         onChange={(e) => handleFyChange(e.target.value)}
                         className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] pl-8 pr-3 py-2 text-xs font-semibold text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
                       >
                         {fyOptions.map((fy) => (
                           <option key={fy.fyId} value={fy.fyId}>
-                            {fy.label}{fy.isCurrent ? ' (Current)' : ''}
+                            {fy.label}{fy.isCurrent ? tx(language, ' (Current)', ' (চলতি)') : ''}
                           </option>
                         ))}
                       </select>
@@ -367,18 +391,18 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
 
                   <div className="min-w-[170px]">
                     <label htmlFor="expense-month-filter" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
-                      Month
+                      {tx(language, 'Month', 'মাস')}
                     </label>
                     <select
                       id="expense-month-filter"
-                      aria-label="Month"
+                      aria-label={tx(language, 'Month', 'মাস')}
                       value={selectedMonth}
                       onChange={(e) => handleMonthChange(Number(e.target.value))}
                       className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-semibold text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
                     >
                       {MONTH_OPTIONS.map((m) => (
                         <option key={m.value} value={m.value}>
-                          {m.label}
+                          {language === 'bn' ? m.bnLabel : m.label}
                         </option>
                       ))}
                     </select>
@@ -390,21 +414,21 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                     className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3.5 py-2 text-xs font-semibold text-[#29352D] hover:bg-[#EFE9DC] transition-colors cursor-pointer"
                   >
                     <RotateCcw className="h-3.5 w-3.5 text-[#536B4D]" />
-                    <span>Reset Filter</span>
+                    <span>{tx(language, 'Reset Filter', 'ফিল্টার রিসেট')}</span>
                   </button>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2 text-xs">
                   <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4] px-3 py-1.5 text-[#29352D] font-medium">
-                    <span className="text-gray-500">Period:</span>
-                    <strong className="text-[#536B4D]">{getMonthLabel(selectedMonth)}</strong>
+                    <span className="text-gray-500">{tx(language, 'Period:', 'সময়কাল:')}</span>
+                    <strong className="text-[#536B4D]">{getMonthLabel(selectedMonth, language)}</strong>
                     <span className="text-gray-400">•</span>
-                    <strong>FY {activeFyOption?.label || '—'}</strong>
+                    <strong>{tx(language, 'FY', 'অর্থবছর')} {activeFyOption?.label || '—'}</strong>
                   </span>
                   {registerLoading && (
                     <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#536B4D]">
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>Loading...</span>
+                      <span>{tx(language, 'Loading...', 'লোড হচ্ছে...')}</span>
                     </span>
                   )}
                 </div>
@@ -421,7 +445,7 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                     onClick={() => { forceNextFetchRef.current = true; setManualReloadTick((n) => n + 1); }}
                     className="font-semibold underline cursor-pointer shrink-0"
                   >
-                    Retry
+                    {tx(language, 'Retry', 'পুনরায় চেষ্টা')}
                   </button>
                 </div>
               )}
@@ -434,7 +458,7 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
               <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
               <input
                 type="text"
-                placeholder="Search voucher no, payee, particulars..."
+                placeholder={tx(language, 'Search voucher no, payee, particulars...', 'ভাউচার নং, প্রাপক বা বিবরণ খুঁজুন...')}
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] pl-9 pr-3 py-2 text-xs text-[#29352D] focus:border-[#536B4D] focus:outline-hidden"
@@ -443,12 +467,12 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
 
             <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
               <select
-                aria-label="Category Filter"
+                aria-label={tx(language, 'Category Filter', 'বিভাগ ফিল্টার')}
                 value={categoryFilter}
                 onChange={(e) => setCategoryFilter(e.target.value)}
                 className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-medium text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
               >
-                <option value="All">All Categories</option>
+                <option value="All">{tx(language, 'All Categories', 'সকল বিভাগ')}</option>
                 {expenseCategories.map((c) => (
                   <option key={c.Category_ID} value={c.Category_Name}>
                     {c.Category_Name}
@@ -458,8 +482,8 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
 
               <div className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800 shrink-0">
                 {activeSubTab === 'pending'
-                  ? `Pending Approvals: ${pendingExpenses.length}`
-                  : `Total Realized: ₹${totalPaidExpenses.toLocaleString('en-IN')}`}
+                  ? `${tx(language, 'Pending Approvals:', 'অপেক্ষমাণ অনুমোদন:')} ${pendingExpenses.length}`
+                  : `${tx(language, 'Total Realized:', 'মোট প্রকৃত ব্যয়:')} ₹${totalPaidExpenses.toLocaleString('en-IN')}`}
               </div>
             </div>
           </div>
@@ -470,15 +494,15 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
               <table className="w-full text-left text-xs">
                 <thead className="bg-[#536B4D] text-white">
                   <tr>
-                    <th className="px-4 py-3 font-semibold">Voucher No</th>
-                    <th className="px-4 py-3 font-semibold">Payment Date</th>
-                    <th className="px-4 py-3 font-semibold">Category</th>
-                    <th className="px-4 py-3 font-semibold">Payee Name</th>
-                    <th className="px-4 py-3 font-semibold">Particulars</th>
-                    <th className="px-4 py-3 font-semibold text-right">Amount (₹)</th>
-                    <th className="px-4 py-3 font-semibold">Mode & Ref</th>
-                    <th className="px-4 py-3 font-semibold text-center">Status</th>
-                    <th className="px-4 py-3 font-semibold text-right">Actions</th>
+                    <th className="px-4 py-3 font-semibold">{tx(language, 'Voucher No', 'ভাউচার নং')}</th>
+                    <th className="px-4 py-3 font-semibold">{tx(language, 'Payment Date', 'পরিশোধের তারিখ')}</th>
+                    <th className="px-4 py-3 font-semibold">{tx(language, 'Category', 'বিভাগ')}</th>
+                    <th className="px-4 py-3 font-semibold">{tx(language, 'Payee Name', 'প্রাপকের নাম')}</th>
+                    <th className="px-4 py-3 font-semibold">{tx(language, 'Particulars', 'বিবরণ')}</th>
+                    <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Amount (₹)', 'পরিমাণ (₹)')}</th>
+                    <th className="px-4 py-3 font-semibold">{tx(language, 'Mode & Ref', 'মাধ্যম ও রেফারেন্স')}</th>
+                    <th className="px-4 py-3 font-semibold text-center">{tx(language, 'Status', 'অবস্থা')}</th>
+                    <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Actions', 'কার্যক্রম')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E8E1D4]">
@@ -503,30 +527,30 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                               : 'bg-amber-100 text-amber-800'
                           }`}
                         >
-                          {exp.Expense_Status}
+                          {translateStatus(exp.Expense_Status, language)}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right space-x-2">
                         {exp.Expense_Status === 'Pending Approval' && hasPermission('Expenses','Can_Approve') ? (
                           <button
-                            onClick={async () => { try { await approveExpense(exp.Expense_ID); } catch (error:any) { window.alert(error?.message || 'Expense approval failed.'); } }}
+                            onClick={async () => { try { await approveExpense(exp.Expense_ID); } catch (error:any) { window.alert(error?.message || tx(language, 'Expense approval failed.', 'খরচ অনুমোদন ব্যর্থ হয়েছে।')); } }}
                             className="px-2.5 py-1 rounded-lg bg-emerald-700 text-white font-bold text-[11px] hover:bg-emerald-800 cursor-pointer shadow-2xs"
                           >
-                            Approve
+                            {t.actionApprove}
                           </button>
                         ) : exp.Expense_Status === 'Approved' && hasPermission('Expenses','Can_Edit') ? (
                           <button
-                            onClick={async () => { try { await markExpensePaid(exp.Expense_ID, exp); } catch (error:any) { window.alert(error?.message || 'Expense payment failed.'); } }}
+                            onClick={async () => { try { await markExpensePaid(exp.Expense_ID, exp); } catch (error:any) { window.alert(error?.message || tx(language, 'Expense payment failed.', 'খরচ পরিশোধ ব্যর্থ হয়েছে।')); } }}
                             className="px-2.5 py-1 rounded-lg bg-[#536B4D] text-white font-bold text-[11px] hover:bg-[#3F523A] cursor-pointer shadow-2xs"
                           >
-                            Mark Paid
+                            {tx(language, 'Mark Paid', 'পরিশোধিত চিহ্নিত করুন')}
                           </button>
                         ) : (
                           <button
                             onClick={() => setPreviewVoucher(exp)}
                             className="text-xs font-semibold text-[#536B4D] hover:underline cursor-pointer"
                           >
-                            Voucher
+                            {tx(language, 'Voucher', 'ভাউচার')}
                           </button>
                         )}
                       </td>
@@ -539,8 +563,12 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                           <Loader2 className="h-4 w-4 animate-spin" />
                           <span>
                             {activeSubTab === 'pending'
-                              ? 'Loading pending expense approvals...'
-                              : `Loading expenses for ${getMonthLabel(selectedMonth)} (FY ${activeFyOption?.label || '—'})...`}
+                              ? tx(language, 'Loading pending expense approvals...', 'অপেক্ষমাণ খরচের অনুমোদন লোড হচ্ছে...')
+                              : tx(
+                                  language,
+                                  `Loading expenses for ${getMonthLabel(selectedMonth, 'en')} (FY ${activeFyOption?.label || '—'})...`,
+                                  `${getMonthLabel(selectedMonth, 'bn')} (অর্থবছর ${activeFyOption?.label || '—'})-এর খরচ লোড হচ্ছে...`
+                                )}
                           </span>
                         </div>
                       </td>
@@ -551,11 +579,11 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                       <td colSpan={9} className="p-8 text-center text-gray-500 italic">
                         {activeSubTab === 'pending'
                           ? (pendingExpenses.length === 0
-                              ? 'No pending expense approvals.'
-                              : 'No pending approvals matching your search or category filter.')
+                              ? tx(language, 'No pending expense approvals.', 'অনুমোদনের অপেক্ষায় কোনো খরচ নেই।')
+                              : tx(language, 'No pending approvals matching your search or category filter.', 'আপনার অনুসন্ধান বা বিভাগ ফিল্টারের সাথে কোনো অপেক্ষমাণ অনুমোদন মেলেনি।'))
                           : (registerExpenses.length === 0
-                              ? 'No records found for the selected period'
-                              : 'No records found for the selected period matching your search or category filter.')}
+                              ? tx(language, 'No records found for the selected period', 'নির্বাচিত সময়কালের জন্য কোনো তথ্য পাওয়া যায়নি')
+                              : tx(language, 'No records found for the selected period matching your search or category filter.', 'নির্বাচিত সময়কালে আপনার অনুসন্ধান বা বিভাগ ফিল্টারের সাথে কোনো তথ্য মেলেনি।'))}
                       </td>
                     </tr>
                   )}
@@ -565,8 +593,16 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
             {activeSubTab === 'register' && registerTotal > 0 && (
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 border-t border-[#E8E1D4] bg-[#F7F4EC] text-xs text-[#29352D]">
                 <span>
-                  Showing {(registerPage - 1) * registerLimit + 1}–{Math.min(registerPage * registerLimit, registerTotal)} of{' '}
-                  <strong>{registerTotal}</strong> records for {getMonthLabel(selectedMonth)} (FY {activeFyOption?.label || '—'})
+                  {language === 'bn' ? (
+                    <>
+                      {getMonthLabel(selectedMonth, 'bn')} (অর্থবছর {activeFyOption?.label || '—'})-এর মোট <strong>{registerTotal}</strong>টি রেকর্ডের মধ্যে {(registerPage - 1) * registerLimit + 1}–{Math.min(registerPage * registerLimit, registerTotal)} দেখানো হচ্ছে
+                    </>
+                  ) : (
+                    <>
+                      Showing {(registerPage - 1) * registerLimit + 1}–{Math.min(registerPage * registerLimit, registerTotal)} of{' '}
+                      <strong>{registerTotal}</strong> records for {getMonthLabel(selectedMonth, 'en')} (FY {activeFyOption?.label || '—'})
+                    </>
+                  )}
                 </span>
                 {registerTotalPages > 1 && (
                   <div className="flex items-center gap-2">
@@ -577,10 +613,10 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                       className="inline-flex items-center gap-1 rounded-lg border border-[#E8E1D4] bg-white px-2.5 py-1 font-semibold text-[#29352D] hover:bg-neutral-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                     >
                       <ChevronLeft className="h-3.5 w-3.5" />
-                      <span>Prev</span>
+                      <span>{tx(language, 'Prev', 'পূর্ববর্তী')}</span>
                     </button>
                     <span className="font-semibold">
-                      Page {registerPage} of {registerTotalPages}
+                      {tx(language, `Page ${registerPage} of ${registerTotalPages}`, `পৃষ্ঠা ${registerPage} / ${registerTotalPages}`)}
                     </span>
                     <button
                       type="button"
@@ -588,7 +624,7 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                       onClick={() => setRegisterPage((p) => Math.min(registerTotalPages, p + 1))}
                       className="inline-flex items-center gap-1 rounded-lg border border-[#E8E1D4] bg-white px-2.5 py-1 font-semibold text-[#29352D] hover:bg-neutral-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                     >
-                      <span>Next</span>
+                      <span>{tx(language, 'Next', 'পরবর্তী')}</span>
                       <ChevronRight className="h-3.5 w-3.5" />
                     </button>
                   </div>
@@ -604,10 +640,14 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
         <div className="max-w-2xl mx-auto rounded-2xl border border-[#E8E1D4] bg-white p-6 shadow-2xs">
           <div className="border-b border-[#E8E1D4] pb-3 mb-6">
             <h2 className="text-lg font-bold text-[#29352D]">
-              Record Society Expenditure / নতুন খরচ অন্তর্ভুক্ত করুন
+              {tx(language, 'Record Society Expenditure', 'নতুন সোসাইটি খরচ অন্তর্ভুক্ত করুন')}
             </h2>
             <p className="text-xs text-gray-500">
-              Per rules: Only "Paid" expenses are counted in actual cash outflow statements.
+              {tx(
+                language,
+                'Per rules: Only "Paid" expenses are counted in actual cash outflow statements.',
+                'নিয়ম অনুযায়ী: শুধুমাত্র "পরিশোধিত" খরচই প্রকৃত নগদ ব্যয়ের বিবরণীতে গণনা করা হয়।'
+              )}
             </p>
           </div>
 
@@ -621,7 +661,7 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
           <form onSubmit={handleCreateExpense} className="space-y-4 text-xs">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block font-semibold mb-1">Expense Category / খরচের বিভাগ:</label>
+                <label className="block font-semibold mb-1">{tx(language, 'Expense Category:', 'খরচের বিভাগ:')}</label>
                 <select
                   value={category}
                   onChange={(e) => {
@@ -640,7 +680,7 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
               </div>
 
               <div>
-                <label className="block font-semibold mb-1">Subcategory / উপ-বিভাগ:</label>
+                <label className="block font-semibold mb-1">{tx(language, 'Subcategory:', 'উপ-বিভাগ:')}</label>
                 <input
                   type="text"
                   value={subcategory}
@@ -651,7 +691,7 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
             </div>
 
             <div>
-              <label className="block font-semibold mb-1">Payee / Vendor Name (প্রাপক):</label>
+              <label className="block font-semibold mb-1">{tx(language, 'Payee / Vendor Name:', 'প্রাপক / ভেন্ডরের নাম:')}</label>
               <input
                 type="text"
                 required
@@ -663,11 +703,11 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
             </div>
 
             <div>
-              <label className="block font-semibold mb-1">Particulars / বিবরণ:</label>
+              <label className="block font-semibold mb-1">{tx(language, 'Particulars:', 'বিবরণ:')}</label>
               <textarea
                 required
                 rows={2}
-                placeholder="Describe expenditure purpose, invoice reference, or duty hours..."
+                placeholder={tx(language, 'Describe expenditure purpose, invoice reference, or duty hours...', 'খরচের উদ্দেশ্য, বিল রেফারেন্স বা কাজের বিবরণ লিখুন...')}
                 value={particulars}
                 onChange={(e) => setParticulars(e.target.value)}
                 className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D]"
@@ -675,41 +715,41 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
             </div>
 
             <div>
-              <label className="block font-semibold mb-1">Supporting Voucher / Invoice (Optional):</label>
+              <label className="block font-semibold mb-1">{tx(language, 'Supporting Voucher / Invoice (Optional):', 'সহায়ক ভাউচার / বিল (ঐচ্ছিক):')}</label>
               <input type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" onChange={(e)=>setVoucherFile(e.target.files?.[0]||null)} className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D]"/>
-              <p className="text-[10px] text-gray-500 mt-1">Private Drive upload, PDF/JPG/PNG up to 5 MB.</p>
+              <p className="text-[10px] text-gray-500 mt-1">{tx(language, 'Private Drive upload, PDF/JPG/PNG up to 5 MB.', 'প্রাইভেট ড্রাইভ আপলোড, PDF/JPG/PNG সর্বোচ্চ ৫ এমবি।')}</p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
-                <label className="block font-semibold mb-1">Amount (₹) / টাকার অঙ্ক:</label>
+                <label className="block font-semibold mb-1">{tx(language, 'Amount (₹):', 'টাকার অঙ্ক (₹):')}</label>
                 <input
                   type="number"
                   min="1"
                   step="0.01"
                   required
-                  placeholder="e.g. 5000"
+                  placeholder={tx(language, 'e.g. 5000', 'যেমন ৫০০০')}
                   value={amount}
                   onChange={(e) => setAmount(Number(e.target.value))}
                   className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 font-bold text-base text-[#29352D]"
                 />
               </div>
               <div>
-                <label className="block font-semibold mb-1">Payment Mode:</label>
+                <label className="block font-semibold mb-1">{tx(language, 'Payment Mode:', 'পরিশোধের মাধ্যম:')}</label>
                 <select
                   value={mode}
                   onChange={(e) => setMode(e.target.value as PaymentMode)}
                   className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D]"
                 >
-                  <option value="NEFT">NEFT / Net Banking</option>
+                  <option value="NEFT">{tx(language, 'NEFT / Net Banking', 'NEFT / নেট ব্যাংকিং')}</option>
                   <option value="UPI">UPI</option>
-                  <option value="Cheque">Cheque</option>
-                  <option value="Cash">Petty Cash</option>
-                  <option value="Card">Debit/Credit Card</option>
+                  <option value="Cheque">{tx(language, 'Cheque', 'চেক')}</option>
+                  <option value="Cash">{tx(language, 'Petty Cash', 'নগদ')}</option>
+                  <option value="Card">{tx(language, 'Debit/Credit Card', 'ডেবিট/ক্রেডিট কার্ড')}</option>
                 </select>
               </div>
               <div>
-                <label className="block font-semibold mb-1">UTR / Cheque Ref:</label>
+                <label className="block font-semibold mb-1">{tx(language, 'UTR / Cheque Ref:', 'UTR / চেক রেফারেন্স:')}</label>
                 <input
                   type="text"
                   placeholder="e.g. NEFT/10294"
@@ -722,7 +762,7 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block font-semibold mb-1">Bank Account Disbursed From:</label>
+                <label className="block font-semibold mb-1">{tx(language, 'Bank Account Disbursed From:', 'ব্যাংক অ্যাকাউন্ট:')}</label>
                 <select
                   value={bankAccount}
                   onChange={(e) => setBankAccount(e.target.value)}
@@ -730,14 +770,18 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                 >
                   {bankAccounts.map((b) => (
                     <option key={b.BankAccount_ID} value={b.BankAccount_ID}>
-                      {b.Bank_Name} ({b.Account_Type}) - Balance: ₹{b.Current_Balance.toLocaleString('en-IN')}
+                      {b.Bank_Name} ({b.Account_Type}) - {tx(language, 'Balance:', 'স্থিতি:')} ₹{b.Current_Balance.toLocaleString('en-IN')}
                     </option>
                   ))}
                 </select>
               </div>
 
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                New expenses are always saved as <strong>Pending Approval</strong>. An authorized Admin/Accountant must approve and pay them after checking the supporting documents and available bank balance.
+                {language === 'bn' ? (
+                  <>নতুন খরচ সর্বদা <strong>অনুমোদনের অপেক্ষায়</strong> হিসেবে সংরক্ষিত হয়। সহায়ক নথি ও ব্যাংক স্থিতি যাচাই করে অনুমোদিত অ্যাডমিন/হিসাবরক্ষক তা অনুমোদন ও পরিশোধ করবেন।</>
+                ) : (
+                  <>New expenses are always saved as <strong>Pending Approval</strong>. An authorized Admin/Accountant must approve and pay them after checking the supporting documents and available bank balance.</>
+                )}
               </div>
             </div>
 
@@ -745,16 +789,18 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
               <button
                 type="button"
                 onClick={() => handleSelectSubTab('register')}
-                className="px-4 py-2.5 rounded-xl border border-[#E8E1D4] text-[#29352D] hover:bg-neutral-100"
+                className="px-4 py-2.5 rounded-xl border border-[#E8E1D4] text-[#29352D] hover:bg-neutral-100 cursor-pointer"
               >
-                Cancel
+                {t.actionCancel}
               </button>
               <button
                 type="submit"
                 disabled={savingExpense}
                 className="px-6 py-2.5 rounded-xl bg-[#536B4D] text-white font-bold hover:bg-[#3F523A] shadow-xs cursor-pointer disabled:opacity-50"
               >
-                {savingExpense ? 'Saving expense & voucher…' : 'Create Voucher & Record'}
+                {savingExpense
+                  ? tx(language, 'Saving expense & voucher…', 'খরচ ও ভাউচার সংরক্ষণ হচ্ছে…')
+                  : tx(language, 'Create Voucher & Record', 'ভাউচার তৈরি ও সংরক্ষণ করুন')}
               </button>
             </div>
           </form>
@@ -765,19 +811,19 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
       {activeSubTab === 'categories' && (
         <div className="rounded-2xl border border-[#E8E1D4] bg-white overflow-hidden shadow-2xs">
           <div className="p-4 border-b border-[#E8E1D4] bg-[#F7F4EC]">
-            <h3 className="font-bold text-[#29352D] text-sm">Expense Category Master (Sheet I)</h3>
-            <p className="text-xs text-gray-500">Row-based structure as mandated by database specification</p>
+            <h3 className="font-bold text-[#29352D] text-sm">{tx(language, 'Expense Category Master (Sheet I)', 'খরচের বিভাগ মাস্টার (শিট I)')}</h3>
+            <p className="text-xs text-gray-500">{tx(language, 'Row-based structure as mandated by database specification', 'ডেটাবেস কাঠামো অনুযায়ী সারিভিত্তিক বিন্যাস')}</p>
           </div>
 
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-[#536B4D] text-white">
                 <tr>
-                  <th className="px-4 py-3 font-semibold">Category ID</th>
-                  <th className="px-4 py-3 font-semibold">Category Name</th>
-                  <th className="px-4 py-3 font-semibold">Default Subcategory</th>
-                  <th className="px-4 py-3 font-semibold">Description</th>
-                  <th className="px-4 py-3 font-semibold text-center">Status</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Category ID', 'বিভাগ আইডি')}</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Category Name', 'বিভাগের নাম')}</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Default Subcategory', 'ডিফল্ট উপ-বিভাগ')}</th>
+                  <th className="px-4 py-3 font-semibold">{tx(language, 'Description', 'বিবরণ')}</th>
+                  <th className="px-4 py-3 font-semibold text-center">{tx(language, 'Status', 'অবস্থা')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E8E1D4]">
@@ -789,7 +835,7 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                     <td className="px-4 py-3 text-gray-600">{c.Description}</td>
                     <td className="px-4 py-3 text-center">
                       <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                        {c.Status}
+                        {translateStatus(c.Status, language)}
                       </span>
                     </td>
                   </tr>
