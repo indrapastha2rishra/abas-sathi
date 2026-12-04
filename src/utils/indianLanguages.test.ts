@@ -9,7 +9,9 @@ import {
   INDIAN_CONSTITUTIONAL_LANGUAGES,
   NOTICE_LANGUAGE_OPTIONS,
   buildNoticeTranslationCacheKey,
+  computeNoticeDescriptionHash,
   computeNoticeSourceHash,
+  detectNoticeTextLanguage,
   findNoticeLanguageOption,
   formatNoticeLanguageOptionLabel,
   isTranslatableNoticeLanguage,
@@ -80,10 +82,13 @@ test('formatNoticeLanguageOptionLabel includes native script for Indian Constitu
   assert.equal(formatNoticeLanguageOptionLabel(orig), 'Original (As Published)');
 });
 
-test('buildNoticeTranslationCacheKey changes when notice ID, target language, or source text changes', () => {
+test('buildNoticeTranslationCacheKey changes when notice ID, target language, or description changes', () => {
   const h1 = computeNoticeSourceHash('Water Tank Cleaning', 'Tomorrow 10 AM to 2 PM', 'Maintenance');
   const h2 = computeNoticeSourceHash('Water Tank Cleaning', 'Tomorrow 11 AM to 3 PM', 'Maintenance');
   assert.notEqual(h1, h2);
+
+  assert.equal(computeNoticeDescriptionHash('Tomorrow 10 AM to 2 PM'), computeNoticeDescriptionHash('Tomorrow 10 AM to 2 PM'));
+  assert.notEqual(computeNoticeDescriptionHash('Tomorrow 10 AM to 2 PM'), computeNoticeDescriptionHash('Tomorrow 11 AM to 3 PM'));
 
   const k1 = buildNoticeTranslationCacheKey('NOT-001', 'hi', h1);
   const k2 = buildNoticeTranslationCacheKey('NOT-001', 'bn', h1);
@@ -91,4 +96,11 @@ test('buildNoticeTranslationCacheKey changes when notice ID, target language, or
   assert.notEqual(k1, k2);
   assert.notEqual(k1, k3);
   assert.equal(k1, buildNoticeTranslationCacheKey('NOT-001', 'HI', h1));
+});
+
+test('detectNoticeTextLanguage detects script accurately for Indian scripts and English', () => {
+  assert.equal(detectNoticeTextLanguage('Water supply will remain suspended tomorrow.'), 'en');
+  assert.equal(detectNoticeTextLanguage('শনিবার সকাল ৯টা থেকে জল সরবরাহ বন্ধ থাকবে।'), 'bn');
+  assert.equal(detectNoticeTextLanguage('शनिवार को पानी की सप्लाई बंद रहेगी।'), 'hi');
+  assert.equal(detectNoticeTextLanguage('சனிக்கிழமை குடிநீர் விநியோகம் நிறுத்தப்படும்.'), 'ta');
 });

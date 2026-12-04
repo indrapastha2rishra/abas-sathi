@@ -308,6 +308,26 @@ interface AppContextType {
 
   confirmAndAllocatePayment: (receiptId: string, customAllocations?: { invoiceId: string; amount: number }[], receiptRecord?: FundInflowRegister) => Promise<FundInflowRegister>;
 
+  recordConfirmedPayment: (params: {
+    requestId?: string;
+    propertyId: string;
+    ownershipId: string;
+    ownerId: string;
+    dateOfReceived: string;
+    amount: number;
+    mode: PaymentMode;
+    reference: string;
+    bankAccount: string;
+    remarks?: string;
+    fileReference?: string;
+    allocations: Array<{ invoiceId: string; amount: number }>;
+  }) => Promise<{
+    receipt: FundInflowRegister;
+    allocations: BillWiseDetails[];
+    transactionId: string;
+    receiptNo: string;
+  }>;
+
   addExpense: (params: Omit<ExpenseRegister, 'Expense_ID' | 'Voucher_No' | 'Created_At' | 'Created_By' | 'Approved_At' | 'Approved_By' | 'Cancelled_At' | 'Cancelled_By' | 'Cancellation_Reason'>) => Promise<ExpenseRegister>;
 
   approveExpense: (expenseId: string) => Promise<void>;
@@ -591,7 +611,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     // ledger. Reusing the same ID makes an ambiguous network retry idempotent.
     const idempotentActions = new Set([
       'createRecord','updateRecord','cancelRecord','generateInvoice','generateInvoicesBatch','cancelInvoice',
-      'submitPayment','confirmPayment','rejectPayment','allocatePayment','createExpense',
+      'submitPayment','confirmPayment','rejectPayment','allocatePayment','recordConfirmedPayment','createExpense',
       'approveExpense','markExpensePaid','cancelExpense',
       'postOpeningBalances','finalizeYearEndClosing'
     ]);
@@ -625,11 +645,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
           moduleDataCache.current.clear();
           invalidateScopedSnapshotModules(scopeKey);
           clearPeriodPageCache();
-          if (['generateInvoice', 'generateInvoicesBatch', 'cancelInvoice', 'submitPayment', 'confirmPayment', 'rejectPayment', 'allocatePayment', 'createExpense', 'approveExpense', 'markExpensePaid', 'cancelExpense'].includes(action)) {
+          if (['generateInvoice', 'generateInvoicesBatch', 'cancelInvoice', 'submitPayment', 'confirmPayment', 'rejectPayment', 'allocatePayment', 'recordConfirmedPayment', 'createExpense', 'approveExpense', 'markExpensePaid', 'cancelExpense'].includes(action)) {
             setPeriodDataRevision((v) => v + 1);
           }
         }
-        if (['confirmPayment','markExpensePaid','cancelExpense','postOpeningBalances','finalizeYearEndClosing'].includes(action)) {
+        if (['confirmPayment','recordConfirmedPayment','markExpensePaid','cancelExpense','postOpeningBalances','finalizeYearEndClosing'].includes(action)) {
           clearFundBalanceCache(saved.societyCode, saved.user?.userId);
         }
         try { sessionStorage.removeItem(`abasSathiDashboardSummary:${saved.societyCode}:${saved.user?.userId}`); } catch {}
@@ -1979,6 +1999,94 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     return confirmedReceipt;
   };
 
+  // Atomic Admin/Accountant confirmed payment recording -> writes Fund Inflow Register + Bill Wise Details.
+  const recordConfirmedPayment: AppContextType['recordConfirmedPayment'] = async (params) => {
+    let result: any;
+    try {
+      result = await apiCall('recordConfirmedPayment', {
+        requestId: params.requestId,
+        propertyId: params.propertyId,
+        ownershipId: params.ownershipId,
+        ownerId: params.ownerId,
+        dateOfReceived: params.dateOfReceived,
+        amount: params.amount,
+        mode: params.mode,
+        reference: params.reference,
+        bankAccount: params.bankAccount,
+        remarks: params.remarks || '',
+        fileReference: params.fileReference || '',
+        allocations: params.allocations,
+      });
+    } catch (error: any) {
+      if (
+        (error instanceof BackendRequestError && error.code === 'UNSUPPORTED_ACTION') ||
+        /unsupported action/i.test(String(error?.message || ''))
+      ) {
+        throw new Error(
+          'Your deployed Google Apps Script Web App does not yet include the upgraded recordConfirmedPayment handler. Please redeploy apps_script/Code.gs and retry.'
+        );
+      }
+      throw error;
+    }
+
+    const data = result?.data || {};
+    const rawReceipt = data.receipt || {};
+    const normalizedReceipt = (normalizeModuleRows([rawReceipt])[0] || rawReceipt) as FundInflowRegister;
+    const confirmedReceipt: FundInflowRegister = {
+      ...normalizedReceipt,
+      Transaction_ID: String(data.transactionId || normalizedReceipt.Transaction_ID || ''),
+      Receipt_Number: String(data.receiptNo || normalizedReceipt.Receipt_Number || ''),
+      Bank_Account: String(data.bankAccount || normalizedReceipt.Bank_Account || params.bankAccount),
+      Receipt_Status: 'Confirmed',
+      Unallocated_Amount: toInvoiceAmount(data.unallocated ?? normalizedReceipt.Unallocated_Amount ?? 0),
+    };
+    const newAllocRows = normalizeModuleRows(Array.isArray(data.allocationRows) ? data.allocationRows : []) as BillWiseDetails[];
+    const allocMap = new Map(newAllocRows.map((row) => [String(row.InvoiceID || '').trim().toUpperCase(), row]));
+
+    setReceipts((prev) => [
+      confirmedReceipt,
+      ...prev.filter((r) => String(r.Transaction_ID || '').trim().toUpperCase() !== confirmedReceipt.Transaction_ID.toUpperCase()),
+    ]);
+    if (newAllocRows.length > 0) {
+      setBillAllocations((prev) => {
+        const seen = new Set(newAllocRows.map((a) => String(a.Allocation_ID || '').trim()).filter(Boolean));
+        return [...newAllocRows, ...prev.filter((a) => !seen.has(String(a.Allocation_ID || '').trim()))];
+      });
+    }
+    setInvoices((prev) =>
+      prev.map((inv) => {
+        const allocRow = allocMap.get(String(inv.InvoiceID || '').trim().toUpperCase());
+        if (!allocRow) return inv;
+        const net = Math.max(0, toInvoiceAmount(inv.Net_Charge_Amount));
+        const nextPaid = Math.min(net, roundMoney(toInvoiceAmount(allocRow.Previously_Paid) + toInvoiceAmount(allocRow.Allocated_Amount)));
+        const outstanding = Math.max(0, roundMoney(net - nextPaid));
+        return {
+          ...inv,
+          Paid_Amount: nextPaid,
+          Outstanding_Amount: outstanding,
+          Invoice_Status: outstanding <= 0 ? 'Paid' : 'Partially Paid',
+        };
+      })
+    );
+    const targetBankId = String(confirmedReceipt.Bank_Account || params.bankAccount || '').trim().toUpperCase();
+    setBankAccounts((prev) =>
+      prev.map((b) =>
+        String(b.BankAccount_ID || '').trim().toUpperCase() === targetBankId
+          ? { ...b, Current_Balance: roundMoney(toInvoiceAmount(b.Current_Balance) + toInvoiceAmount(confirmedReceipt.Received_Amount)) }
+          : b
+      )
+    );
+
+    void refreshActiveData().catch(() => {});
+
+    return {
+      receipt: confirmedReceipt,
+      allocations: newAllocRows,
+      transactionId: confirmedReceipt.Transaction_ID,
+      receiptNo: confirmedReceipt.Receipt_Number,
+    };
+  };
+
   // Create expense in the server ledger. Expenses always begin Pending Approval.
   const addExpense = async (params: Omit<ExpenseRegister,
     'Expense_ID' | 'Voucher_No' | 'Created_At' | 'Created_By' | 'Approved_At' | 'Approved_By' | 'Cancelled_At' | 'Cancelled_By' | 'Cancellation_Reason'
@@ -2134,6 +2242,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         cancelInvoice,
         submitResidentPayment,
         confirmAndAllocatePayment,
+        recordConfirmedPayment,
         addExpense,
         approveExpense,
         markExpensePaid,

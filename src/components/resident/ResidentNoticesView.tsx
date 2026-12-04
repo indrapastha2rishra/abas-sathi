@@ -14,6 +14,8 @@ import {
   normText,
 } from '../../utils/residentPortalHelpers';
 import { Bell, Calendar, Image as ImageIcon, Search, RefreshCw, AlertCircle, X, ChevronLeft, ChevronRight, Download } from 'lucide-react';
+import { NoticeDetailModal } from '../modals/NoticeDetailModal';
+import { NoticeMaster } from '../../types/database';
 
 export const ResidentNoticesView: React.FC = () => {
   const {
@@ -64,6 +66,7 @@ export const ResidentNoticesView: React.FC = () => {
   const [imageSources, setImageSources] = useState<Record<string, string>>({});
   const [selectedPhotoIdxByEvent, setSelectedPhotoIdxByEvent] = useState<Record<string, number>>({});
   const [lightboxState, setLightboxState] = useState<{ eventId: string; index: number } | null>(null);
+  const [selectedNotice, setSelectedNotice] = useState<NoticeMaster | null>(null);
   const attemptedRefsRef = useRef<Set<string>>(new Set());
 
   const noticeCategories = useMemo(() => {
@@ -276,16 +279,28 @@ export const ResidentNoticesView: React.FC = () => {
                     {tx(language, 'Published:', 'প্রকাশিত:')} {formatDateDisplay(notice.Publish_Date, '—')}
                     {notice.Expiry_Date ? ` · ${tx(language, 'Expires:', 'মেয়াদোত্তীর্ণ:')} ${formatDateDisplay(notice.Expiry_Date, '—')}` : ''}
                   </span>
-                  {attachmentRef && (
+                  <div className="flex items-center gap-3">
                     <button
                       type="button"
-                      onClick={() => void downloadAttachment(attachmentRef, notice.Notice_Title || 'notice-attachment')}
-                      className="inline-flex items-center gap-1 font-semibold text-[#536B4D] hover:underline cursor-pointer"
+                      onClick={() => {
+                        setErrorMsg('');
+                        setSelectedNotice(notice);
+                      }}
+                      className="font-semibold text-[#536B4D] hover:underline cursor-pointer"
                     >
-                      <Download className="h-3.5 w-3.5" />
-                      <span>{tx(language, 'Download Attachment', 'সংযুক্ত ফাইল ডাউনলোড')}</span>
+                      {tx(language, 'Read full notice →', 'সম্পূর্ণ নোটিশ পড়ুন →')}
                     </button>
-                  )}
+                    {attachmentRef && (
+                      <button
+                        type="button"
+                        onClick={() => void downloadAttachment(attachmentRef, notice.Notice_Title || 'notice-attachment')}
+                        className="inline-flex items-center gap-1 font-semibold text-[#536B4D] hover:underline cursor-pointer"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>{tx(language, 'Download Attachment', 'সংযুক্ত ফাইল ডাউনলোড')}</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             );
@@ -472,6 +487,15 @@ export const ResidentNoticesView: React.FC = () => {
           </div>
         );
       })()}
+      <NoticeDetailModal
+        notice={selectedNotice}
+        onClose={() => {
+          setSelectedNotice(null);
+          setErrorMsg('');
+        }}
+        onDownloadAttachment={downloadAttachment}
+        downloadError={errorMsg}
+      />
     </div>
   );
 };

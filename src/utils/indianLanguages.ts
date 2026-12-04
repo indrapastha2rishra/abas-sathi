@@ -90,6 +90,37 @@ export function computeNoticeSourceHash(title: string, description: string, cate
   return (hash >>> 0).toString(36);
 }
 
+export function computeNoticeDescriptionHash(description: string): string {
+  return computeNoticeSourceHash('', String(description || ''), '');
+}
+
+export function detectNoticeTextLanguage(text: string): string {
+  const sample = String(text || '');
+  const counts: Record<string, number> = {
+    bn: (sample.match(/[\u0980-\u09FF]/g) || []).length,
+    hi: (sample.match(/[\u0900-\u097F]/g) || []).length,
+    gu: (sample.match(/[\u0A80-\u0AFF]/g) || []).length,
+    pa: (sample.match(/[\u0A00-\u0A7F]/g) || []).length,
+    or: (sample.match(/[\u0B00-\u0B7F]/g) || []).length,
+    ta: (sample.match(/[\u0B80-\u0BFF]/g) || []).length,
+    te: (sample.match(/[\u0C00-\u0C7F]/g) || []).length,
+    kn: (sample.match(/[\u0C80-\u0CFF]/g) || []).length,
+    ml: (sample.match(/[\u0D00-\u0D7F]/g) || []).length,
+    ur: (sample.match(/[\u0600-\u06FF]/g) || []).length,
+    sat: (sample.match(/[\u1C50-\u1C7F]/g) || []).length,
+    en: (sample.match(/[A-Za-z]/g) || []).length,
+  };
+  let best = 'en';
+  let bestCount = 0;
+  for (const [code, count] of Object.entries(counts)) {
+    if (count > bestCount) {
+      best = code;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
 export function buildNoticeTranslationCacheKey(
   noticeId: string,
   targetLangCode: string,
@@ -97,5 +128,6 @@ export function buildNoticeTranslationCacheKey(
 ): string {
   const cleanId = String(noticeId || 'notice').trim() || 'notice';
   const cleanCode = String(targetLangCode || 'original').trim().toLowerCase() || 'original';
-  return `abasNoticeTr:${cleanId}:${cleanCode}:${sourceHash}`;
+  return `abasNoticeTr:desc:${cleanId}:${cleanCode}:${sourceHash}`;
 }
+

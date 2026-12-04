@@ -28,6 +28,9 @@ import {
   ChevronDown,
   ChevronUp,
   Loader2,
+  Upload,
+  X,
+  ArrowLeft,
 } from 'lucide-react';
 import { WhatsAppShareModal } from '../modals/WhatsAppShareModal';
 import {
@@ -59,6 +62,12 @@ import {
   linkBillAllocationsWithReceipts,
   linkPaymentHistoryWithAllocations,
 } from '../../utils/paymentHistoryLinker';
+import {
+  autoAllocateAmountAcrossInvoices,
+  buildRecordPaymentPreviewDraft,
+  computePreviouslyPaidByInvoiceId,
+  type RecordPaymentPreviewDraft,
+} from '../../utils/recordPaymentHelpers';
 import {
   MONTH_OPTIONS,
   buildFinancialYearOptions,
@@ -108,6 +117,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
     uploadPrivateFile,
     getPrivateFile,
     confirmAndAllocatePayment,
+    recordConfirmedPayment,
     setPreviewReceipt,
     societySettings,
     language,
@@ -433,15 +443,37 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
   }, [myInvoices]);
 
   // Admin / Accountant "Record Payment" flow state
+  const todayLocalIso = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
   const [recordPropertyId, setRecordPropertyId] = useState<string>(() => properties[0]?.PropertyID || '');
+  const [recordDateOfReceived, setRecordDateOfReceived] = useState<string>(todayLocalIso);
   const [recordInvoiceIds, setRecordInvoiceIds] = useState<string[]>([]);
+  const [recordAllocationMap, setRecordAllocationMap] = useState<Record<string, number>>({});
   const [recordAmount, setRecordAmount] = useState<string>('');
   const [recordMode, setRecordMode] = useState<PaymentMode>('UPI');
   const [recordRef, setRecordRef] = useState('');
-  const [recordBankAccount, setRecordBankAccount] = useState<string>(() => bankAccounts[0]?.BankAccount_ID || '');
+  const [recordBankAccount, setRecordBankAccount] = useState<string>('');
   const [recordRemarks, setRecordRemarks] = useState('');
-  const [recordSuccess, setRecordSuccess] = useState('');
+  const [recordProofFile, setRecordProofFile] = useState<File | null>(null);
+  const [recordPreviewDraft, setRecordPreviewDraft] = useState<RecordPaymentPreviewDraft | null>(null);
+  const [recordConfirmedResult, setRecordConfirmedResult] = useState<{
+    receipt: FundInflowRegister;
+    transactionId: string;
+    receiptNo: string;
+    attachmentMsg?: string;
+  } | null>(null);
   const [recordingPayment, setRecordingPayment] = useState(false);
+
+  const activeBankAccounts = useMemo(() => {
+    const active = (bankAccounts || []).filter((b) => String(b.Status || 'Active').trim().toLowerCase() === 'active');
+    return active.slice().sort((a, b) => {
+      const aDef = String((a as any).Is_Default || '').toLowerCase() === 'true' || String((a as any).Is_Default || '') === '1' ? 0 : 1;
+      const bDef = String((b as any).Is_Default || '').toLowerCase() === 'true' || String((b as any).Is_Default || '') === '1' ? 0 : 1;
+      return aDef - bDef;
+    });
+  }, [bankAccounts]);
 
   useEffect(() => {
     if (!recordPropertyId && properties.length > 0) {
@@ -450,10 +482,15 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
   }, [properties, recordPropertyId]);
 
   useEffect(() => {
-    if (!recordBankAccount && bankAccounts.length > 0) {
-      setRecordBankAccount(bankAccounts[0].BankAccount_ID);
+    if (!recordBankAccount && activeBankAccounts.length > 0) {
+      setRecordBankAccount(activeBankAccounts[0].BankAccount_ID);
     }
-  }, [bankAccounts, recordBankAccount]);
+  }, [activeBankAccounts, recordBankAccount]);
+
+  const previouslyPaidByInvoiceId = useMemo(
+    () => computePreviouslyPaidByInvoiceId(billAllocations, receipts),
+    [billAllocations, receipts]
+  );
 
   const recordPropertyInvoices = useMemo(
     () =>
@@ -464,6 +501,11 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
           toAmt(inv.Calculated_Outstanding) > 0
       ),
     [computedInvoices, recordPropertyId]
+  );
+
+  const selectedRecordProperty = useMemo(
+    () => properties.find((p) => String(p.PropertyID || '') === String(recordPropertyId || '')),
+    [properties, recordPropertyId]
   );
 
   const selectedRecordOwnership = useMemo(
@@ -481,46 +523,189 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
     [owners, selectedRecordOwnership?.OwnerID]
   );
 
+  const selectedRecordBankAccount = useMemo(
+    () => activeBankAccounts.find((b) => String(b.BankAccount_ID || '') === String(recordBankAccount || '')),
+    [activeBankAccounts, recordBankAccount]
+  );
+
+  const selectedRecordInvoices = useMemo(
+    () => recordPropertyInvoices.filter((inv) => recordInvoiceIds.includes(inv.InvoiceID)),
+    [recordPropertyInvoices, recordInvoiceIds]
+  );
+
+  const recordTotalAllocated = useMemo(
+    () =>
+      selectedRecordInvoices.reduce((sum, inv) => {
+        const val = Math.max(0, roundMoney(toAmt(recordAllocationMap[inv.InvoiceID] ?? 0)));
+        return roundMoney(sum + val);
+      }, 0),
+    [selectedRecordInvoices, recordAllocationMap]
+  );
+
+  const recordNumericAmount = Math.max(0, roundMoney(toAmt(recordAmount)));
+  const recordUnallocatedPreview = Math.max(0, roundMoney(recordNumericAmount - recordTotalAllocated));
+
   const handleToggleRecordInvoice = (invoiceId: string) => {
-    setRecordInvoiceIds((prev) => {
-      const next = prev.includes(invoiceId) ? prev.filter((id) => id !== invoiceId) : [...prev, invoiceId];
-      const selectedTotal = recordPropertyInvoices
-        .filter((inv) => next.includes(inv.InvoiceID))
-        .reduce((sum, inv) => sum + toAmt(inv.Outstanding_Amount), 0);
-      setRecordAmount(selectedTotal > 0 ? selectedTotal.toFixed(2) : '');
-      return next;
-    });
+    const nextIds = recordInvoiceIds.includes(invoiceId)
+      ? recordInvoiceIds.filter((id) => id !== invoiceId)
+      : [...recordInvoiceIds, invoiceId];
+    const nextInvoices = recordPropertyInvoices.filter((inv) => nextIds.includes(inv.InvoiceID));
+    const selectedTotal = nextInvoices.reduce(
+      (sum, inv) => roundMoney(sum + toAmt(inv.Calculated_Outstanding)),
+      0
+    );
+    const nextAmountStr = selectedTotal > 0 ? selectedTotal.toFixed(2) : '';
+    const nextAllocMap = autoAllocateAmountAcrossInvoices(
+      selectedTotal,
+      nextInvoices,
+      previouslyPaidByInvoiceId
+    );
+    setRecordInvoiceIds(nextIds);
+    setRecordAmount(nextAmountStr);
+    setRecordAllocationMap(nextAllocMap);
   };
 
-  const handleAdminRecordPayment = async (e: React.FormEvent) => {
+  const handleSelectAllRecordInvoices = () => {
+    const allIds = recordPropertyInvoices.map((i) => i.InvoiceID);
+    const selectedTotal = recordPropertyInvoices.reduce(
+      (sum, inv) => roundMoney(sum + toAmt(inv.Calculated_Outstanding)),
+      0
+    );
+    const nextAllocMap = autoAllocateAmountAcrossInvoices(
+      selectedTotal,
+      recordPropertyInvoices,
+      previouslyPaidByInvoiceId
+    );
+    setRecordInvoiceIds(allIds);
+    setRecordAmount(selectedTotal > 0 ? selectedTotal.toFixed(2) : '');
+    setRecordAllocationMap(nextAllocMap);
+  };
+
+  const handleClearRecordInvoices = () => {
+    setRecordInvoiceIds([]);
+    setRecordAllocationMap({});
+  };
+
+  const handleRecordAmountChange = (rawVal: string) => {
+    setRecordAmount(rawVal);
+    if (selectedRecordInvoices.length > 0) {
+      const numeric = Math.max(0, roundMoney(toAmt(rawVal)));
+      setRecordAllocationMap(
+        autoAllocateAmountAcrossInvoices(numeric, selectedRecordInvoices, previouslyPaidByInvoiceId)
+      );
+    }
+  };
+
+  const handleSingleInvoiceAllocationChange = (invoiceId: string, rawVal: string, maxOutstanding: number) => {
+    const parsed = rawVal === '' ? 0 : Math.max(0, roundMoney(toAmt(rawVal)));
+    const clamped = Math.min(parsed, maxOutstanding);
+    setRecordAllocationMap((prev) => ({
+      ...prev,
+      [invoiceId]: clamped,
+    }));
+  };
+
+  // Step 1: Validate inputs and open Confirmation Preview Modal (NO database write yet).
+  const handleAdminRecordPayment = (e: React.FormEvent) => {
     e.preventDefault();
-    const numericAmount = toAmt(recordAmount);
-    if (!recordPropertyId || numericAmount <= 0 || recordingPayment) return;
+    setActionError('');
+    const requestId = `REC-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const validation = buildRecordPaymentPreviewDraft({
+      requestId,
+      dateOfReceived: recordDateOfReceived,
+      property: selectedRecordProperty,
+      ownership: selectedRecordOwnership,
+      owner: selectedRecordOwner,
+      receivedAmount: toAmt(recordAmount),
+      mode: recordMode,
+      reference: recordRef,
+      bankAccount: selectedRecordBankAccount,
+      activeBankAccountsCount: activeBankAccounts.length,
+      remarks: recordRemarks,
+      fileReferenceLabel: recordProofFile ? recordProofFile.name : '',
+      selectedInvoices: selectedRecordInvoices,
+      allocationAmountsByInvoiceId: recordAllocationMap,
+      previouslyPaidByInvoice: previouslyPaidByInvoiceId,
+    });
+    if (!validation.ok) {
+      setActionError(validation.error);
+      return;
+    }
+    setRecordConfirmedResult(null);
+    setRecordPreviewDraft(validation.draft);
+  };
+
+  // Step 2: Confirm & Save to Fund Inflow Register + Bill Wise Details.
+  const handleConfirmAndSaveRecordPayment = async () => {
+    if (!recordPreviewDraft || recordingPayment) return;
     setRecordingPayment(true);
     setActionError('');
     try {
-      const created = await submitResidentPayment({
-        propertyId: recordPropertyId,
-        invoiceIds: recordInvoiceIds,
-        amount: numericAmount,
-        mode: recordMode,
-        reference: recordRef,
-        bankAccount: recordBankAccount,
-        remarks: recordRemarks,
+      const saved = await recordConfirmedPayment({
+        requestId: recordPreviewDraft.requestId,
+        propertyId: recordPreviewDraft.propertyId,
+        ownershipId: recordPreviewDraft.ownershipId,
+        ownerId: recordPreviewDraft.ownerId,
+        dateOfReceived: recordPreviewDraft.dateOfReceived,
+        amount: recordPreviewDraft.receivedAmount,
+        mode: recordPreviewDraft.receivedMode,
+        reference: recordPreviewDraft.receivedReference,
+        bankAccount: recordPreviewDraft.bankAccountId,
+        remarks: recordPreviewDraft.remarks,
+        fileReference: '',
+        allocations: recordPreviewDraft.allocations.map((a) => ({
+          invoiceId: a.invoiceId,
+          amount: a.allocatedAmount,
+        })),
       });
-      setRecordSuccess(
-        tx(
-          language,
-          `Payment recorded (Transaction ID: ${created.Transaction_ID}) with status "Pending Verification". Verify & allocate it from Receipt Register.`,
-          `পেমেন্ট রেকর্ড হয়েছে (লেনদেন আইডি: ${created.Transaction_ID}), বর্তমান অবস্থা "যাচাইয়ের অপেক্ষায়"। রসিদ রেজিস্টার থেকে যাচাই ও সমন্বয় করুন।`
-        )
-      );
+
+      let attachmentMsg = '';
+      let finalReceipt = saved.receipt;
+      if (recordProofFile && saved.transactionId) {
+        try {
+          const uploadRes: any = await uploadPrivateFile(
+            recordProofFile,
+            'Payment Proof',
+            recordPreviewDraft.propertyId,
+            recordPreviewDraft.ownerId,
+            'receipts',
+            saved.transactionId
+          );
+          const uploadedFileId = String(uploadRes?.data?.fileId || '').trim();
+          if (uploadedFileId) {
+            finalReceipt = { ...finalReceipt, File_Reference: uploadedFileId };
+          }
+          attachmentMsg = tx(language, ' Payment proof uploaded.', ' পেমেন্ট প্রমাণপত্র আপলোড হয়েছে।');
+        } catch (uploadErr: any) {
+          attachmentMsg = tx(
+            language,
+            ` Payment saved, but proof upload failed: ${uploadErr?.message || 'retry from register'}.`,
+            ` পেমেন্ট সংরক্ষিত হয়েছে, তবে প্রমাণপত্র আপলোড ব্যর্থ হয়েছে: ${uploadErr?.message || 'রেজিস্টার থেকে চেষ্টা করুন'}।`
+          );
+        }
+      }
+
+      forceNextFetchRef.current = true;
+      forceNextAllocFetchRef.current = true;
+      setManualReloadTick((n) => n + 1);
+      setAllocReloadTick((n) => n + 1);
+
+      setRecordPreviewDraft(null);
+      setRecordConfirmedResult({
+        receipt: finalReceipt,
+        transactionId: saved.transactionId,
+        receiptNo: saved.receiptNo,
+        attachmentMsg,
+      });
       setRecordRef('');
       setRecordRemarks('');
       setRecordInvoiceIds([]);
+      setRecordAllocationMap({});
       setRecordAmount('');
+      setRecordProofFile(null);
+      setRecordDateOfReceived(todayLocalIso());
     } catch (error: any) {
-      setActionError(error?.message || tx(language, 'Payment could not be recorded.', 'পেমেন্ট রেকর্ড করা যায়নি।'));
+      setActionError(error?.message || tx(language, 'Payment could not be saved.', 'পেমেন্ট সংরক্ষণ করা যায়নি।'));
     } finally {
       setRecordingPayment(false);
     }
@@ -784,7 +969,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
 
       {/* SUBTAB 0: ADMIN / ACCOUNTANT RECORD PAYMENT */}
       {subTab === 'record' && activeRole !== 'Resident' && (
-        <div className="max-w-3xl mx-auto rounded-2xl border border-[#E8E1D4] bg-white p-6 shadow-2xs space-y-5">
+        <div className="max-w-4xl mx-auto rounded-2xl border border-[#E8E1D4] bg-white p-6 shadow-2xs space-y-5">
           <div className="border-b border-[#E8E1D4] pb-3">
             <h2 className="text-lg font-bold text-[#29352D] flex items-center gap-2">
               <PlusCircle className="h-5 w-5 text-[#536B4D]" />
@@ -793,40 +978,74 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
             <p className="text-xs text-gray-500 mt-1">
               {tx(
                 language,
-                'Record a flat owner payment into Fund Inflow Register for bank verification and bill-wise allocation.',
-                'ব্যাংক যাচাই ও বিল অনুযায়ী সমন্বয়ের জন্য ফ্ল্যাট মালিকের পেমেন্ট ফান্ড ইনফ্লো রেজিস্টারে সংরক্ষণ করুন।'
+                'Fill in payment details and click "Record Payment" to review the confirmation preview before saving to Fund Inflow Register & Bill Wise Details.',
+                'পেমেন্টের বিবরণ পূরণ করে "পেমেন্ট এন্ট্রি" বোতামে ক্লিক করুন এবং ফান্ড ইনফ্লো রেজিস্টার ও বিল অনুযায়ী সমন্বয়ে সংরক্ষণের আগে প্রিভিউ যাচাই করুন।'
               )}
             </p>
           </div>
 
-          {recordSuccess && (
-            <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <span className="flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-                {recordSuccess}
-              </span>
-              <button
-                type="button"
-                onClick={() => handleSelectSubTab('receipts')}
-                className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 cursor-pointer shrink-0"
-              >
-                {tx(language, 'Open Receipt Register', 'রসিদ রেজিস্টার খুলুন')}
-              </button>
+          {recordConfirmedResult && (
+            <div
+              data-testid="record-payment-success"
+              className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <div className="flex items-start gap-2.5">
+                <CheckCircle2 className="h-5 w-5 text-emerald-700 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="font-bold text-sm text-emerald-900">
+                    {tx(
+                      language,
+                      'Payment Confirmed & Saved to Fund Inflow Register & Bill Wise Details',
+                      'পেমেন্ট নিশ্চিত ও ফান্ড ইনফ্লো রেজিস্টার এবং বিল অনুযায়ী সমন্বয়ে সংরক্ষিত হয়েছে'
+                    )}
+                  </p>
+                  <p className="font-mono text-xs text-emerald-800">
+                    {tx(language, 'Receipt Number:', 'রসিদ নম্বর:')}{' '}
+                    <strong data-testid="saved-receipt-number">{recordConfirmedResult.receiptNo}</strong>
+                    {' · '}
+                    {tx(language, 'Transaction ID:', 'লেনদেন আইডি:')}{' '}
+                    <strong data-testid="saved-transaction-id">{recordConfirmedResult.transactionId}</strong>
+                  </p>
+                  {recordConfirmedResult.attachmentMsg && (
+                    <p className="text-[11px] text-emerald-800">{recordConfirmedResult.attachmentMsg}</p>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setPreviewReceipt(recordConfirmedResult.receipt)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-900 text-xs font-bold hover:bg-emerald-100 cursor-pointer"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  {tx(language, 'View Money Receipt', 'মানি রসিদ দেখুন')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectSubTab('receipts')}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 cursor-pointer"
+                >
+                  {tx(language, 'Open Receipt Register', 'রসিদ রেজিস্টার খুলুন')}
+                </button>
+              </div>
             </div>
           )}
 
           <form onSubmit={handleAdminRecordPayment} className="space-y-4 text-xs">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className="block font-semibold text-[#29352D] mb-1">
                   {tx(language, 'Select Flat / Property:', 'ফ্ল্যাট / সম্পত্তি নির্বাচন করুন:')}
                 </label>
                 <select
+                  data-testid="record-property-select"
                   value={recordPropertyId}
                   onChange={(e) => {
                     setRecordPropertyId(e.target.value);
                     setRecordInvoiceIds([]);
+                    setRecordAllocationMap({});
                     setRecordAmount('');
+                    setRecordPreviewDraft(null);
                   }}
                   className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2.5 font-medium text-[#29352D]"
                   required
@@ -844,55 +1063,150 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
 
               <div>
                 <label className="block font-semibold text-[#29352D] mb-1">
+                  {tx(language, 'Date of Received:', 'প্রাপ্তির তারিখ:')}
+                </label>
+                <input
+                  data-testid="record-date-input"
+                  type="date"
+                  required
+                  value={recordDateOfReceived}
+                  onChange={(e) => setRecordDateOfReceived(e.target.value)}
+                  className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2.5 font-medium text-[#29352D]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#29352D] mb-1">
                   {tx(language, 'Bank Account:', 'ব্যাংক অ্যাকাউন্ট:')}
                 </label>
                 <select
+                  data-testid="record-bank-select"
                   value={recordBankAccount}
                   onChange={(e) => setRecordBankAccount(e.target.value)}
+                  required={activeBankAccounts.length > 0}
                   className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2.5 text-[#29352D]"
                 >
-                  <option value="">{tx(language, 'Select Bank Account (Optional)', 'ব্যাংক অ্যাকাউন্ট নির্বাচন করুন (ঐচ্ছিক)')}</option>
-                  {bankAccounts
-                    .filter((b) => String(b.Status || 'Active') === 'Active')
-                    .map((b) => (
-                      <option key={b.BankAccount_ID} value={b.BankAccount_ID}>
-                        {b.Bank_Name} ({b.Account_Type})
-                      </option>
-                    ))}
+                  {activeBankAccounts.length === 0 && (
+                    <option value="">{tx(language, 'No Active Bank Account', 'কোনো সক্রিয় ব্যাংক অ্যাকাউন্ট নেই')}</option>
+                  )}
+                  {activeBankAccounts.map((b) => (
+                    <option key={b.BankAccount_ID} value={b.BankAccount_ID}>
+                      {b.Bank_Name} ({b.Account_Type})
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
 
             {recordPropertyInvoices.length > 0 && (
-              <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC]/60 p-3.5 space-y-2">
-                <span className="block font-semibold text-[#29352D]">
-                  {tx(language, 'Pending Invoices (Optional selection to auto-fill amount):', 'বকেয়া ইনভয়েস (টাকার অঙ্ক স্বয়ংক্রিয় পূরণের জন্য ঐচ্ছিক নির্বাচন):')}
-                </span>
-                <div className="space-y-1.5 max-h-44 overflow-y-auto">
+              <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC]/60 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-[#29352D]">
+                    {tx(
+                      language,
+                      'Pending Invoices & Bill-Wise Allocation (select & verify allocated amounts):',
+                      'বকেয়া ইনভয়েস এবং বিল অনুযায়ী সমন্বয় (নির্বাচন করুন ও সমন্বিত পরিমাণ যাচাই করুন):'
+                    )}
+                  </span>
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={handleSelectAllRecordInvoices}
+                      className="font-semibold text-[#536B4D] hover:underline cursor-pointer"
+                    >
+                      {tx(language, 'Select All', 'সব নির্বাচন করুন')}
+                    </button>
+                    <span className="text-gray-300">|</span>
+                    <button
+                      type="button"
+                      onClick={handleClearRecordInvoices}
+                      className="font-semibold text-gray-500 hover:underline cursor-pointer"
+                    >
+                      {tx(language, 'Clear', 'মুছুন')}
+                    </button>
+                  </div>
+                </div>
+                <div className="space-y-1.5 max-h-56 overflow-y-auto">
                   {recordPropertyInvoices.map((inv, idx) => {
                     const checked = recordInvoiceIds.includes(inv.InvoiceID);
+                    const invAmt = Math.max(0, roundMoney(toAmt(inv.Net_Charge_Amount)));
+                    const prevPaid = Math.max(
+                      0,
+                      roundMoney(
+                        previouslyPaidByInvoiceId.get(String(inv.InvoiceID || '').trim().toUpperCase()) ??
+                          toAmt(inv.Allocated_Amount_Total)
+                      )
+                    );
+                    const outBefore = Math.max(0, roundMoney(invAmt - prevPaid));
+                    const allocVal = checked ? Math.max(0, roundMoney(toAmt(recordAllocationMap[inv.InvoiceID] ?? 0))) : 0;
+                    const outAfter = Math.max(0, roundMoney(outBefore - allocVal));
+
                     return (
-                      <label
+                      <div
                         key={`${inv.InvoiceID || inv.Invoice_Number || 'inv'}-${idx}`}
-                        className={`flex items-center justify-between p-2 rounded-lg border cursor-pointer ${
+                        className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-lg border ${
                           checked ? 'border-[#536B4D] bg-white' : 'border-[#E8E1D4] bg-white/70'
                         }`}
                       >
-                        <span className="flex items-center gap-2">
+                        <label className="flex items-start sm:items-center gap-2 cursor-pointer min-w-0">
                           <input
                             type="checkbox"
                             checked={checked}
                             onChange={() => handleToggleRecordInvoice(inv.InvoiceID)}
-                            className="h-3.5 w-3.5"
+                            className="h-3.5 w-3.5 mt-0.5 sm:mt-0 shrink-0"
                           />
-                          <span className="font-semibold text-[#29352D]">{inv.Invoice_Number}</span>
-                          <span className="text-gray-500">({inv.Purpose} • {tx(language, 'Due', 'শেষ তারিখ')} {formatDateDisplay(inv.Due_Date, '—')})</span>
-                        </span>
-                        <span className="font-bold text-red-700">₹{fmtAmt(inv.Outstanding_Amount)}</span>
-                      </label>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-[#29352D]">{inv.Invoice_Number}</span>
+                              <span className="text-gray-500">
+                                ({inv.Purpose} · {tx(language, 'Due', 'শেষ তারিখ')} {formatDateDisplay(inv.Due_Date, '—')})
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-gray-500 mt-0.5">
+                              {tx(language, 'Bill:', 'বিল:')} ₹{fmtAmt(invAmt)} · {tx(language, 'Prev Paid:', 'পূর্বে পরিশোধিত:')} ₹{fmtAmt(prevPaid)} ·{' '}
+                              {tx(language, 'Outstanding:', 'বকেয়া:')}{' '}
+                              <strong className="text-red-700">₹{fmtAmt(outBefore)}</strong>
+                              {checked && (
+                                <>
+                                  {' · '}
+                                  {tx(language, 'After:', 'পরে:')}{' '}
+                                  <strong className="text-[#536B4D]">₹{fmtAmt(outAfter)}</strong>
+                                </>
+                              )}
+                            </p>
+                          </div>
+                        </label>
+                        {checked ? (
+                          <div className="flex items-center gap-1.5 shrink-0 pl-5 sm:pl-0">
+                            <span className="text-[10px] text-gray-500">{tx(language, 'Allocate ₹', 'সমন্বয় ₹')}</span>
+                            <input
+                              type="number"
+                              min="0"
+                              max={outBefore}
+                              step="0.01"
+                              aria-label={`Allocated amount for ${inv.Invoice_Number}`}
+                              value={allocVal || ''}
+                              onChange={(e) => handleSingleInvoiceAllocationChange(inv.InvoiceID, e.target.value, outBefore)}
+                              className="w-28 rounded-lg border border-[#E8E1D4] bg-[#F7F4EC] px-2 py-1 text-right font-mono font-bold text-[#29352D]"
+                            />
+                          </div>
+                        ) : (
+                          <span className="font-bold text-red-700 shrink-0 pl-5 sm:pl-0">₹{fmtAmt(outBefore)}</span>
+                        )}
+                      </div>
                     );
                   })}
                 </div>
+                {recordNumericAmount > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E8E1D4] text-[11px]">
+                    <span className="text-[#29352D]">
+                      {tx(language, 'Allocated Total:', 'মোট সমন্বয়:')} <strong>₹{fmtAmt(recordTotalAllocated)}</strong>
+                    </span>
+                    <span className={recordTotalAllocated > recordNumericAmount + 0.005 ? 'text-red-700 font-bold' : 'text-amber-800 font-semibold'}>
+                      {tx(language, 'Unallocated / Advance:', 'অসমন্বিত / অগ্রিম:')} ₹{fmtAmt(recordUnallocatedPreview)}
+                    </span>
+                  </div>
+                )}
               </div>
             )}
 
@@ -902,13 +1216,14 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                   {tx(language, 'Amount Received (₹):', 'প্রাপ্ত পরিমাণ (₹):')}
                 </label>
                 <input
+                  data-testid="record-amount-input"
                   type="number"
                   min="1"
                   step="0.01"
                   required
                   placeholder={tx(language, 'e.g. 3700', 'যেমন ৩৭০০')}
                   value={recordAmount}
-                  onChange={(e) => setRecordAmount(e.target.value)}
+                  onChange={(e) => handleRecordAmountChange(e.target.value)}
                   className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 font-bold text-[#29352D]"
                 />
               </div>
@@ -917,6 +1232,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                   {tx(language, 'Payment Mode:', 'পেমেন্টের মাধ্যম:')}
                 </label>
                 <select
+                  data-testid="record-mode-select"
                   value={recordMode}
                   onChange={(e) => setRecordMode(e.target.value as PaymentMode)}
                   className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D]"
@@ -931,9 +1247,11 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
               </div>
               <div>
                 <label className="block font-semibold text-[#29352D] mb-1">
-                  {tx(language, 'UTR / Cheque Ref', 'UTR / চেক রেফারেন্স')} {recordMode === 'Cash' ? tx(language, '(Optional)', '(ঐচ্ছিক)') : tx(language, '(Required)', '(আবশ্যিক)')}:
+                  {tx(language, 'UTR / Cheque Ref', 'UTR / চেক রেফারেন্স')}{' '}
+                  {recordMode === 'Cash' ? tx(language, '(Optional)', '(ঐচ্ছিক)') : tx(language, '(Required)', '(আবশ্যিক)')}:
                 </label>
                 <input
+                  data-testid="record-ref-input"
                   type="text"
                   required={recordMode !== 'Cash'}
                   placeholder="e.g. UTR123456"
@@ -944,17 +1262,53 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
               </div>
             </div>
 
-            <div>
-              <label className="block font-semibold text-[#29352D] mb-1">
-                {tx(language, 'Remarks:', 'মন্তব্য:')}
-              </label>
-              <input
-                type="text"
-                placeholder={tx(language, 'Optional receipt remarks...', 'ঐচ্ছিক রসিদ মন্তব্য...')}
-                value={recordRemarks}
-                onChange={(e) => setRecordRemarks(e.target.value)}
-                className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D]"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block font-semibold text-[#29352D] mb-1">
+                  {tx(language, 'Remarks:', 'মন্তব্য:')}
+                </label>
+                <input
+                  data-testid="record-remarks-input"
+                  type="text"
+                  placeholder={tx(language, 'Optional receipt & allocation remarks...', 'ঐচ্ছিক রসিদ ও সমন্বয় মন্তব্য...')}
+                  value={recordRemarks}
+                  onChange={(e) => setRecordRemarks(e.target.value)}
+                  className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D]"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-[#29352D] mb-1">
+                  {tx(language, 'Supporting Proof / File (Optional):', 'পেমেন্ট প্রমাণপত্র / ফাইল (ঐচ্ছিক):')}
+                </label>
+                <label className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 cursor-pointer hover:border-[#536B4D]">
+                  <span className="inline-flex items-center gap-1.5 text-gray-600 truncate">
+                    <Upload className="h-3.5 w-3.5 text-[#536B4D] shrink-0" />
+                    <span className="truncate">
+                      {recordProofFile
+                        ? recordProofFile.name
+                        : tx(language, 'Attach receipt screenshot or PDF...', 'রসিদের ছবি বা PDF সংযুক্ত করুন...')}
+                    </span>
+                  </span>
+                  {recordProofFile && (
+                    <button
+                      type="button"
+                      onClick={(ev) => {
+                        ev.preventDefault();
+                        setRecordProofFile(null);
+                      }}
+                      className="text-red-700 font-bold hover:underline shrink-0"
+                    >
+                      {tx(language, 'Remove', 'সরান')}
+                    </button>
+                  )}
+                  <input
+                    type="file"
+                    accept="image/*,.pdf"
+                    onChange={(e) => setRecordProofFile(e.target.files?.[0] || null)}
+                    className="hidden"
+                  />
+                </label>
+              </div>
             </div>
 
             <div className="flex justify-end gap-3 pt-3 border-t border-[#E8E1D4]">
@@ -966,13 +1320,12 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                 {t.actionCancel}
               </button>
               <button
+                data-testid="record-payment-submit-btn"
                 type="submit"
                 disabled={recordingPayment || !recordPropertyId || toAmt(recordAmount) <= 0}
                 className="px-6 py-2.5 rounded-xl bg-[#536B4D] text-white font-bold hover:bg-[#3F523A] shadow-xs cursor-pointer disabled:opacity-50"
               >
-                {recordingPayment
-                  ? tx(language, 'Recording Payment…', 'পেমেন্ট সংরক্ষণ হচ্ছে…')
-                  : t.navRecordPayment}
+                {t.navRecordPayment}
               </button>
             </div>
           </form>
@@ -2139,6 +2492,214 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
             {advanceReceipts.length === 0 && (
               <p className="text-xs text-gray-500 italic text-center p-6">{tx(language, 'No advance balances remaining.', 'কোনো অগ্রিম স্থিতি অবশিষ্ট নেই।')}</p>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* RECORD PAYMENT CONFIRMATION PREVIEW MODAL (Admin / Accountant) */}
+      {recordPreviewDraft && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-testid="record-payment-preview-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs no-print"
+        >
+          <div className="relative w-full max-w-3xl max-h-[90vh] flex flex-col rounded-2xl bg-white shadow-2xl border border-[#E8E1D4] overflow-hidden">
+            <div className="shrink-0 flex items-center justify-between gap-3 border-b border-[#E8E1D4] bg-[#F7F4EC] px-6 py-4">
+              <div>
+                <h3 className="text-base font-bold text-[#29352D] flex items-center gap-2">
+                  <ShieldCheck className="h-5 w-5 text-[#536B4D]" />
+                  {tx(language, 'Payment Confirmation Preview', 'পেমেন্ট নিশ্চিতকরণ প্রিভিউ')}
+                </h3>
+                <p className="text-[11px] text-gray-600 mt-0.5">
+                  {tx(
+                    language,
+                    'Review all details below. Nothing has been saved yet—click "Confirm & Save Payment" to post into Google Sheets.',
+                    'নিচের সমস্ত তথ্য যাচাই করুন। এখনো কোনো তথ্য সংরক্ষিত হয়নি—গুগল শিটে সংরক্ষণের জন্য "নিশ্চিত ও সংরক্ষণ করুন" ক্লিক করুন।'
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={recordingPayment}
+                onClick={() => setRecordPreviewDraft(null)}
+                aria-label={tx(language, 'Close preview', 'প্রিভিউ বন্ধ করুন')}
+                className="rounded-lg p-1.5 text-[#29352D]/70 hover:bg-[#E8E1D4] hover:text-[#29352D] cursor-pointer disabled:opacity-40"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
+              {actionError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-800 flex items-center gap-2"
+                >
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{actionError}</span>
+                </div>
+              )}
+
+              {/* Fund Inflow Register Summary */}
+              <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC]/50 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8E1D4] pb-2">
+                  <span className="font-bold text-[#29352D] uppercase tracking-wide text-[11px]">
+                    {tx(language, 'Fund Inflow Register Entry', 'ফান্ড ইনফ্লো রেজিস্টার তথ্য')}
+                  </span>
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                    {tx(language, 'Status on Save: Confirmed', 'অবস্থা: নিশ্চিতকৃত')}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <span className="text-[10px] text-gray-500 block">{tx(language, 'Flat No. / PropertyID', 'ফ্ল্যাট / সম্পত্তি')}</span>
+                    <strong className="text-[#29352D]">
+                      {tx(language, 'Flat', 'ফ্ল্যাট')} {recordPreviewDraft.flatNo} ({recordPreviewDraft.propertyId})
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-gray-500 block">{tx(language, 'Owner Name / OwnerID', 'মালিকের নাম / আইডি')}</span>
+                    <strong className="text-[#29352D]">
+                      {recordPreviewDraft.ownerName} ({recordPreviewDraft.ownerId})
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-gray-500 block">{tx(language, 'Ownership ID', 'মালিকানা আইডি')}</span>
+                    <strong className="font-mono text-[#29352D]">{recordPreviewDraft.ownershipId}</strong>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-gray-500 block">{tx(language, 'Date of Received', 'প্রাপ্তির তারিখ')}</span>
+                    <strong className="text-[#29352D]">{formatDateDisplay(recordPreviewDraft.dateOfReceived, recordPreviewDraft.dateOfReceived)}</strong>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-gray-500 block">{tx(language, 'Payment Mode & Reference', 'মাধ্যম ও রেফারেন্স')}</span>
+                    <strong className="text-[#29352D]">
+                      {recordPreviewDraft.receivedMode} {recordPreviewDraft.receivedReference ? `· ${recordPreviewDraft.receivedReference}` : '(Cash)'}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-gray-500 block">{tx(language, 'Bank Account', 'ব্যাংক অ্যাকাউন্ট')}</span>
+                    <strong className="text-[#29352D]">{recordPreviewDraft.bankAccountLabel}</strong>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-gray-500 block">{tx(language, 'Received Amount', 'প্রাপ্ত পরিমাণ')}</span>
+                    <strong className="text-sm font-bold text-[#536B4D]">₹{fmtAmt(recordPreviewDraft.receivedAmount)}</strong>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-gray-500 block">{tx(language, 'Allocated Total', 'মোট সমন্বিত')}</span>
+                    <strong className="text-[#29352D]">₹{fmtAmt(recordPreviewDraft.totalAllocatedAmount)}</strong>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-gray-500 block">{tx(language, 'Unallocated Amount', 'অসমন্বিত পরিমাণ')}</span>
+                    <strong className="text-amber-800">₹{fmtAmt(recordPreviewDraft.unallocatedAmount)}</strong>
+                  </div>
+                </div>
+                <div className="pt-2 border-t border-[#E8E1D4]/80 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <span className="text-[10px] text-gray-500 block">{tx(language, 'Remarks', 'মন্তব্য')}</span>
+                    <span className="text-[#29352D]">{recordPreviewDraft.remarks || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-gray-500 block">{tx(language, 'File Reference', 'ফাইল রেফারেন্স')}</span>
+                    <span className="text-[#29352D]">{recordPreviewDraft.fileReferenceLabel || '—'}</span>
+                  </div>
+                </div>
+                <p className="text-[10px] text-gray-500 italic">
+                  {tx(
+                    language,
+                    'Transaction_ID and sequential Receipt_Number will be generated automatically upon confirmation.',
+                    'নিশ্চিতকরণের সাথে সাথে Transaction_ID এবং ক্রমিক Receipt_Number স্বয়ংক্রিয়ভাবে তৈরি হবে।'
+                  )}
+                </p>
+              </div>
+
+              {/* Bill Wise Details Preview */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="font-bold text-[#29352D] uppercase tracking-wide text-[11px]">
+                    {tx(language, 'Bill Wise Details Breakdown', 'বিল অনুযায়ী সমন্বয়ের বিবরণ')}
+                  </h4>
+                  <span className="text-[11px] text-gray-500">
+                    {recordPreviewDraft.allocations.length} {tx(language, 'invoice(s)', 'টি ইনভয়েস')}
+                  </span>
+                </div>
+
+                {recordPreviewDraft.allocations.length === 0 ? (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-amber-900 text-xs">
+                    {tx(
+                      language,
+                      'No pending invoices selected for allocation. The full ₹' + fmtAmt(recordPreviewDraft.receivedAmount) + ' will be recorded as Unallocated Advance.',
+                      'সমন্বয়ের জন্য কোনো ইনভয়েস নির্বাচিত হয়নি। সম্পূর্ণ ₹' + fmtAmt(recordPreviewDraft.receivedAmount) + ' অগ্রিম হিসাবে সংরক্ষিত হবে।'
+                    )}
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto rounded-xl border border-[#E8E1D4]">
+                    <table className="w-full text-left border-collapse text-[11px]">
+                      <thead className="bg-[#F7F4EC] text-[#29352D] border-b border-[#E8E1D4]">
+                        <tr>
+                          <th className="px-3 py-2 font-bold">{tx(language, 'Invoice No.', 'ইনভয়েস নম্বর')}</th>
+                          <th className="px-3 py-2 font-bold text-right">{tx(language, 'Invoice Amt', 'বিলের অঙ্ক')}</th>
+                          <th className="px-3 py-2 font-bold text-right">{tx(language, 'Previously Paid', 'পূর্বে পরিশোধিত')}</th>
+                          <th className="px-3 py-2 font-bold text-right">{tx(language, 'O/S Before', 'পূর্ব বকেয়া')}</th>
+                          <th className="px-3 py-2 font-bold text-right">{tx(language, 'Allocated Amt', 'সমন্বিত অঙ্ক')}</th>
+                          <th className="px-3 py-2 font-bold text-right">{tx(language, 'O/S After', 'অবশিষ্ট বকেয়া')}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E8E1D4]">
+                        {recordPreviewDraft.allocations.map((row) => (
+                          <tr key={row.invoiceId} className="bg-white">
+                            <td className="px-3 py-2 font-semibold text-[#29352D]">
+                              <div>{row.invoiceNumber}</div>
+                              <div className="text-[10px] text-gray-500 font-normal">
+                                {row.purpose} · {row.ownershipId}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono">₹{fmtAmt(row.invoiceAmount)}</td>
+                            <td className="px-3 py-2 text-right font-mono text-gray-600">₹{fmtAmt(row.previouslyPaid)}</td>
+                            <td className="px-3 py-2 text-right font-mono text-red-700">₹{fmtAmt(row.outstandingBefore)}</td>
+                            <td className="px-3 py-2 text-right font-mono font-bold text-[#536B4D]">₹{fmtAmt(row.allocatedAmount)}</td>
+                            <td className="px-3 py-2 text-right font-mono font-bold text-[#29352D]">₹{fmtAmt(row.outstandingAfter)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 border-t border-[#E8E1D4] bg-[#F7F4EC]/70 px-6 py-4 text-xs">
+              <button
+                type="button"
+                data-testid="record-payment-back-btn"
+                disabled={recordingPayment}
+                onClick={() => setRecordPreviewDraft(null)}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-[#E8E1D4] bg-white font-semibold text-[#29352D] hover:bg-neutral-100 cursor-pointer disabled:opacity-50"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                <span>{tx(language, 'Back to Edit', 'সম্পাদনায় ফিরুন')}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="record-payment-confirm-btn"
+                disabled={recordingPayment}
+                onClick={() => void handleConfirmAndSaveRecordPayment()}
+                className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-emerald-700 text-white font-bold hover:bg-emerald-800 shadow-xs cursor-pointer disabled:opacity-50"
+              >
+                {recordingPayment ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>{tx(language, 'Saving Payment…', 'পেমেন্ট সংরক্ষণ হচ্ছে…')}</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span>{tx(language, 'Confirm & Save Payment', 'নিশ্চিত ও সংরক্ষণ করুন')}</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       )}

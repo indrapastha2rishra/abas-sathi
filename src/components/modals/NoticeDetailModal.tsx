@@ -143,12 +143,8 @@ export const NoticeDetailModal: React.FC<NoticeDetailModalProps> = ({
       translatedNotice.targetLanguage === selectedLangCode
   );
 
-  const displayedCategory = isShowingTranslation
-    ? translatedNotice?.translatedCategory || notice.Notice_Category || 'General'
-    : notice.Notice_Category || 'General';
-  const displayedTitle = isShowingTranslation
-    ? translatedNotice?.translatedTitle || notice.Notice_Title
-    : notice.Notice_Title;
+  const displayedCategory = notice.Notice_Category || 'General';
+  const displayedTitle = notice.Notice_Title;
   const displayedDescription = isShowingTranslation
     ? translatedNotice?.translatedDescription || notice.Notice_Description
     : notice.Notice_Description;
