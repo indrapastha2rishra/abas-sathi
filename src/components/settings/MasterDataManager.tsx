@@ -24,8 +24,8 @@ const MODULES: ModuleOption[] = [
 const SYSTEM_FIELDS = new Set(['Created_By','Created_At','Updated_By','Updated_At','Approved_By','Approved_At','Cancelled_By','Cancelled_At','Society_Code','Owner_Status','Ownership_Status','Ownership_End_Date','Password_Salt','Password_Hash']);
 
 export const MasterDataManager: React.FC = () => {
-  const { currentUser, createModuleRecord, updateModuleRecord, cancelModuleRecord, hasPermission, language } = useApp();
-  const allowed = useMemo(() => MODULES.filter(m => m.roles.includes(currentUser.Role) && hasPermission(m.permissionModule,'Can_View')), [currentUser.Role,hasPermission]);
+  const { activeRole, actualRole, createModuleRecord, updateModuleRecord, cancelModuleRecord, hasPermission, language } = useApp();
+  const allowed = useMemo(() => MODULES.filter(m => m.roles.includes(activeRole) && hasPermission(m.permissionModule,'Can_View')), [activeRole,hasPermission]);
   const [moduleKey,setModuleKey] = useState(allowed[0]?.key || 'properties');
   const selected = allowed.find(m=>m.key===moduleKey) || allowed[0];
   const [fields,setFields] = useState<string[]>([]);
@@ -42,13 +42,14 @@ export const MasterDataManager: React.FC = () => {
     setLoading(true);setError('');
     try {
       const session=JSON.parse(localStorage.getItem('abasSathiSession')||'{}');
-      const schema:any=await authRequest({action:'getModuleSchema',token:session.token,module:selected.key});
-      const data:any=await authRequest({action:'getModuleData',token:session.token,module:selected.key,page:1,limit:200});
+      const previewPayload=actualRole==='Admin'&&activeRole!=='Admin'?{previewRole:activeRole}:{};
+      const schema:any=await authRequest({action:'getModuleSchema',token:session.token,module:selected.key,...previewPayload});
+      const data:any=await authRequest({action:'getModuleData',token:session.token,module:selected.key,page:1,limit:200,...previewPayload});
       setFields((schema.fields||[]).filter((f:string)=>!SYSTEM_FIELDS.has(f)));
       setRecords(Array.isArray(data.data)?data.data:[]);
     } catch(e:any){setError(e?.message||tx(language,'Could not load module records.','মডিউলের রেকর্ড লোড করা যায়নি।'));}
     finally{setLoading(false);}
-  },[selected?.key,language]);
+  },[selected?.key,language,actualRole,activeRole]);
   useEffect(()=>{void load();setEditing(null);setForm({});},[load]);
 
   const visible = records.filter(row=>Object.values(row).some(v=>String(v??'').toLowerCase().includes(search.toLowerCase())));

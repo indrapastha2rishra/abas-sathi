@@ -21,7 +21,7 @@ import {
   resolveOwnerContactForRecord,
 } from '../../utils/whatsappHelpers';
 import { generateInvoicePdfFile } from '../../utils/pdfDocumentGenerator';
-import { resolveStrictOwnerDetails } from '../../utils/receiptPrintHelpers';
+import { resolveApprovedByName, resolveStrictOwnerDetails } from '../../utils/receiptPrintHelpers';
 import { isElectricityPurpose } from '../../utils/calculations';
 import { roundMoney } from '../../utils/invoiceOutstanding';
 import { toIsoDateOnly } from '../../utils/invoiceGenerationHelpers';
@@ -50,6 +50,9 @@ export const InvoicePrintModal: React.FC = () => {
     rates,
     owners,
     ownerships,
+    users,
+    currentUser,
+    auditLogs,
     activeRole,
     societySettings,
     fetchPropertyBillingHistory,
@@ -152,6 +155,11 @@ export const InvoicePrintModal: React.FC = () => {
   const ownerDetails = useMemo(
     () => resolveStrictOwnerDetails(previewInvoice, owners, ownerships),
     [previewInvoice, owners, ownerships]
+  );
+
+  const approvedByName = useMemo(
+    () => resolveApprovedByName(previewInvoice, { users, currentUser, auditLogs }),
+    [previewInvoice, users, currentUser, auditLogs]
   );
 
   const electricitySummary = useMemo(() => {
@@ -297,6 +305,7 @@ export const InvoicePrintModal: React.FC = () => {
       lastPayment,
       outstandingBillsAsOn,
       previousMeterReading: electricitySummary?.previousReading ?? null,
+      approvedByName,
     });
     const url = URL.createObjectURL(pdf.blob);
     const link = document.createElement('a');
@@ -690,8 +699,18 @@ export const InvoicePrintModal: React.FC = () => {
               <p>Verified on: {formatDateDisplay(new Date())}</p>
             </div>
             <div className="text-center">
-              <div className="w-32 border-b border-gray-400 mb-1"></div>
-              <p className="font-semibold text-[#29352D]">Honorary Treasurer</p>
+              {approvedByName && (
+                <p
+                  data-testid="invoice-approved-by"
+                  className="text-[10px] font-semibold text-[#29352D] mb-0.5 leading-tight"
+                >
+                  {approvedByName}
+                </p>
+              )}
+              <div className="w-full min-w-[140px] border-b border-gray-400 mb-1"></div>
+              <p data-testid="invoice-treasurer-title" className="font-semibold text-[#29352D]">
+                Honorary Treasurer
+              </p>
               <p className="text-[10px]">{societyName}</p>
             </div>
           </div>
@@ -733,6 +752,7 @@ export const InvoicePrintModal: React.FC = () => {
                 lastPayment,
                 outstandingBillsAsOn,
                 previousMeterReading: electricitySummary?.previousReading ?? null,
+                approvedByName,
               })
             }
           />

@@ -285,6 +285,10 @@ function createSandbox() {
       getUuid: () => 'uuid-test-1234',
       computeDigest: () => [1, 2, 3, 4],
       DigestAlgorithm: { SHA_256: 'SHA_256' },
+      Charset: { UTF_8: 'UTF_8' },
+    },
+    Logger: {
+      log: () => {},
     },
   };
 
@@ -328,7 +332,7 @@ test('recordConfirmedPayment_ populates exact 18 Fund Inflow Register columns an
 
   const out = JSON.parse(context.recordConfirmedPayment_(session, body).getContent());
   assert.equal(out.status, 'success');
-  assert.equal(out.data.receiptNo, 'RCT-2026-000002');
+  assert.equal(out.data.receiptNo, 'RCT-2026-27-000002');
   assert.equal(out.data.allocated, 3000);
   assert.equal(out.data.unallocated, 200);
 
@@ -340,7 +344,7 @@ test('recordConfirmedPayment_ populates exact 18 Fund Inflow Register columns an
   const savedInflow = inflowRows[3];
   const inflowObj = Object.fromEntries(FUND_INFLOW_HEADERS.map((h, i) => [h, savedInflow[i]]));
   assert.equal(inflowObj.Transaction_ID, out.data.transactionId);
-  assert.equal(inflowObj.Receipt_Number, 'RCT-2026-000002');
+  assert.equal(inflowObj.Receipt_Number, 'RCT-2026-27-000002');
   assert.equal(inflowObj.PropertyID, 'PROP-101');
   assert.equal(inflowObj.Ownership_ID, 'OWN-101');
   assert.equal(inflowObj.OwnerID, 'OWNR-101');
@@ -401,4 +405,203 @@ test('recordConfirmedPayment_ populates exact 18 Fund Inflow Register columns an
   assert.equal(retryOut.duplicate, true);
   assert.equal(inflowRows.length, 4);
   assert.equal(billRows.length, 5);
+});
+
+test('nextReceiptNumber_ generates RCT-FY-number format such as RCT-2026-27-000049 and handles FY boundaries', () => {
+  const { context, sheets } = createSandbox();
+  const sh = sheets.get('Fund Inflow Register');
+
+  // Seed receipt RCT-2026-27-000048 inside FY 2026-27
+  sh.appendRow([
+    'TXN-SEED-48',
+    'RCT-2026-27-000048',
+    '2026-08-15',
+    'PROP-101',
+    'OWN-101',
+    'OWNR-101',
+    'A-101',
+    'Alice Sen',
+    500,
+    'UPI',
+    'UTR48',
+    'BANK-1',
+    0,
+    '',
+    '',
+    'ADM-1',
+    '2026-08-15T10:00:00Z',
+    'Confirmed',
+  ]);
+
+  assert.equal(context.nextReceiptNumber_(sh, '2026-09-01'), 'RCT-2026-27-000049');
+  // Jan–Mar 2027 still belong to FY 2026-27
+  assert.equal(context.nextReceiptNumber_(sh, '2027-02-15'), 'RCT-2026-27-000049');
+  // 31 March 2026 belongs to FY 2025-26 and starts independent FY sequence
+  assert.equal(context.nextReceiptNumber_(sh, '2026-03-31'), 'RCT-2025-26-000001');
+  // 01 April 2027 begins FY 2027-28 cleanly at 000001
+  assert.equal(context.nextReceiptNumber_(sh, '2027-04-01'), 'RCT-2027-28-000001');
+
+  // Confirming a pending resident payment via settlePayment_ also issues RCT-FY-number
+  const settleOut = JSON.parse(
+    context
+      .settlePayment_(
+        {
+          userId: 'ADM-001',
+          fullName: 'Society Admin',
+          role: 'Admin',
+          societyCode: 'SO001',
+          databaseId: 'DB-TEST',
+        },
+        {
+          requestId: 'REQ-SETTLE-FY-0001',
+          transactionId: 'TXN-PENDING-2',
+        }
+      )
+      .getContent()
+  );
+  assert.equal(settleOut.status, 'success');
+  assert.equal(settleOut.data.receiptNo, 'RCT-2026-27-000049');
+});
+
+test('uploadPrivateFile_ stores Payment Proof in Society_SO001/03_Payment_Receipts and enforces 1 MB limit', () => {
+  const { context, sheets } = createSandbox();
+
+  const foldersById = new Map();
+  const filesById = new Map();
+  let folderSeq = 0;
+  let fileSeq = 0;
+
+  function makeMockFolder(name, parentFolder = null) {
+    const id = `FLD-${++folderSeq}`;
+    const childFolders = [];
+    const childFiles = [];
+    const folder = {
+      getId: () => id,
+      getName: () => name,
+      getSharingAccess: () => 'PRIVATE',
+      setSharing: () => {},
+      getParents: () => {
+        let idx = 0;
+        const list = parentFolder ? [parentFolder] : [];
+        return { hasNext: () => idx < list.length, next: () => list[idx++] };
+      },
+      getFoldersByName: (targetName) => {
+        const matches = childFolders.filter((f) => f.getName() === targetName);
+        let idx = 0;
+        return { hasNext: () => idx < matches.length, next: () => matches[idx++] };
+      },
+      createFolder: (subName) => {
+        const sub = makeMockFolder(subName, folder);
+        childFolders.push(sub);
+        return sub;
+      },
+      createFile: (blob) => {
+        const fid = `FILE-${++fileSeq}`;
+        const saved = {
+          getId: () => fid,
+          getName: () => blob.name,
+          getSharingAccess: () => 'PRIVATE',
+          setSharing: () => {},
+          setTrashed: () => {},
+          getBlob: () => ({
+            getBytes: () => blob.bytes,
+            getContentType: () => blob.mime,
+          }),
+          getParents: () => {
+            let idx = 0;
+            return { hasNext: () => idx === 0, next: () => (idx++ === 0 ? folder : null) };
+          },
+          _parentFolderName: folder.getName(),
+        };
+        childFiles.push(saved);
+        filesById.set(fid, saved);
+        return saved;
+      },
+      _childFolders: childFolders,
+      _childFiles: childFiles,
+    };
+    foldersById.set(id, folder);
+    return folder;
+  }
+
+  const rootFolder = makeMockFolder('AbasSathi_Root');
+  const societyFolder = rootFolder.createFolder('Society_SO001');
+
+  context.DriveApp = {
+    Access: { PRIVATE: 'PRIVATE' },
+    Permission: { NONE: 'NONE' },
+    getFolderById: (id) => foldersById.get(id),
+    getFileById: (id) => filesById.get(id),
+    getRootFolder: () => rootFolder,
+  };
+  context.createPrivateSocietyFolder_ = () => societyFolder;
+  context.Utilities.newBlob = (bytes, mime, name) => ({ bytes, mime, name });
+  context.Utilities.base64Decode = (b64) => Array.from(Buffer.from(b64, 'base64'));
+  context.Utilities.base64Encode = (bytes) => Buffer.from(bytes).toString('base64');
+
+  const session = {
+    userId: 'ADM-001',
+    fullName: 'Society Admin',
+    role: 'Admin',
+    societyCode: 'SO001',
+    databaseId: 'DB-TEST',
+  };
+
+  // Rejects > 1 MB payment proof
+  const over1MbB64 = Buffer.alloc(1 * 1024 * 1024 + 512, 7).toString('base64');
+  assert.throws(
+    () =>
+      context.uploadPrivateFile_(session, {
+        requestId: 'REQ-UPLOAD-OVER-1MB',
+        fileName: 'oversized_receipt.jpg',
+        mimeType: 'image/jpeg',
+        base64: over1MbB64,
+        category: 'Payment Proof',
+        propertyId: 'PROP-101',
+        ownerId: 'OWNR-101',
+        relatedModule: 'receipts',
+        relatedRecordId: 'TXN-OLD-1',
+      }),
+    /must not exceed 1 MB/
+  );
+
+  // Accepts <= 1 MB payment proof and stores it in 03_Payment_Receipts under Society_SO001
+  const validPayload = Buffer.alloc(650 * 1024, 9).toString('base64');
+  const uploadRes = JSON.parse(
+    context
+      .uploadPrivateFile_(session, {
+        requestId: 'REQ-UPLOAD-VALID-1MB',
+        fileName: 'compressed_receipt.jpg',
+        mimeType: 'image/jpeg',
+        base64: validPayload,
+        category: 'Payment Proof',
+        propertyId: 'PROP-101',
+        ownerId: 'OWNR-101',
+        relatedModule: 'receipts',
+        relatedRecordId: 'TXN-OLD-1',
+      })
+      .getContent()
+  );
+
+  assert.equal(uploadRes.status, 'success');
+  assert.equal(uploadRes.data.linked, true);
+
+  const receiptsSubfolder = societyFolder._childFolders.find((f) => f.getName() === '03_Payment_Receipts');
+  assert.ok(receiptsSubfolder, 'Expected 03_Payment_Receipts subfolder under Society_SO001');
+  assert.equal(societyFolder._childFiles.length, 0, 'Payment Proof should not be stored directly in root society folder');
+  assert.equal(receiptsSubfolder._childFiles.length, 1);
+
+  const storedFile = filesById.get(uploadRes.data.fileId);
+  assert.equal(storedFile._parentFolderName, '03_Payment_Receipts');
+
+  // Verify File_Reference updated on Fund Inflow Register
+  const inflowRows = sheets.get('Fund Inflow Register')._rows;
+  assert.equal(inflowRows[1][14], uploadRes.data.fileId);
+
+  // Verify authorized getPrivateFile_ can still resolve Society_SO001 through 03_Payment_Receipts parent traversal
+  const fetched = JSON.parse(
+    context.getPrivateFile_(session, { fileId: uploadRes.data.fileId, propertyId: 'PROP-101' }).getContent()
+  );
+  assert.equal(fetched.status, 'success');
+  assert.equal(fetched.data.mimeType, 'image/jpeg');
 });

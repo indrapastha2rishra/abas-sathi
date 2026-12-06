@@ -98,7 +98,7 @@ test('V6.0.3 uses dashboard summary endpoint and records privacy-safe timing met
 });
 
 test('V6.0.3 retains server-side resident ownership validation and default-deny permissions', () => {
-  assert.match(backend, /function authorizeModuleRead_\(session,key,viewAsResident\)/);
+  assert.match(backend, /function authorizeModuleRead_\(session,key,viewAsResidentOrRole\)/);
   assert.match(backend, /requirePermission_\(session,moduleName,"Can_View",effectiveRole\)/);
   assert.match(backend, /function residentModuleRecords_\(session,key,ss,sheet\)/);
   assert.match(backend, /norm\(r\.Ownership_ID\)===norm\(ownershipId\)/);

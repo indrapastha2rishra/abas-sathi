@@ -92,6 +92,30 @@ test('generateInvoicePdfFile produces a valid single-page A4 binary PDF File wit
   assert.ok(!text.includes('Meter Reading:'));
 });
 
+test('generateInvoicePdfFile prints approver name above Honorary Treasurer without "Approved by:" label', () => {
+  const result = generateInvoicePdfFile({
+    invoice: {
+      InvoiceID: 'INV-APR-1',
+      Invoice_Number: 'INV-2026-0777',
+      Flat_Number: '101',
+      Owner_Name: 'Anirban Sen',
+      Purpose: 'Monthly Maintenance',
+      Billing_Date: '2026-11-01',
+      Bill_Period_From: '2026-11-01',
+      Bill_Period_To: '2026-11-30',
+      Due_Date: '2026-11-15',
+      Net_Charge_Amount: 3000,
+      Approved_By: 'USR-TR1',
+      Approved_By_Name: 'Debashis Chatterjee',
+    },
+    societyName: 'Greenwood Residency',
+  });
+  const text = decodePdfText(result.bytes);
+  assert.ok(text.includes('Debashis Chatterjee'));
+  assert.ok(!text.includes('Approved by:'));
+  assert.ok(text.includes('Honorary Treasurer'));
+});
+
 test('generateInvoicePdfFile includes Electricity meter reading, date, and units consumed for Electricity invoices', () => {
   const result = generateInvoicePdfFile({
     invoice: {
@@ -293,6 +317,29 @@ test('generateReceiptPdfFile omits (Ref: ...) and Society Registration No. line 
   assert.ok(!text.includes('Ref:'));
   assert.ok(!text.includes('Society Registration No.:'));
   assert.ok(text.includes('via Cash.'));
+});
+
+test('generateReceiptPdfFile prints approver name above Honorary Treasurer without "Approved by:" label', () => {
+  const result = generateReceiptPdfFile({
+    receipt: {
+      Transaction_ID: 'TXN-APR-1',
+      Receipt_Number: 'RCT-2026-0888',
+      Date_Of_Received: '2026-11-20',
+      Flat_No: '204',
+      Owner_Name: 'Rina Sen',
+      Received_Amount: 2500,
+      Received_Mode: 'NEFT',
+      Received_Reference: 'NEFT/7788',
+      Receipt_Status: 'Confirmed',
+      Approved_By: 'USR-ADM1',
+      Approved_By_Name: 'Pradip Kumar Das',
+    },
+    societyName: 'Greenwood Residency',
+  });
+  const text = decodePdfText(result.bytes);
+  assert.ok(text.includes('Pradip Kumar Das'));
+  assert.ok(!text.includes('Approved by:'));
+  assert.ok(text.includes('Honorary Treasurer'));
 });
 
 test('generateMonthlyStatementPdfFile produces a valid side-by-side binary PDF File with 2-line Receipts using Purpose, Payments, and Signatures', () => {

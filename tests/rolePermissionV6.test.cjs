@@ -33,13 +33,14 @@ test('backend uses database permission sheet and default-deny enforcement',()=>{
  assert.match(backend,/function requirePermission_\(session,moduleName,action,effectiveRole\)/);
  assert.match(backend,/case "getMyPermissions": return getMyPermissions_\(session\)/);
  assert.match(backend,/function getMyPermissions_\(session\)/);
- assert.match(backend,/requireRole_\(session,\["Admin"\]\);\s*requirePermission_\(session,"Role Permission Management","Can_View"\)/);
+ assert.match(backend,/requireRole_\(viewSession,\["Admin"\]\);requirePermission_\(viewSession,"Role Permission Management",actionMapForModuleWrite_\(action\),"Admin"\)/);
+ assert.match(backend,/requirePermission_\(session,"Role Permission Management","Can_View","Admin"\)/);
  assert.match(backend,/Permission denied by Role_Permission configuration/);
  assert.match(backend,/function residentViewSession_\(session,viewAsResident\)/);
  assert.ok(backend.includes('String(viewSession.ownershipId||"")+"|"+String(viewSession.ownerId||"")'),"Dashboard cache must isolate resident ownership sessions");
  assert.match(backend,/Resident View requires both PropertyID and Ownership_ID linked to your user account/);
  assert.match(backend,/sheetObjects_\(societySheet_\(session,"Ownership History"\)\.sh\)/);
- assert.match(backend,/case "deleteRolePermission": return deleteRolePermission_\(session, body\)/);
+ assert.match(backend,/case "deleteRolePermission": requireAdminActiveMode_\(session, body\); return deleteRolePermission_\(session, body\)/);
 });
 
 test('staff resident preview does not mutate actual backend session role',()=>{
@@ -54,7 +55,7 @@ test('front-end resident mode uses actual role and Resident permissions separate
  assert.match(context,/const actualRole: UserRole = currentUser\.Role/);
  assert.match(context,/setIsResidentMode/);
  assert.match(context,/!currentUser\.Ownership_ID/);
- assert.match(context,/permissionGranted\(rolePermissions, effectiveRole/);
+ assert.match(context,/permissionGranted\(rolePermissions, activeRole/);
  const header=fs.readFileSync(path.join(root,'src/components/common/Header.tsx'),'utf8');
  const i18nSrc=fs.readFileSync(path.join(root,'src/utils/i18n.ts'),'utf8');
  assert.match(header,/headerViewAsResident/);

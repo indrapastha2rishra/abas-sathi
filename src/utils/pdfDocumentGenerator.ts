@@ -16,6 +16,7 @@ import type {
 import {
   enrichReceiptAllocationRows,
   formatPaymentModeWithRef,
+  resolveApprovedByName,
   resolveStrictOwnerDetails,
 } from './receiptPrintHelpers';
 import { formatDateDisplay } from './dateFormat';
@@ -147,6 +148,7 @@ export function generateInvoicePdfFile(params: {
   lastPayment?: LastPaymentDetails | null;
   outstandingBillsAsOn?: HistoricalOutstandingBillsResult | null;
   previousMeterReading?: number | null;
+  approvedByName?: string;
 }): GeneratedPdfDocument {
   const {
     invoice,
@@ -161,6 +163,7 @@ export function generateInvoicePdfFile(params: {
     lastPayment,
     outstandingBillsAsOn,
     previousMeterReading,
+    approvedByName,
   } = params;
 
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
@@ -701,15 +704,29 @@ export function generateInvoicePdfFile(params: {
   doc.text('Computer generated invoice, issued under authorized society seal.', margin, footerY);
   doc.text(`Verified on: ${sanitizePdfText(formatDateDisplay(new Date()))}`, margin, footerY + 3.8);
 
+  const resolvedInvoiceApprover =
+    sanitizePdfText(approvedByName, '') ||
+    sanitizePdfText(resolveApprovedByName(invoice), '');
+  if (resolvedInvoiceApprover) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.9);
+    doc.setTextColor(41, 53, 45);
+    doc.text(resolvedInvoiceApprover, pageW - margin - 22, footerY - 2.8, {
+      align: 'center',
+      maxWidth: 48,
+    });
+  }
+
   doc.setDrawColor(156, 163, 175);
-  doc.line(pageW - margin - 34, footerY - 1.5, pageW - margin, footerY - 1.5);
+  doc.line(pageW - margin - 44, footerY - 1.5, pageW - margin, footerY - 1.5);
   doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
   doc.setTextColor(41, 53, 45);
-  doc.text('Honorary Treasurer', pageW - margin - 17, footerY + 2.2, { align: 'center' });
+  doc.text('Honorary Treasurer', pageW - margin - 22, footerY + 2.2, { align: 'center' });
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(6.8);
   doc.setTextColor(107, 114, 128);
-  doc.text(sanitizePdfText(societyName, 'Housing Society'), pageW - margin - 17, footerY + 5.6, {
+  doc.text(sanitizePdfText(societyName, 'Housing Society'), pageW - margin - 22, footerY + 5.6, {
     align: 'center',
   });
 
@@ -723,6 +740,7 @@ export function generateReceiptPdfFile(params: {
   owners?: OwnerMaster[];
   ownerships?: OwnershipHistory[];
   creatorName?: string;
+  approvedByName?: string;
   verificationBaseUrl?: string;
   societyName?: string;
   societyAddress?: string;
@@ -734,6 +752,7 @@ export function generateReceiptPdfFile(params: {
     invoices = [],
     owners = [],
     ownerships = [],
+    approvedByName,
     societyName = 'Housing Society',
     societyAddress,
     societyRegistrationNo,
@@ -937,8 +956,22 @@ export function generateReceiptPdfFile(params: {
     doc.text(`Bank: ${sanitizePdfText(receipt.Bank_Account)}`, margin, footerBaseY + 3.6);
   }
 
+  const resolvedReceiptApprover =
+    sanitizePdfText(approvedByName, '') ||
+    sanitizePdfText(receipt.Approved_By_Name, '') ||
+    sanitizePdfText(receipt.Approved_By, '');
+  if (resolvedReceiptApprover) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.8);
+    doc.setTextColor(41, 53, 45);
+    doc.text(resolvedReceiptApprover, pageW - margin, footerBaseY - 3.3, {
+      align: 'right',
+      maxWidth: 68,
+    });
+  }
+
   doc.setDrawColor(156, 163, 175);
-  doc.line(pageW - margin - 42, footerBaseY - 2, pageW - margin, footerBaseY - 2);
+  doc.line(pageW - margin - 46, footerBaseY - 2, pageW - margin, footerBaseY - 2);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.6);
   doc.setTextColor(41, 53, 45);

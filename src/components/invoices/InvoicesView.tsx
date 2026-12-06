@@ -91,6 +91,7 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
     setPreviewInvoice,
     activeRole,
     currentUser,
+    residentOwnershipId,
     refreshActiveData,
     isRefreshingData,
     isDashboardLoading,
@@ -103,6 +104,7 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
     language,
     t,
   } = useApp();
+  const effectiveResidentOwnershipId = residentOwnershipId ?? currentUser.Ownership_ID;
   const [whatsappInvoice, setWhatsappInvoice] = useState<any | null>(null);
   const [bulkWhatsappState, setBulkWhatsappState] = useState<{
     title: string;
@@ -222,7 +224,8 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
   }, [
     isPeriodFilteredRegister,
     activeRole,
-    currentUser.Ownership_ID,
+    residentProperty?.PropertyID,
+    effectiveResidentOwnershipId,
     activeFyOption?.fyId,
     effectivePeriodRange.fromDate,
     effectivePeriodRange.toDate,
@@ -282,10 +285,10 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
         ? filterResidentScopedRecords(
             registerInvoices,
             residentProperty?.PropertyID || currentUser.PropertyID,
-            currentUser.Ownership_ID
+            effectiveResidentOwnershipId
           )
         : invoices,
-    [activeRole, registerInvoices, residentProperty?.PropertyID, currentUser.PropertyID, currentUser.Ownership_ID, invoices]
+    [activeRole, registerInvoices, residentProperty?.PropertyID, currentUser.PropertyID, effectiveResidentOwnershipId, invoices]
   );
   const residentScopedReceipts = React.useMemo(
     () =>
@@ -293,10 +296,10 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
         ? filterResidentScopedRecords(
             receipts,
             residentProperty?.PropertyID || currentUser.PropertyID,
-            currentUser.Ownership_ID
+            effectiveResidentOwnershipId
           )
         : receipts,
-    [activeRole, receipts, residentProperty?.PropertyID, currentUser.PropertyID, currentUser.Ownership_ID]
+    [activeRole, receipts, residentProperty?.PropertyID, currentUser.PropertyID, effectiveResidentOwnershipId]
   );
   const residentScopedAllocs = React.useMemo(
     () =>
@@ -304,7 +307,7 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
         ? filterScopedAllocationsForInvoices(
             billAllocations,
             residentProperty?.PropertyID || currentUser.PropertyID,
-            currentUser.Ownership_ID,
+            effectiveResidentOwnershipId,
             residentScopedInvoices,
             residentScopedReceipts
           )
@@ -314,7 +317,7 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
       billAllocations,
       residentProperty?.PropertyID,
       currentUser.PropertyID,
-      currentUser.Ownership_ID,
+      effectiveResidentOwnershipId,
       residentScopedInvoices,
       residentScopedReceipts,
     ]

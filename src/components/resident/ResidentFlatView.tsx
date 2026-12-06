@@ -35,6 +35,8 @@ export const ResidentFlatView: React.FC = () => {
   const {
     language,
     residentProperty,
+    residentOwnershipId,
+    isAdminResidentPreview,
     ownerships,
     owners,
     tenants,
@@ -61,6 +63,7 @@ export const ResidentFlatView: React.FC = () => {
   const [ownershipSaveSuccess, setOwnershipSaveSuccess] = useState('');
 
   const pid = residentProperty?.PropertyID || currentUser.PropertyID || '';
+  const effectiveOwnershipId = residentOwnershipId ?? currentUser.Ownership_ID;
 
   const propertyOwnerships = useMemo(
     () => (ownerships || []).filter((o) => normId(o.PropertyID) === normId(pid)),
@@ -69,12 +72,12 @@ export const ResidentFlatView: React.FC = () => {
 
   const myOwnership = useMemo(
     () =>
-      (currentUser.Ownership_ID
-        ? propertyOwnerships.find((o) => normId(o.Ownership_ID) === normId(currentUser.Ownership_ID))
+      (effectiveOwnershipId
+        ? propertyOwnerships.find((o) => normId(o.Ownership_ID) === normId(effectiveOwnershipId))
         : undefined) ||
       propertyOwnerships.find((o) => normText(o.Ownership_Status) === 'current') ||
       propertyOwnerships[0],
-    [propertyOwnerships, currentUser.Ownership_ID]
+    [propertyOwnerships, effectiveOwnershipId]
   );
 
   const myOwner = useMemo(
@@ -91,12 +94,12 @@ export const ResidentFlatView: React.FC = () => {
     () =>
       (tenants || []).filter((t) => {
         if (normId(t.PropertyID) !== normId(pid)) return false;
-        if (currentUser.Ownership_ID && t.Ownership_ID && normId(t.Ownership_ID) !== normId(currentUser.Ownership_ID)) {
+        if (effectiveOwnershipId && t.Ownership_ID && normId(t.Ownership_ID) !== normId(effectiveOwnershipId)) {
           return false;
         }
         return true;
       }),
-    [tenants, pid, currentUser.Ownership_ID]
+    [tenants, pid, effectiveOwnershipId]
   );
 
   const handleOpenDocument = async (fileRef: string, label: string) => {
@@ -130,7 +133,8 @@ export const ResidentFlatView: React.FC = () => {
   };
 
   const canEditOwnership = Boolean(
-    myOwnership?.Ownership_ID &&
+    !isAdminResidentPreview &&
+      myOwnership?.Ownership_ID &&
       !['transferred', 'historical', 'previous', 'inactive'].includes(normText(myOwnership.Ownership_Status))
   );
 
@@ -360,7 +364,7 @@ export const ResidentFlatView: React.FC = () => {
                 <div className="flex justify-between">
                   <span>{tx(language, 'Ownership ID & Share:', 'ওনারশিপ আইডি ও অংশ:')}</span>
                   <span className="font-mono text-[#29352D]">
-                    {myOwnership?.Ownership_ID || currentUser.Ownership_ID} · {myOwnership?.Ownership_Share ?? 100}%
+                    {myOwnership?.Ownership_ID || effectiveOwnershipId} · {myOwnership?.Ownership_Share ?? 100}%
                   </span>
                 </div>
               </div>
@@ -553,7 +557,7 @@ export const ResidentFlatView: React.FC = () => {
               <div className="flex justify-between py-1 border-b border-[#E8E1D4]/60">
                 <span className="text-gray-500">{tx(language, 'Ownership ID & Start:', 'ওনারশিপ আইডি ও শুরুর তারিখ:')}</span>
                 <span className="font-mono text-[#29352D]">
-                  {myOwnership?.Ownership_ID || currentUser.Ownership_ID || '—'} ({formatDateDisplay(myOwnership?.Ownership_Start_Date, '—')})
+                  {myOwnership?.Ownership_ID || effectiveOwnershipId || '—'} ({formatDateDisplay(myOwnership?.Ownership_Start_Date, '—')})
                 </span>
               </div>
               <div className="flex justify-between py-1 border-b border-[#E8E1D4]/60">

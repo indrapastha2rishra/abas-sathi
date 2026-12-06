@@ -55,6 +55,11 @@ import {
 } from '../utils/localDataCache';
 import { matchesFinancialYearAndMonth } from '../utils/registerPeriodFilter';
 import { filterResidentScopedRecords, type ResidentOwnershipEditableFields } from '../utils/residentPortalHelpers';
+import {
+  buildPreviewScopeSegment,
+  canSwitchToPreviewRole,
+  resolveAdminResidentPreviewTarget,
+} from '../utils/rolePreviewHelpers';
 
 export interface GoogleBackendConfig {
   spreadsheetId: string;
@@ -186,6 +191,10 @@ interface AppContextType {
   activeRole: UserRole;
   actualRole: UserRole;
   isResidentMode: boolean;
+  isRolePreview: boolean;
+  isAdminResidentPreview: boolean;
+  previewPropertyId: string;
+  setPreviewPropertyId: (propertyId: string) => void;
   toggleResidentMode: () => boolean;
   hasPermission: (moduleName: string, action?: PermissionAction) => boolean;
   canAccessTab: (tab: string) => boolean;
@@ -196,6 +205,9 @@ interface AppContextType {
   setActiveRole: (role: UserRole) => void;
   switchUser: (userId: string) => void;
   residentProperty: PropertyMaster | null;
+  residentOwnershipId: string | null;
+  societyProperties: PropertyMaster[];
+  societyOwnerships: OwnershipHistory[];
 
   // Active view
   activeTab: string;
@@ -415,13 +427,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const actualRole: UserRole = currentUser.Role || 'Resident';
   const [isResidentMode, setIsResidentMode] = useState(false);
+  const [previewPropertyId, setPreviewPropertyIdState] = useState<string>('');
   const [rolePermissions, setRolePermissions] = useState<RolePermissionRecord[]>(initialPermissions);
   const [permissionsReady, setPermissionsReady] = useState<boolean>(initialPermissions.length > 0);
 
   // Database collections (synchronously hydrated from scoped local snapshot for <1ms UI boot)
   const [properties, setProperties] = useState<PropertyMaster[]>(() => (initialModules.properties?.data || []) as PropertyMaster[]);
+  const [societyProperties, setSocietyProperties] = useState<PropertyMaster[]>(() => (initialRole === 'Admin' && Array.isArray(initialModules.properties?.data) ? initialModules.properties.data : []) as PropertyMaster[]);
   const [owners, setOwners] = useState<OwnerMaster[]>(() => (initialModules.owners?.data || []) as OwnerMaster[]);
   const [ownerships, setOwnerships] = useState<OwnershipHistory[]>(() => (initialModules.ownershipHistory?.data || []) as OwnershipHistory[]);
+  const [societyOwnerships, setSocietyOwnerships] = useState<OwnershipHistory[]>(() => (initialRole === 'Admin' && Array.isArray(initialModules.ownershipHistory?.data) ? initialModules.ownershipHistory.data : []) as OwnershipHistory[]);
   const [tenants, setTenants] = useState<TenantMaster[]>(() => (initialModules.tenants?.data || []) as TenantMaster[]);
   const [rates, setRates] = useState<RateMaster[]>(() => (initialModules.rates?.data || []) as RateMaster[]);
   const [ratePropertyMappings, setRatePropertyMappings] = useState<RatePropertyMapping[]>(() => (initialModules.ratePropertyMapping?.data || []) as RatePropertyMapping[]);
@@ -440,6 +455,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
   const [financialYears, setFinancialYears] = useState<FinancialYearMaster[]>(() => (initialModules.financialYears?.data || []) as FinancialYearMaster[]);
   const [accountHeads, setAccountHeads] = useState<AccountHeadMaster[]>(() => (initialModules.accountHeads?.data || []) as AccountHeadMaster[]);
   const [propertyUtilities, setPropertyUtilities] = useState<PropertyUtilityDetails[]>(() => (initialModules.propertyUtilityDetails?.data || []) as PropertyUtilityDetails[]);
+  const isRolePreview = activeRole !== actualRole;
+  const isAdminResidentPreview = actualRole === 'Admin' && activeRole === 'Resident';
+  const residentPreviewTarget = resolveAdminResidentPreviewTarget({
+    actualRole,
+    activeRole,
+    currentUserPropertyId: currentUser.PropertyID,
+    currentUserOwnershipId: currentUser.Ownership_ID,
+    previewPropertyId,
+    societyProperties,
+    properties,
+    societyOwnerships,
+    ownerships,
+  });
+  const effectiveResidentPropertyId = isAdminResidentPreview
+    ? residentPreviewTarget.propertyId
+    : String(currentUser.PropertyID || '').trim();
+  const effectiveResidentOwnershipId = isAdminResidentPreview
+    ? residentPreviewTarget.ownershipId
+    : String(currentUser.Ownership_ID || '').trim();
+  const residentOwnershipId: string | null = effectiveResidentOwnershipId || null;
+  const currentPreviewScope = buildPreviewScopeSegment(actualRole, activeRole, effectiveResidentPropertyId);
+  const setPreviewPropertyId = (propertyId: string) => {
+    setPreviewPropertyIdState(String(propertyId || '').trim());
+  };
   const [societySettings, setSocietySettings] = useState<SocietySettings>(() => {
     try {
       const s = initialSession || {};
@@ -605,7 +644,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     const requestId = suppliedId || pendingRequestIds.current.get(fingerprint) || newRequestId();
     pendingRequestIds.current.set(fingerprint, requestId);
     if (pendingRequestIds.current.size > 100) pendingRequestIds.current.delete(pendingRequestIds.current.keys().next().value as string);
-    const request = { action, token: saved.token, ...requestPayload, requestId, viewAsResident:isResidentMode };
+    const request = {
+      action,
+      token: saved.token,
+      ...requestPayload,
+      requestId,
+      viewAsResident: isResidentMode,
+      ...(actualRole === 'Admin' && activeRole !== 'Admin' ? { previewRole: activeRole } : {}),
+      ...(actualRole === 'Admin' && activeRole === 'Resident' && effectiveResidentPropertyId
+        ? {
+            previewPropertyId: effectiveResidentPropertyId,
+            ...(effectiveResidentOwnershipId ? { previewOwnershipId: effectiveResidentOwnershipId } : {}),
+          }
+        : {}),
+    };
     const apiStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     // Only retry writes whose backend handlers persist requestId in the operation
     // ledger. Reusing the same ID makes an ambiguous network retry idempotent.
@@ -633,7 +685,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       // Invalidate snapshots only after writes; reads must not evict warm module caches.
       if (!readActions.has(action)) {
         const affected = typeof requestPayload.module === 'string' ? requestPayload.module : '';
-        const scopeKey = buildScopeKey(saved.societyCode, saved.user?.userId, saved.user?.role, isResidentMode);
+        const scopeKey = buildScopeKey(saved.societyCode, saved.user?.userId, saved.user?.role, isResidentMode, currentPreviewScope);
         if (affected) {
           for (const key of moduleDataCache.current.keys()) if (key.endsWith(':' + affected)) moduleDataCache.current.delete(key);
           invalidateScopedSnapshotModules(scopeKey, [affected]);
@@ -652,7 +704,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         if (['confirmPayment','recordConfirmedPayment','markExpensePaid','cancelExpense','postOpeningBalances','finalizeYearEndClosing'].includes(action)) {
           clearFundBalanceCache(saved.societyCode, saved.user?.userId);
         }
-        try { sessionStorage.removeItem(`abasSathiDashboardSummary:${saved.societyCode}:${saved.user?.userId}`); } catch {}
+        try {
+          const summaryPrefix = `abasSathiDashboardSummary:${saved.societyCode}:${saved.user?.userId}`;
+          for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
+            const key = sessionStorage.key(i);
+            if (key && (key === summaryPrefix || key.startsWith(`${summaryPrefix}:`))) {
+              sessionStorage.removeItem(key);
+            }
+          }
+        } catch {}
       }
       // Mirror the backend's sliding six-hour session TTL so an actively used
       // session is not discarded by an old client-side expiry timestamp.
@@ -679,13 +739,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     let cancelled = false;
 
     const sessionRole = normalizeAuthRole(session.user?.role) || session.user?.role;
-    const scopeKey = buildScopeKey(session.societyCode, session.user?.userId, sessionRole, isResidentMode);
-    const cachedPerms = readCachedPermissions(session.societyCode, isResidentMode ? 'Resident' : sessionRole);
+    const scopeKey = buildScopeKey(session.societyCode, session.user?.userId, sessionRole, isResidentMode, currentPreviewScope);
+    const permCacheRole = actualRole === 'Admin' ? 'Admin' : (isResidentMode ? 'Resident' : sessionRole);
+    const cachedPerms = readCachedPermissions(session.societyCode, permCacheRole);
     if (cachedPerms.length > 0) {
       setRolePermissions(cachedPerms);
       setPermissionsReady(true);
     } else if (rolePermissions.length === 0) {
       setPermissionsReady(false);
+    }
+
+    if (actualRole === 'Admin' && societyProperties.length === 0) {
+      const adminSnap = readScopedSnapshot(buildScopeKey(session.societyCode, session.user?.userId, sessionRole, false));
+      if (Array.isArray(adminSnap?.modules?.properties?.data)) {
+        setSocietyProperties(adminSnap.modules.properties.data as PropertyMaster[]);
+      }
+      if (Array.isArray(adminSnap?.modules?.ownershipHistory?.data) && societyOwnerships.length === 0) {
+        setSocietyOwnerships(adminSnap.modules.ownershipHistory.data as OwnershipHistory[]);
+      }
     }
 
     // Hydrate local snapshot immediately when switching modes/scopes.
@@ -714,7 +785,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
             const n = Number(cleaned);
             return Number.isFinite(n) ? n : null;
           };
-          setProperties(normalizedRows.map((r: any) => ({
+          const mappedProps = normalizedRows.map((r: any) => ({
             ...r,
             PropertyID: String(r.PropertyID || ''), Flat_No: String(r.Flat_No || ''), Block_Tower: String(r.Block_Tower || ''),
             Floor_No: Number(r.Floor_No || 0),
@@ -724,11 +795,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
             Super_Built_up_Area: toOptionalArea(r.Super_Built_up_Area),
             Occupancy_Status: r.Occupancy_Status === 'Occupied' ? 'Self Occupied' : (r.Occupancy_Status || 'Vacant'),
             Property_Status: r.Property_Status || 'Active',
-          })) as PropertyMaster[]);
+          })) as PropertyMaster[];
+          setProperties(mappedProps);
+          if (activeRole !== 'Resident') {
+            setSocietyProperties(mappedProps);
+          }
           break;
         }
         case 'owners': setOwners(normalizedRows as OwnerMaster[]); break;
-        case 'ownershipHistory': setOwnerships(normalizedRows as OwnershipHistory[]); break;
+        case 'ownershipHistory': {
+          const mappedOwnerships = normalizedRows as OwnershipHistory[];
+          setOwnerships(mappedOwnerships);
+          if (activeRole !== 'Resident') {
+            setSocietyOwnerships(mappedOwnerships);
+          }
+          break;
+        }
         case 'tenants': setTenants(normalizedRows as TenantMaster[]); break;
         case 'rates':
           setRates(normalizedRows.map((r: any) => {
@@ -760,7 +842,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         case 'rolePermissions': {
           const freshPermissions = normalizedRows as RolePermissionRecord[];
           setRolePermissions(freshPermissions);
-          writeCachedPermissions(session.societyCode, isResidentMode ? 'Resident' : sessionRole, freshPermissions);
+          writeCachedPermissions(session.societyCode, permCacheRole, freshPermissions);
           setPermissionsReady(true);
           break;
         }
@@ -894,7 +976,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
           'owners',
           'ownershipHistory',
         ]);
-        const effectiveRoleForLoad = isResidentMode ? 'Resident' : actualRole;
+        const effectiveRoleForLoad = activeRole;
         const canLoadModule = (key: string, permRows: RolePermissionRecord[] = rolePermissions): boolean => {
           if (key === 'bankAccounts' && !['Admin', 'Accountant'].includes(effectiveRoleForLoad)) return false;
           if (key === 'auditLogs' && !['Admin', 'Accountant'].includes(effectiveRoleForLoad)) return false;
@@ -950,6 +1032,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
               page,
               limit: 200,
               viewAsResident: isResidentMode,
+              ...(actualRole === 'Admin' && activeRole !== 'Admin' ? { previewRole: activeRole } : {}),
+              ...(actualRole === 'Admin' && activeRole === 'Resident' && effectiveResidentPropertyId
+                ? {
+                    previewPropertyId: effectiveResidentPropertyId,
+                    ...(effectiveResidentOwnershipId ? { previewOwnershipId: effectiveResidentOwnershipId } : {}),
+                  }
+                : {}),
             }),
           });
           if (!response.ok) throw new BackendRequestError(`HTTP ${response.status}`, response.status, response.status >= 500);
@@ -1126,7 +1215,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
           const permCacheWarm = !isForcedRefresh && Boolean(permCached && Date.now() - permCached.at < readCacheTtlMs);
 
           // Keep dashboard summary cache check before planning honest sync steps.
-          const summaryCacheKey = `abasSathiDashboardSummary:${session.societyCode}:${session.user?.userId}`;
+          const summaryCacheKey = currentPreviewScope
+            ? `abasSathiDashboardSummary:${session.societyCode}:${session.user?.userId}:${currentPreviewScope}`
+            : `abasSathiDashboardSummary:${session.societyCode}:${session.user?.userId}`;
           let hasFreshSummary = false;
           if (!isForcedRefresh) {
             try {
@@ -1357,8 +1448,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
   }, [
     googleConfig.appsScriptWebAppUrl,
     activeTab,
+    actualRole,
     activeRole,
     isResidentMode,
+    activeRole === 'Resident' ? effectiveResidentPropertyId : '',
     refreshNonce,
     currentUser.UserID,
     currentUser.PropertyID,
@@ -1371,7 +1464,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     try { session = JSON.parse(localStorage.getItem('abasSathiSession') || '{}'); } catch {}
     if (!session.token) return;
     const sessionRole = normalizeAuthRole(session.user?.role) || session.user?.role;
-    const scopeKey = buildScopeKey(session.societyCode, session.user?.userId, sessionRole, isResidentMode);
+    const scopeKey = buildScopeKey(session.societyCode, session.user?.userId, sessionRole, isResidentMode, currentPreviewScope);
     for (const key of Array.from(moduleDataCache.current.keys())) {
       if (key.startsWith(`${scopeKey}:`)) moduleDataCache.current.delete(key);
     }
@@ -1412,7 +1505,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
               : billAllocations;
       const sourceRows =
         activeRole === 'Resident' && params.module !== 'expenses'
-          ? filterResidentScopedRecords(rawSourceRows as any[], residentProperty?.PropertyID || currentUser.PropertyID, currentUser.Ownership_ID)
+          ? filterResidentScopedRecords(rawSourceRows as any[], residentProperty?.PropertyID || effectiveResidentPropertyId || currentUser.PropertyID, residentOwnershipId || currentUser.Ownership_ID)
           : rawSourceRows;
       const dateField =
         params.module === 'invoices'
@@ -1447,7 +1540,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     }
 
     const sessionRole = normalizeAuthRole(saved.user?.role) || saved.user?.role || activeRole;
-    const scopeKey = buildScopeKey(saved.societyCode, saved.user?.userId, sessionRole, isResidentMode);
+    const scopeKey = buildScopeKey(saved.societyCode, saved.user?.userId, sessionRole, isResidentMode, currentPreviewScope);
     const cacheKey = `${scopeKey}:period:${params.module}:${fyId}:${fromDate}:${toDate}:${month}:${status}:${page}:${limit}`;
 
     if (!params.forceRefresh) {
@@ -1513,7 +1606,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     }
 
     const sessionRole = normalizeAuthRole(saved.user?.role) || saved.user?.role || activeRole;
-    const scopeKey = buildScopeKey(saved.societyCode, saved.user?.userId, sessionRole, isResidentMode);
+    const scopeKey = buildScopeKey(saved.societyCode, saved.user?.userId, sessionRole, isResidentMode, currentPreviewScope);
     const cacheKey = `${scopeKey}:propHistory:${normPropId}`;
 
     const cached = propertyHistoryCache.current.get(cacheKey);
@@ -1580,9 +1673,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     setAuditLogs((prev) => [newLog, ...prev]);
   };
 
-  // Find resident's property
-  const residentProperty = currentUser.PropertyID
-    ? properties.find((p) => String(p.PropertyID || '').trim().toUpperCase() === String(currentUser.PropertyID || '').trim().toUpperCase()) || null
+  // Find resident's property (for Admin Resident preview, falls back to societyProperties pool)
+  const residentProperty = effectiveResidentPropertyId
+    ? (societyProperties.find((p) => String(p.PropertyID || '').trim().toUpperCase() === effectiveResidentPropertyId.toUpperCase())
+      || properties.find((p) => String(p.PropertyID || '').trim().toUpperCase() === effectiveResidentPropertyId.toUpperCase())
+      || null)
     : (activeRole === 'Resident' ? null : (properties[0] || null));
 
   const switchUser = (userId: string) => {
@@ -1654,19 +1749,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
   }, [actualRole, currentUser.PropertyID, currentUser.Ownership_ID, ownerships]);
 
   const handleRoleChange = (role: UserRole) => {
-    // UI display mode only. This never changes the authenticated user's actual role.
-    if (role === 'Resident' && ['Committee','Accountant'].includes(actualRole)) {
-      if (!currentUser.PropertyID || !currentUser.Ownership_ID) return;
-      setIsResidentMode(true);
-      setActiveRole('Resident');
-      setActiveTab('dashboard');
-    } else if (role === actualRole) {
-      setIsResidentMode(false);
-      setActiveRole(actualRole);
-      setActiveTab('dashboard');
+    // UI display/preview mode only. This never changes the authenticated user's actual role.
+    const hasLinkedProp = Boolean(currentUser.PropertyID && currentUser.Ownership_ID);
+    if (!canSwitchToPreviewRole(actualRole, role, hasLinkedProp)) return;
+    if (actualRole === 'Admin' && role === 'Resident' && !previewPropertyId) {
+      const target = resolveAdminResidentPreviewTarget({
+        actualRole: 'Admin',
+        activeRole: 'Resident',
+        currentUserPropertyId: currentUser.PropertyID,
+        currentUserOwnershipId: currentUser.Ownership_ID,
+        previewPropertyId: '',
+        societyProperties,
+        properties,
+        societyOwnerships,
+        ownerships,
+      });
+      if (target.propertyId) setPreviewPropertyIdState(target.propertyId);
     }
+    setIsResidentMode(role === 'Resident' && actualRole !== 'Resident');
+    setActiveRole(role);
+    setActiveTab('dashboard');
   };
   const toggleResidentMode = () => {
+    if (actualRole === 'Admin') {
+      handleRoleChange(activeRole === 'Resident' ? 'Admin' : 'Resident');
+      return true;
+    }
     if (!['Committee','Accountant'].includes(actualRole)) return false;
     const matchedOwnershipId =
       currentUser.Ownership_ID ||
@@ -1689,14 +1797,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     return true;
   };
   const hasPermission = (moduleName: string, action: PermissionAction = 'Can_View') => {
-    const effectiveRole = isResidentMode ? 'Resident' : actualRole;
-    return permissionGranted(rolePermissions, effectiveRole, moduleName, action);
+    return permissionGranted(rolePermissions, activeRole, moduleName, action);
   };
   const canAccessTab = (tab: string) => {
     if (tab === 'profile') return true;
-    if (tab === 'settings_role_permissions') return actualRole === 'Admin';
+    if (tab === 'settings_dashboard_view') return actualRole === 'Admin';
+    if (tab === 'settings_role_permissions') return actualRole === 'Admin' && activeRole === 'Admin';
     if (tab === 'settings_master') return activeRole !== 'Resident' && actualRole !== 'Resident' && ['Account Heads','Financial Year Management','Bank Accounts','Properties & Residents','Owner Management','Expenses'].some(m=>hasPermission(m,'Can_View'));
-    const effectiveRole = isResidentMode ? 'Resident' : actualRole;
+    const effectiveRole = activeRole;
     if (effectiveRole === 'Resident') {
       const residentAliases: Record<string, string[]> = {
         dashboard: ['Dashboard', 'Resident Portal'],
@@ -1723,8 +1831,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     const res:any=await apiCall(actualRole==='Admin'?'getModuleData':'getMyPermissions',{module:'rolePermissions',viewAsResident:isResidentMode,page:1,limit:200});
     const rows = Array.isArray(res.data)?res.data:[];
     setRolePermissions(rows);
-    writeCachedPermissions(saved.societyCode, isResidentMode ? 'Resident' : saved.user?.role, rows);
-    const scopeKey = buildScopeKey(saved.societyCode, saved.user?.userId, saved.user?.role, isResidentMode);
+    const permCacheRole = actualRole === 'Admin' ? 'Admin' : (isResidentMode ? 'Resident' : saved.user?.role);
+    writeCachedPermissions(saved.societyCode, permCacheRole, rows);
+    const scopeKey = buildScopeKey(saved.societyCode, saved.user?.userId, saved.user?.role, isResidentMode, currentPreviewScope);
     moduleDataCache.current.set(`${scopeKey}:rolePermissions`, { at: Date.now(), data: rows });
   };
   const deleteRolePermission = async (permissionId:string) => {
@@ -1733,7 +1842,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
   };
 
   const uploadPrivateFile = async (file: File, category: string, propertyId?: string, ownerId?: string, relatedModule?: string, relatedRecordId?: string): Promise<{fileId:string;fileName:string;mimeType:string}> => {
-    if (file.size > 5 * 1024 * 1024) throw new Error('File size must not exceed 5 MB.');
+    const isPaymentProof = String(category || '').trim().toLowerCase() === 'payment proof';
+    const maxBytes = isPaymentProof ? 1 * 1024 * 1024 : 5 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      throw new Error(isPaymentProof ? 'Payment proof file size must not exceed 1 MB.' : 'File size must not exceed 5 MB.');
+    }
     if (!['application/pdf','image/jpeg','image/png'].includes(file.type)) throw new Error('Only PDF, JPG and PNG files are accepted.');
     const buffer = await file.arrayBuffer();
     const bytes = new Uint8Array(buffer);
@@ -1754,6 +1867,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         )
       );
     }
+    if (relatedModule === 'receipts' && relatedRecordId) {
+      setReceipts((prev) =>
+        prev.map((r) =>
+          String(r.Transaction_ID || '').trim().toUpperCase() === String(relatedRecordId).trim().toUpperCase()
+            ? { ...r, File_Reference: String(result.data.fileId) }
+            : r
+        )
+      );
+    }
     return result.data;
   };
 
@@ -1765,6 +1887,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     ownershipId: string,
     updates: Partial<ResidentOwnershipEditableFields>
   ): Promise<OwnershipHistory> => {
+    if (isAdminResidentPreview) {
+      throw new Error('Admin Resident Preview is read-only. Switch back to Admin view to edit ownership details.');
+    }
     const targetId = String(ownershipId || '').trim();
     if (!targetId) throw new Error('Ownership_ID is required.');
     const existing = ownerships.find(
@@ -1787,7 +1912,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
           ? prev.map((o) => (String(o.Ownership_ID || '').trim().toUpperCase() === targetId.toUpperCase() ? merged : o))
           : [merged, ...prev];
         const sessionRole = normalizeAuthRole(savedSession.user?.role) || savedSession.user?.role || activeRole;
-        const scopeKey = buildScopeKey(savedSession.societyCode, savedSession.user?.userId, sessionRole, isResidentMode);
+        const scopeKey = buildScopeKey(savedSession.societyCode, savedSession.user?.userId, sessionRole, isResidentMode, currentPreviewScope);
         const now = Date.now();
         moduleDataCache.current.set(`${scopeKey}:ownershipHistory`, { at: now, data: nextList });
         writeScopedSnapshotModules(scopeKey, { ownershipHistory: nextList }, now);
@@ -1841,8 +1966,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
   }): Promise<InvoiceRegister> => {
     const result: any = await apiCall('generateInvoice', { ...params });
     const rawInvoice = result.data?.invoice;
-    const invoice = rawInvoice ? (normalizeModuleRows([rawInvoice])[0] as InvoiceRegister) : undefined;
-    if (!invoice) throw new Error('The server did not return the generated invoice. Refresh the invoice register before retrying.');
+    const normalizedInv = rawInvoice ? (normalizeModuleRows([rawInvoice])[0] as InvoiceRegister) : undefined;
+    if (!normalizedInv) throw new Error('The server did not return the generated invoice. Refresh the invoice register before retrying.');
+    const invoice: InvoiceRegister = {
+      ...normalizedInv,
+      Created_By_Name:
+        normalizedInv.Created_By_Name ||
+        (String(normalizedInv.Created_By || '').trim().toUpperCase() === String(currentUser.UserID || '').trim().toUpperCase()
+          ? currentUser.Full_Name
+          : undefined),
+      Approved_By_Name:
+        normalizedInv.Approved_By_Name ||
+        (String(normalizedInv.Approved_By || '').trim().toUpperCase() === String(currentUser.UserID || '').trim().toUpperCase()
+          ? currentUser.Full_Name
+          : undefined),
+    };
     setInvoices(prev => [invoice, ...prev.filter(x => x.InvoiceID !== invoice.InvoiceID)]);
     return invoice;
   };
@@ -1855,7 +1993,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
   }>) => {
     const result: any = await apiCall('generateInvoicesBatch', { items });
     const rawGenerated = Array.isArray(result.data?.generatedInvoices) ? result.data.generatedInvoices : [];
-    const generatedInvoices = normalizeModuleRows(rawGenerated) as InvoiceRegister[];
+    const curUid = String(currentUser.UserID || '').trim().toUpperCase();
+    const generatedInvoices = (normalizeModuleRows(rawGenerated) as InvoiceRegister[]).map((inv) => ({
+      ...inv,
+      Created_By_Name:
+        inv.Created_By_Name ||
+        (String(inv.Created_By || '').trim().toUpperCase() === curUid ? currentUser.Full_Name : undefined),
+      Approved_By_Name:
+        inv.Approved_By_Name ||
+        (String(inv.Approved_By || '').trim().toUpperCase() === curUid ? currentUser.Full_Name : undefined),
+    }));
     if (generatedInvoices.length > 0) {
       const seen = new Set(generatedInvoices.map((inv) => inv.InvoiceID));
       setInvoices((prev) => [...generatedInvoices, ...prev.filter((x) => !seen.has(x.InvoiceID))]);
@@ -1904,6 +2051,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     invoiceIds: string[]; amount: number; mode: PaymentMode; reference: string; bankAccount: string;
     remarks?: string; proofFileName?: string; propertyId?: string;
   }): Promise<FundInflowRegister> => {
+    if (isAdminResidentPreview) {
+      throw new Error('Admin Resident Preview is read-only. Switch back to Admin view or record payment via Payments.');
+    }
     const prop =
       (params.propertyId
         ? properties.find(p => String(p.PropertyID || '').trim().toUpperCase() === String(params.propertyId).trim().toUpperCase())
@@ -1911,12 +2061,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       residentProperty ||
       properties[0];
     if (!prop) throw new Error('No property is linked to this account.');
+    const targetOwnershipId = residentOwnershipId || currentUser.Ownership_ID || '';
     const ownership =
-      (activeRole === 'Resident' && currentUser.Ownership_ID
+      (activeRole === 'Resident' && targetOwnershipId
         ? ownerships.find(
             o =>
               String(o.PropertyID || '').trim().toUpperCase() === String(prop.PropertyID || '').trim().toUpperCase() &&
-              String(o.Ownership_ID || '').trim().toUpperCase() === String(currentUser.Ownership_ID || '').trim().toUpperCase()
+              String(o.Ownership_ID || '').trim().toUpperCase() === String(targetOwnershipId).trim().toUpperCase()
           )
         : undefined) ||
       ownerships.find(
@@ -1978,7 +2129,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     const result: any = await apiCall('confirmPayment', { transactionId: receipt.Transaction_ID, allocations });
     const allocated = toInvoiceAmount(result.data?.allocated || 0), unallocated = toInvoiceAmount(result.data?.unallocated || 0);
     const allocMap = new Map(allocations.map(x => [x.invoiceId, x.amount]));
-    const confirmedReceipt: FundInflowRegister = { ...receipt, Receipt_Status: 'Confirmed', Unallocated_Amount: unallocated, Receipt_Number: result.data?.receiptNo || receipt.Receipt_Number || '', Bank_Account: result.data?.bankAccount || receipt.Bank_Account };
+    const confirmedReceipt: FundInflowRegister = {
+      ...receipt,
+      Receipt_Status: 'Confirmed',
+      Unallocated_Amount: unallocated,
+      Receipt_Number: result.data?.receiptNo || receipt.Receipt_Number || '',
+      Bank_Account: result.data?.bankAccount || receipt.Bank_Account,
+      Approved_By: result.data?.approvedBy || receipt.Approved_By || currentUser.UserID,
+      Approved_By_Name: result.data?.approvedByName || receipt.Approved_By_Name || currentUser.Full_Name,
+    };
     setReceipts(prev => prev.some(r => r.Transaction_ID === receipt.Transaction_ID) ? prev.map(r => r.Transaction_ID === receipt.Transaction_ID ? confirmedReceipt : r) : [confirmedReceipt, ...prev]);
     setInvoices(prev => prev.map(inv => {
       const amount = toInvoiceAmount(allocMap.get(inv.InvoiceID) || 0); if (!amount) return inv;
@@ -2039,6 +2198,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       Bank_Account: String(data.bankAccount || normalizedReceipt.Bank_Account || params.bankAccount),
       Receipt_Status: 'Confirmed',
       Unallocated_Amount: toInvoiceAmount(data.unallocated ?? normalizedReceipt.Unallocated_Amount ?? 0),
+      Created_By_Name: normalizedReceipt.Created_By_Name || currentUser.Full_Name,
+      Approved_By: String(normalizedReceipt.Approved_By || normalizedReceipt.Created_By || currentUser.UserID || ''),
+      Approved_By_Name:
+        normalizedReceipt.Approved_By_Name ||
+        normalizedReceipt.Created_By_Name ||
+        currentUser.Full_Name,
     };
     const newAllocRows = normalizeModuleRows(Array.isArray(data.allocationRows) ? data.allocationRows : []) as BillWiseDetails[];
     const allocMap = new Map(newAllocRows.map((row) => [String(row.InvoiceID || '').trim().toUpperCase(), row]));
@@ -2130,14 +2295,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     category: ActivityRequestRegister['Request_Category']; subject: string; description: string;
     priority: ActivityRequestRegister['Priority']; attachment?: string;
   }): Promise<ActivityRequestRegister> => {
+    if (isAdminResidentPreview) {
+      throw new Error('Admin Resident Preview is read-only. Switch back to Admin view to manage activity requests.');
+    }
     const prop = residentProperty || properties[0];
     if (!prop) throw new Error('No property is linked to this account.');
+    const targetOwnershipId = residentOwnershipId || currentUser.Ownership_ID || '';
     const own =
-      (currentUser.Ownership_ID
+      (targetOwnershipId
         ? ownerships.find(
             o =>
               String(o.PropertyID || '').trim().toUpperCase() === String(prop.PropertyID || '').trim().toUpperCase() &&
-              String(o.Ownership_ID || '').trim().toUpperCase() === String(currentUser.Ownership_ID || '').trim().toUpperCase()
+              String(o.Ownership_ID || '').trim().toUpperCase() === String(targetOwnershipId).trim().toUpperCase()
           )
         : undefined) ||
       ownerships.find(
@@ -2148,7 +2317,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       ownerships.find(
         o => String(o.PropertyID || '').trim().toUpperCase() === String(prop.PropertyID || '').trim().toUpperCase()
       );
-    const ownershipIdToUse = own?.Ownership_ID || currentUser.Ownership_ID || '';
+    const ownershipIdToUse = own?.Ownership_ID || targetOwnershipId || '';
     if (!ownershipIdToUse) throw new Error('Current ownership record not found.');
     const record = { PropertyID: prop.PropertyID, Ownership_ID: ownershipIdToUse,
       Requested_By: currentUser.UserID, Request_Date: new Date().toISOString().slice(0,10),
@@ -2188,6 +2357,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         activeRole,
         actualRole,
         isResidentMode,
+        isRolePreview,
+        isAdminResidentPreview,
+        previewPropertyId: effectiveResidentPropertyId,
+        setPreviewPropertyId,
         toggleResidentMode,
         hasPermission,
         canAccessTab,
@@ -2198,6 +2371,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         setActiveRole: handleRoleChange,
         switchUser,
         residentProperty,
+        residentOwnershipId,
+        societyProperties,
+        societyOwnerships,
         activeTab,
         setActiveTab,
         properties,

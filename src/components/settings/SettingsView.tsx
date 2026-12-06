@@ -9,14 +9,17 @@ import { DocumentCenter } from './DocumentCenter';
 import { BackupManager } from './BackupManager';
 import { RolePermissionManager } from './RolePermissionManager';
 import { useApp } from '../../context/AppContext';
+import type { UserRole } from '../../types/database';
 import { formatDateDisplay, formatDateTimeDisplay } from '../../utils/dateFormat';
 import { tx, translateRole, translateStatus } from '../../utils/i18n';
+import { ADMIN_PREVIEW_ROLES } from '../../utils/rolePreviewHelpers';
 import {
   Settings,
   CloudCog,
   Users,
   Building2,
   ShieldCheck,
+  Shield,
   History,
   Copy,
   Check,
@@ -24,7 +27,21 @@ import {
   ExternalLink,
   Save,
   Key,
+  Home,
 } from 'lucide-react';
+
+type SettingsSubTab = 'google' | 'users' | 'apartment' | 'maintenance' | 'audit' | 'role_permissions' | 'master' | 'documents' | 'backup' | 'dashboard_view';
+
+const resolveSettingsSubTab = (initialSubTab: string): SettingsSubTab => {
+  if (initialSubTab === 'settings_dashboard_view') return 'dashboard_view';
+  if (initialSubTab === 'settings_users') return 'users';
+  if (initialSubTab === 'settings_apartment') return 'apartment';
+  if (initialSubTab === 'settings_maintenance') return 'maintenance';
+  if (initialSubTab === 'settings_audit') return 'audit';
+  if (initialSubTab === 'settings_role_permissions') return 'role_permissions';
+  if (initialSubTab === 'settings_master') return 'master';
+  return 'google';
+};
 
 export const SettingsView: React.FC<{ initialSubTab?: string }> = ({ initialSubTab = 'google' }) => {
   const {
@@ -32,6 +49,14 @@ export const SettingsView: React.FC<{ initialSubTab?: string }> = ({ initialSubT
     updateGoogleConfig,
     societySettings,
     updateSocietySettings,
+    activeRole,
+    actualRole,
+    setActiveRole,
+    previewPropertyId,
+    setPreviewPropertyId,
+    societyProperties,
+    societyOwnerships,
+    owners,
     currentUser,
     users,
     auditLogs,
@@ -41,21 +66,11 @@ export const SettingsView: React.FC<{ initialSubTab?: string }> = ({ initialSubT
     t,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'google' | 'users' | 'apartment' | 'maintenance' | 'audit' | 'role_permissions' | 'master' | 'documents' | 'backup'>( 
-    initialSubTab === 'settings_users'
-      ? 'users'
-      : initialSubTab === 'settings_apartment'
-      ? 'apartment'
-      : initialSubTab === 'settings_maintenance'
-      ? 'maintenance'
-      : initialSubTab === 'settings_audit'
-      ? 'audit'
-      : initialSubTab === 'settings_role_permissions'
-      ? 'role_permissions'
-      : initialSubTab === 'settings_master'
-      ? 'master'
-      : 'google'
-  );
+  const [activeTab, setActiveTab] = useState<SettingsSubTab>(() => resolveSettingsSubTab(initialSubTab));
+
+  React.useEffect(() => {
+    setActiveTab(resolveSettingsSubTab(initialSubTab));
+  }, [initialSubTab]);
 
   // Google config local edit state
   const [webAppUrl, setWebAppUrl] = useState(googleConfig.appsScriptWebAppUrl);
@@ -126,63 +141,204 @@ export const SettingsView: React.FC<{ initialSubTab?: string }> = ({ initialSubT
 
       {/* Tabs */}
       <div className="flex flex-wrap gap-1 bg-[#F7F4EC] p-1.5 rounded-2xl border border-[#E8E1D4]">
-        <button
-          onClick={() => setActiveTab('google')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-            activeTab === 'google' ? 'bg-[#536B4D] text-white shadow-xs' : 'text-[#29352D]/70'
-          }`}
-        >
-          ★ {tx(language, 'Google Backend Setup Guide', 'Google ব্যাকএন্ড সেটআপ গাইড')}
-        </button>
-        <button
-          onClick={() => setActiveTab('apartment')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-            activeTab === 'apartment' ? 'bg-white text-[#536B4D] shadow-xs' : 'text-[#29352D]/70'
-          }`}
-        >
-          {tx(language, 'Society Profile', 'সোসাইটি প্রোফাইল')}
-        </button>
-        <button
-          onClick={() => setActiveTab('users')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-            activeTab === 'users' ? 'bg-white text-[#536B4D] shadow-xs' : 'text-[#29352D]/70'
-          }`}
-        >
-          {tx(language, 'User & Role Management', 'ব্যবহারকারী ও ভূমিকা পরিচালনা')}
-        </button>
-        <button
-          onClick={() => setActiveTab('master')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${activeTab === 'master' ? 'bg-white text-[#536B4D] shadow-xs' : 'text-[#29352D]/70'}`}
-        >
-          {t.navMasterData}
-        </button>
-        <button
-          onClick={() => setActiveTab('role_permissions')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-            activeTab === 'role_permissions' ? 'bg-white text-[#536B4D] shadow-xs' : 'text-[#29352D]/70'
-          }`}
-        >
-          {t.navRolePermissions}
-        </button>
-        <button
-          onClick={() => setActiveTab('maintenance')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-            activeTab === 'maintenance' ? 'bg-white text-[#536B4D] shadow-xs' : 'text-[#29352D]/70'
-          }`}
-        >
-          {t.navPreventiveMaintenance}
-        </button>
-        <button
-          onClick={() => setActiveTab('audit')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-            activeTab === 'audit' ? 'bg-white text-[#536B4D] shadow-xs' : 'text-[#29352D]/70'
-          }`}
-        >
-          {tx(language, `Audit Log (${auditLogs.length})`, `অডিট লগ (${auditLogs.length})`)}
-        </button>
-        <button onClick={() => setActiveTab('documents')} className={`px-3.5 py-2 rounded-xl text-xs font-bold ${activeTab==='documents'?'bg-white text-[#536B4D] shadow-xs':'text-[#29352D]/70'}`}>{tx(language, 'Documents', 'নথিপত্র')}</button>
-        {currentUser.Role === 'Admin' && <button onClick={() => setActiveTab('backup')} className={`px-3.5 py-2 rounded-xl text-xs font-bold ${activeTab==='backup'?'bg-white text-[#536B4D] shadow-xs':'text-[#29352D]/70'}`}>{tx(language, 'Backup & Restore', 'ব্যাকআপ ও পুনরুদ্ধার')}</button>}
+        {actualRole === 'Admin' && (
+          <button
+            data-testid="settings-tab-dashboard-view"
+            onClick={() => setActiveTab('dashboard_view')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+              activeTab === 'dashboard_view' ? 'bg-[#536B4D] text-white shadow-xs' : 'text-[#29352D]/70'
+            }`}
+          >
+            <Shield className="h-3.5 w-3.5" />
+            {t.navViewDashboardAs}
+          </button>
+        )}
+        {activeRole !== 'Resident' && (
+          <>
+            <button
+              onClick={() => setActiveTab('google')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                activeTab === 'google' ? 'bg-[#536B4D] text-white shadow-xs' : 'text-[#29352D]/70'
+              }`}
+            >
+              ★ {tx(language, 'Google Backend Setup Guide', 'Google ব্যাকএন্ড সেটআপ গাইড')}
+            </button>
+            <button
+              onClick={() => setActiveTab('apartment')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                activeTab === 'apartment' ? 'bg-white text-[#536B4D] shadow-xs' : 'text-[#29352D]/70'
+              }`}
+            >
+              {tx(language, 'Society Profile', 'সোসাইটি প্রোফাইল')}
+            </button>
+          </>
+        )}
+        {activeRole === 'Admin' && (
+          <button
+            onClick={() => setActiveTab('users')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              activeTab === 'users' ? 'bg-white text-[#536B4D] shadow-xs' : 'text-[#29352D]/70'
+            }`}
+          >
+            {tx(language, 'User & Role Management', 'ব্যবহারকারী ও ভূমিকা পরিচালনা')}
+          </button>
+        )}
+        {activeRole !== 'Resident' && (
+          <button
+            onClick={() => setActiveTab('master')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${activeTab === 'master' ? 'bg-white text-[#536B4D] shadow-xs' : 'text-[#29352D]/70'}`}
+          >
+            {t.navMasterData}
+          </button>
+        )}
+        {activeRole === 'Admin' && (
+          <button
+            onClick={() => setActiveTab('role_permissions')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              activeTab === 'role_permissions' ? 'bg-white text-[#536B4D] shadow-xs' : 'text-[#29352D]/70'
+            }`}
+          >
+            {t.navRolePermissions}
+          </button>
+        )}
+        {activeRole !== 'Resident' && (
+          <>
+            <button
+              onClick={() => setActiveTab('maintenance')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                activeTab === 'maintenance' ? 'bg-white text-[#536B4D] shadow-xs' : 'text-[#29352D]/70'
+              }`}
+            >
+              {t.navPreventiveMaintenance}
+            </button>
+            <button
+              onClick={() => setActiveTab('audit')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                activeTab === 'audit' ? 'bg-white text-[#536B4D] shadow-xs' : 'text-[#29352D]/70'
+              }`}
+            >
+              {tx(language, `Audit Log (${auditLogs.length})`, `অডিট লগ (${auditLogs.length})`)}
+            </button>
+            <button onClick={() => setActiveTab('documents')} className={`px-3.5 py-2 rounded-xl text-xs font-bold ${activeTab==='documents'?'bg-white text-[#536B4D] shadow-xs':'text-[#29352D]/70'}`}>{tx(language, 'Documents', 'নথিপত্র')}</button>
+          </>
+        )}
+        {activeRole === 'Admin' && <button onClick={() => setActiveTab('backup')} className={`px-3.5 py-2 rounded-xl text-xs font-bold ${activeTab==='backup'?'bg-white text-[#536B4D] shadow-xs':'text-[#29352D]/70'}`}>{tx(language, 'Backup & Restore', 'ব্যাকআপ ও পুনরুদ্ধার')}</button>}
       </div>
+
+      {/* VIEW DASHBOARD AS (ADMIN ROLE SWITCHER) */}
+      {activeTab === 'dashboard_view' && actualRole === 'Admin' && (
+        <div
+          data-testid="settings-role-switcher"
+          className="rounded-2xl border border-[#E8E1D4] bg-white p-6 shadow-2xs space-y-5"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#E8E1D4] pb-4">
+            <div>
+              <h3 className="text-base font-bold text-[#29352D] flex items-center gap-2">
+                <Shield className="h-5 w-5 text-[#536B4D]" />
+                {t.navViewDashboardAs}
+              </h3>
+              <p className="text-xs text-gray-500 mt-1">
+                {tx(
+                  language,
+                  'Switch to and preview any role dashboard directly from your Admin login without signing out. Navigation, permissions, and data visibility reflect the selected role.',
+                  'লগ আউট না করেই আপনার অ্যাডমিন লগইন থেকে সরাসরি যেকোনো ভূমিকার ড্যাশবোর্ড প্রিভিউ করুন। নেভিগেশন, অনুমতি ও তথ্য নির্বাচিত ভূমিকা অনুযায়ী প্রদর্শিত হবে।'
+                )}
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#536B4D]/10 px-3 py-1 text-xs font-bold text-[#536B4D] shrink-0">
+              {tx(language, 'Current View:', 'বর্তমান ভিউ:')} {translateRole(activeRole, language)}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {ADMIN_PREVIEW_ROLES.map((roleOption) => {
+              const isSelected = activeRole === roleOption;
+              const descriptions: Record<UserRole, string> = {
+                Admin: tx(language, 'Full society administration, settings, user management, and approvals.', 'সম্পূর্ণ সোসাইটি পরিচালনা, সেটিংস, ব্যবহারকারী ব্যবস্থাপনা ও অনুমোদন।'),
+                Accountant: tx(language, 'Billing, receipts, vouchers, expenses, bank accounts, and financial reports.', 'বিলিং, রসিদ, ভাউচার, ব্যয়, ব্যাংক অ্যাকাউন্ট ও আর্থিক প্রতিবেদন।'),
+                Committee: tx(language, 'Member & tenant directory, requests, notices, gallery, and committee reviews.', 'সদস্য ও ভাড়াটিয়া তালিকা, অনুরোধ, নোটিশ, গ্যালারি ও কমিটি পর্যালোচনা।'),
+                Resident: tx(language, 'Read-only preview of any flat’s Resident Portal, bills, receipts, and notices.', 'যেকোনো ফ্ল্যাটের বাসিন্দা পোর্টাল, বিল, রসিদ ও নোটিশের রিড-অনলি প্রিভিউ।'),
+              };
+              return (
+                <button
+                  key={roleOption}
+                  type="button"
+                  data-testid={`settings-role-btn-${roleOption}`}
+                  onClick={() => setActiveRole(roleOption as UserRole)}
+                  className={`flex flex-col justify-between rounded-2xl border p-4 text-left transition-all cursor-pointer ${
+                    isSelected
+                      ? 'border-[#536B4D] bg-[#536B4D]/5 ring-2 ring-[#536B4D]/25'
+                      : 'border-[#E8E1D4] bg-[#F7F4EC]/50 hover:border-[#536B4D]/50 hover:bg-white'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-[#29352D]">
+                        {translateRole(roleOption, language)}
+                      </span>
+                      {isSelected && (
+                        <span className="rounded-full bg-[#536B4D] px-2 py-0.5 text-[10px] font-bold text-white">
+                          {tx(language, 'Active', 'সক্রিয়')}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-2 text-xs text-gray-600 leading-relaxed">
+                      {descriptions[roleOption]}
+                    </p>
+                  </div>
+                  <div className="mt-4 text-xs font-bold text-[#536B4D]">
+                    {isSelected
+                      ? tx(language, 'Currently viewing', 'বর্তমানে প্রদর্শিত হচ্ছে')
+                      : tx(language, `Open ${translateRole(roleOption, language)} Dashboard →`, `${translateRole(roleOption, language)} ড্যাশবোর্ড খুলুন →`)}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {societyProperties.length > 0 && (
+            <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs text-[#29352D]">
+                <Home className="h-4 w-4 text-[#536B4D] shrink-0" />
+                <span>
+                  {tx(
+                    language,
+                    'Target Flat for Resident Dashboard Preview (read-only):',
+                    'বাসিন্দা ড্যাশবোর্ড প্রিভিউয়ের জন্য ফ্ল্যাট নির্বাচন করুন (রিড-অনলি):'
+                  )}
+                </span>
+              </div>
+              <select
+                data-testid="settings-resident-flat-select"
+                aria-label={tx(language, 'Target flat for Resident preview', 'বাসিন্দা প্রিভিউয়ের জন্য ফ্ল্যাট')}
+                value={previewPropertyId || String(societyProperties[0]?.PropertyID || '')}
+                onChange={(e) => setPreviewPropertyId(e.target.value)}
+                className="rounded-lg border border-[#E8E1D4] bg-white px-3 py-1.5 text-xs font-bold text-[#29352D] focus:outline-none cursor-pointer"
+              >
+                {societyProperties.map((prop) => {
+                  const propPid = String(prop.PropertyID || '').trim();
+                  const activeOwn = societyOwnerships.find(
+                    (o) =>
+                      String(o.PropertyID || '').trim().toUpperCase() === propPid.toUpperCase() &&
+                      ['current', 'active'].includes(String(o.Ownership_Status || '').trim().toLowerCase())
+                  );
+                  const ownerRec = activeOwn
+                    ? owners.find((ow) => String(ow.OwnerID || '').trim().toUpperCase() === String(activeOwn.OwnerID || '').trim().toUpperCase())
+                    : undefined;
+                  const labelParts = [prop.Flat_No || propPid];
+                  if (prop.Block_Tower) labelParts.push(`(${prop.Block_Tower})`);
+                  if (ownerRec?.Owner_Name) labelParts.push(`- ${ownerRec.Owner_Name}`);
+                  return (
+                    <option key={propPid} value={propPid}>
+                      {labelParts.join(' ')}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* SOCIETY PROFILE SETTINGS */}
       {activeTab === 'apartment' && (
@@ -225,7 +381,7 @@ export const SettingsView: React.FC<{ initialSubTab?: string }> = ({ initialSubT
                 type="text"
                 value={societyNameInput}
                 onChange={(e) => setSocietyNameInput(e.target.value)}
-                disabled={currentUser.Role !== 'Admin'}
+                disabled={activeRole !== 'Admin'}
                 placeholder={tx(language, 'Enter official registered Society Name', 'নিবন্ধিত সোসাইটির দাপ্তরিক নাম লিখুন')}
                 className="w-full rounded-xl border border-[#E8E1D4] bg-white px-3 py-2 text-[#29352D] disabled:bg-neutral-100"
               />
@@ -240,7 +396,7 @@ export const SettingsView: React.FC<{ initialSubTab?: string }> = ({ initialSubT
                 rows={3}
                 value={societyAddressInput}
                 onChange={(e) => setSocietyAddressInput(e.target.value)}
-                disabled={currentUser.Role !== 'Admin'}
+                disabled={activeRole !== 'Admin'}
                 placeholder={tx(language, 'Enter full Society Address', 'সোসাইটির পূর্ণ ঠিকানা লিখুন')}
                 className="w-full rounded-xl border border-[#E8E1D4] bg-white px-3 py-2 text-[#29352D] disabled:bg-neutral-100"
               />
@@ -255,7 +411,7 @@ export const SettingsView: React.FC<{ initialSubTab?: string }> = ({ initialSubT
                 type="text"
                 value={societyRegNoInput}
                 onChange={(e) => setSocietyRegNoInput(e.target.value)}
-                disabled={currentUser.Role !== 'Admin'}
+                disabled={activeRole !== 'Admin'}
                 placeholder="e.g. KOL/ACT/2024/0001"
                 className="w-full rounded-xl border border-[#E8E1D4] bg-white px-3 py-2 text-[#29352D] disabled:bg-neutral-100"
               />
@@ -263,11 +419,11 @@ export const SettingsView: React.FC<{ initialSubTab?: string }> = ({ initialSubT
 
             <div className="flex items-center justify-between pt-2">
               <span className="text-[11px] text-gray-500">
-                {currentUser.Role === 'Admin'
+                {activeRole === 'Admin'
                   ? tx(language, 'Changes are saved directly to Society Master.', 'পরিবর্তনগুলো সরাসরি সোসাইটি মাস্টারে সংরক্ষিত হয়।')
                   : tx(language, 'Only Admin can modify Society Profile settings.', 'শুধুমাত্র অ্যাডমিন সোসাইটি প্রোফাইল সেটিংস পরিবর্তন করতে পারেন।')}
               </span>
-              {currentUser.Role === 'Admin' && (
+              {activeRole === 'Admin' && (
                 <button
                   type="submit"
                   disabled={savingSociety}
@@ -425,7 +581,7 @@ export const SettingsView: React.FC<{ initialSubTab?: string }> = ({ initialSubT
       )}
 
       {/* TAB 2: USER MANAGEMENT */}
-      {activeTab === 'users' && (
+      {activeTab === 'users' && activeRole === 'Admin' && (
         <div className="rounded-2xl border border-[#E8E1D4] bg-white overflow-hidden shadow-2xs">
           <div className="p-4 border-b border-[#E8E1D4] bg-[#F7F4EC] flex justify-between items-center">
             <div>
@@ -486,7 +642,7 @@ export const SettingsView: React.FC<{ initialSubTab?: string }> = ({ initialSubT
       )}
 
       {/* ROLE PERMISSION CONFIGURATION */}
-      {activeTab === 'role_permissions' && <RolePermissionManager />}
+      {activeTab === 'role_permissions' && activeRole === 'Admin' && <RolePermissionManager />}
 
       {/* TAB 3: PREVENTIVE MAINTENANCE SETTINGS */}
       {activeTab === 'maintenance' && (
@@ -585,9 +741,9 @@ export const SettingsView: React.FC<{ initialSubTab?: string }> = ({ initialSubT
           </div>
         </div>
       )}
-      {activeTab === 'master' && currentUser.Role !== 'Resident' && <MasterDataManager />}
+      {activeTab === 'master' && activeRole !== 'Resident' && <MasterDataManager />}
       {activeTab === 'documents' && <DocumentCenter />}
-      {activeTab === 'backup' && currentUser.Role === 'Admin' && <BackupManager />}
+      {activeTab === 'backup' && activeRole === 'Admin' && <BackupManager />}
     </div>
   );
 };

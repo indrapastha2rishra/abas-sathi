@@ -152,7 +152,7 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
     totalUnits +
     totalFloorBlocks +
     floorSummaryRows.length +
-    effectivePurposeGroups.length * (hasMultiplePurposes ? 2 : 1);
+    effectivePurposeGroups.length * (hasMultiplePurposes ? 3 : 2);
   const isUltraCompact = totalVisualRows > 38;
   const isCompact = !isUltraCompact && totalVisualRows > 20;
 
@@ -338,8 +338,39 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
                     </tr>
                   </thead>
                   <tbody>
-                    {effectivePurposeGroups.map((pGrp) => (
+                    {effectivePurposeGroups.map((pGrp, pIdx) => (
                       <React.Fragment key={pGrp.purposeKey}>
+                        {pIdx > 0 && (
+                          <tr aria-hidden="true" className="border-0 bg-white">
+                            <td colSpan={6} className="h-2 border-0 bg-white p-0" />
+                          </tr>
+                        )}
+                        {/* Highlighted Purpose Section Header Row */}
+                        <tr
+                          data-testid={`ownership-purpose-header-${pGrp.purposeKey}`}
+                          className="ownership-purpose-header-row bg-[#536B4D]/15 print:bg-[#E2E8DF] border-t-2 border-b-2 border-[#536B4D] border-l-4 border-l-[#536B4D]"
+                        >
+                          <td colSpan={6} className={`${cellPad} py-1.5 text-[#29352D]`}>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                <span className="inline-block rounded bg-[#536B4D] px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-white print:bg-[#29352D] print:text-white">
+                                  Purpose
+                                </span>
+                                <span className="text-xs font-extrabold uppercase tracking-wide text-[#29352D]">
+                                  {pGrp.purposeLabel}
+                                </span>
+                                <span className="text-[10px] font-semibold text-[#3F523A]">
+                                  — Below details are for {pGrp.purposeLabel} dues only ({pGrp.ownershipCount}{' '}
+                                  ownership{pGrp.ownershipCount === 1 ? '' : 's'})
+                                </span>
+                              </div>
+                              <span className="inline-flex items-center gap-1 rounded border border-[#536B4D]/40 bg-white px-2 py-0.5 text-[10px] font-bold text-[#29352D] shrink-0">
+                                <span className="text-[#536B4D]">Purpose Total:</span>
+                                <span className="text-red-700">{formatINR(pGrp.totalOutstanding)}</span>
+                              </span>
+                            </div>
+                          </td>
+                        </tr>
                         {pGrp.floorGroups.map((grp) => (
                           <React.Fragment key={`${pGrp.purposeKey}-${grp.floorKey}`}>
                             {/* Floor Group Header Row */}

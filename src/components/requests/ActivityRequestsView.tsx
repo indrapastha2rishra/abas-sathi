@@ -34,6 +34,8 @@ export const ActivityRequestsView: React.FC = () => {
     hasPermission,
     currentUser,
     residentProperty,
+    residentOwnershipId,
+    isAdminResidentPreview,
     uploadPrivateFile,
     getPrivateFile,
     refreshActiveData,
@@ -132,18 +134,20 @@ export const ActivityRequestsView: React.FC = () => {
     }
   };
 
+  const effectiveResidentOwnershipId = residentOwnershipId ?? currentUser.Ownership_ID;
+
   // Scope requests by active role + Ownership_ID and sort newest first
   const roleScopedRequests = React.useMemo(
     () =>
       sortActivityRequestsNewestFirst(
         activeRole === 'Resident'
-          ? filterResidentScopedRecords(activityRequests, residentProperty?.PropertyID, currentUser.Ownership_ID, {
+          ? filterResidentScopedRecords(activityRequests, residentProperty?.PropertyID, effectiveResidentOwnershipId, {
               allowBlankOwnership: true,
               requestedByUserId: currentUser.UserID,
             })
           : activityRequests
       ),
-    [activeRole, activityRequests, residentProperty?.PropertyID, currentUser.Ownership_ID, currentUser.UserID]
+    [activeRole, activityRequests, residentProperty?.PropertyID, effectiveResidentOwnershipId, currentUser.UserID]
   );
 
   // Filter requests
@@ -202,7 +206,8 @@ export const ActivityRequestsView: React.FC = () => {
           {hasPermission('Activity Requests','Can_Create') && (
             <button
               onClick={() => setIsNewModalOpen(true)}
-              disabled={activeRole === 'Resident' && (!currentUser.PropertyID || !currentUser.Ownership_ID)}
+              disabled={activeRole === 'Resident' && (isAdminResidentPreview || !residentProperty?.PropertyID || !effectiveResidentOwnershipId)}
+              title={isAdminResidentPreview ? tx(language, 'Read-only preview — switch back to Admin view to manage requests', 'রিড-অনলি প্রিভিউ — রিকোয়েস্ট পরিচালনা করতে অ্যাডমিন ভিউতে ফিরুন') : undefined}
               className="flex items-center gap-2 rounded-xl bg-[#536B4D] px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#3F523A] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
             >
               <PlusCircle className="h-4 w-4" />

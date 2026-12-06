@@ -24,14 +24,18 @@ export function buildScopeKey(
   societyCode: string | undefined,
   userId: string | undefined,
   role: string | undefined,
-  isResidentMode: boolean
+  isResidentMode: boolean,
+  previewScope?: string
 ): string {
-  return [
+  const parts = [
     String(societyCode || '').trim().toUpperCase(),
     String(userId || '').trim(),
     String(role || '').trim(),
     isResidentMode ? 'resident-preview' : 'staff',
-  ].join(':');
+  ];
+  const cleanPreview = String(previewScope || '').trim();
+  if (cleanPreview) parts.push(cleanPreview);
+  return parts.join(':');
 }
 
 export function readCachedPermissions(societyCode?: string, role?: string): RolePermissionRecord[] {

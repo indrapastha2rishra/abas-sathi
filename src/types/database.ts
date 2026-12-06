@@ -113,8 +113,10 @@ export interface InvoiceRegister {
   File_Reference: string;
   Invoice_Status: InvoiceStatus;
   Created_By: string;
+  Created_By_Name?: string;
   Created_At: string;
   Approved_By: string;
+  Approved_By_Name?: string;
   Approved_At: string;
   Cancelled_At: string | null;
   Cancelled_By: string | null;
@@ -129,7 +131,7 @@ export type ReceiptStatus = 'Confirmed' | 'Pending Verification' | 'Rejected' | 
 
 export interface FundInflowRegister {
   Transaction_ID: string;
-  Receipt_Number: string; // RCT-YYYY-######; assigned only after confirmation
+  Receipt_Number: string; // RCT-YYYY-YY-######; assigned only after confirmation
   Date_Of_Received: string;
   PropertyID: string;
   Ownership_ID: string;
@@ -145,6 +147,8 @@ export interface FundInflowRegister {
   File_Reference: string;
   Created_By: string;
   Created_By_Name?: string;
+  Approved_By?: string;
+  Approved_By_Name?: string;
   Created_At: string;
   Receipt_Status: ReceiptStatus;
 }

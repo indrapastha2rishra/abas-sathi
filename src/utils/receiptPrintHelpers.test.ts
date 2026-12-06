@@ -11,6 +11,7 @@ import {
   formatModeOnlyWithOptionalRef,
   formatPaymentModeWithRef,
   parseReceiptVerificationParams,
+  resolveApprovedByName,
   resolveReceiptCreatorName,
   resolveStrictOwnerDetails,
 } from './receiptPrintHelpers';
@@ -172,6 +173,54 @@ test('resolveReceiptCreatorName prefers Created_By_Name, then user lookup, then 
     'Debu Roy'
   );
   assert.equal(resolveReceiptCreatorName({}), 'Authorized Staff');
+});
+
+test('resolveApprovedByName resolves approver name from Approved_By_Name, Approved_By ID lookup, audit log ALLOCATE entry, or Created_By fallback', () => {
+  assert.equal(
+    resolveApprovedByName({
+      Approved_By: 'USR-TREAS',
+      Approved_By_Name: 'Soumitra Sen',
+      Created_By_Name: 'Other User',
+    }),
+    'Soumitra Sen'
+  );
+
+  assert.equal(
+    resolveApprovedByName(
+      { Approved_By: 'USR-ACC2', Created_By: 'USR-RES1' },
+      { users: [{ UserID: 'USR-ACC2', Full_Name: 'Nandini Roy' }] }
+    ),
+    'Nandini Roy'
+  );
+
+  assert.equal(
+    resolveApprovedByName(
+      { Transaction_ID: 'TXN-555', Created_By: 'USR-RES1', Created_By_Name: 'Resident Payer' },
+      {
+        currentUser: { UserID: 'USR-ADM1', Full_Name: 'Treasurer Anirban' },
+        auditLogs: [
+          {
+            Record_ID: 'TXN-555',
+            Module_Name: 'Fund Inflow Register',
+            Action_Type: 'ALLOCATE',
+            UserID: 'USR-ADM1',
+            User_Name: 'Treasurer Anirban',
+          },
+        ],
+      }
+    ),
+    'Treasurer Anirban'
+  );
+
+  assert.equal(
+    resolveApprovedByName(
+      { Created_By: 'USR-ADM9', Created_By_Name: 'Society Admin' },
+      {}
+    ),
+    'Society Admin'
+  );
+
+  assert.equal(resolveApprovedByName({}, { fallback: '' }), '');
 });
 
 test('buildReceiptVerificationData generates scannable QR matrix and round-trips through parseReceiptVerificationParams without leaking sensitive info', () => {

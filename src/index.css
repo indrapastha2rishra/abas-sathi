@@ -29,6 +29,14 @@
 @page receipt-half-a4 {
   size: A4 portrait;
   margin: 6mm;
+  @bottom-right {
+    content: "Page " counter(page) " of " counter(pages);
+    font-family: 'Inter', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
+    font-size: 4pt;
+    line-height: 1;
+    color: #94a3b8;
+    vertical-align: bottom;
+  }
 }
 
 @page invoice-a4 {
@@ -220,6 +228,7 @@
     page-break-inside: avoid !important;
   }
 
+  .ownership-outstanding-print-table tr.ownership-purpose-header-row,
   .ownership-outstanding-print-table tr.ownership-group-header-row {
     break-after: avoid !important;
     page-break-after: avoid !important;

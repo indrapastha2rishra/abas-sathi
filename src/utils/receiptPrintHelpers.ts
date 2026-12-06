@@ -192,6 +192,87 @@ export function resolveReceiptCreatorName(
   return 'Authorized Staff';
 }
 
+export function resolveApprovedByName(
+  record:
+    | {
+        Approved_By_Name?: unknown;
+        Approved_By?: unknown;
+        Created_By_Name?: unknown;
+        Created_By?: unknown;
+        Transaction_ID?: unknown;
+      }
+    | null
+    | undefined,
+  options?: {
+    users?: Array<{ UserID?: unknown; Full_Name?: unknown }>;
+    currentUser?: { UserID?: unknown; Full_Name?: unknown } | null;
+    auditLogs?: Array<{
+      Record_ID?: unknown;
+      Module_Name?: unknown;
+      Action_Type?: unknown;
+      UserID?: unknown;
+      User_Name?: unknown;
+    }>;
+    fallback?: string;
+  }
+): string {
+  const fallback = options?.fallback ?? '';
+  if (!record) return fallback;
+
+  const lookupUserName = (rawIdOrName: string): string => {
+    const clean = cleanStr(rawIdOrName);
+    if (!clean) return '';
+    const targetNorm = normId(clean);
+    const matchedInUsers = (options?.users || []).find((u) => normId(u.UserID) === targetNorm);
+    const userFullName = cleanStr(matchedInUsers?.Full_Name);
+    if (userFullName) return userFullName;
+
+    if (options?.currentUser && normId(options.currentUser.UserID) === targetNorm) {
+      const curName = cleanStr(options.currentUser.Full_Name);
+      if (curName) return curName;
+    }
+    return clean;
+  };
+
+  const directApprovedName = cleanStr(record.Approved_By_Name);
+  if (directApprovedName) return directApprovedName;
+
+  const approvedRaw = cleanStr(record.Approved_By);
+  if (approvedRaw) {
+    return lookupUserName(approvedRaw);
+  }
+
+  const txnId = normId(record.Transaction_ID);
+  if (txnId && Array.isArray(options?.auditLogs) && options.auditLogs.length > 0) {
+    const matchedLog = options.auditLogs.find((log) => {
+      if (normId(log.Record_ID) !== txnId) return false;
+      const mod = cleanStr(log.Module_Name).toLowerCase();
+      const act = cleanStr(log.Action_Type).toUpperCase();
+      return (
+        (mod === 'fund inflow register' || mod === 'payments' || mod === 'receipts') &&
+        (act === 'ALLOCATE' || act === 'CONFIRM' || act === 'APPROVE')
+      );
+    });
+    if (matchedLog) {
+      const fromLogId = lookupUserName(cleanStr(matchedLog.UserID));
+      const logUserName = cleanStr(matchedLog.User_Name);
+      if (fromLogId && normId(fromLogId) !== normId(matchedLog.UserID)) return fromLogId;
+      if (logUserName) return logUserName;
+      if (fromLogId) return fromLogId;
+    }
+  }
+
+  const directCreatedName = cleanStr(record.Created_By_Name);
+  if (directCreatedName) return directCreatedName;
+
+  const createdRaw = cleanStr(record.Created_By);
+  if (createdRaw) {
+    return lookupUserName(createdRaw);
+  }
+
+  return fallback;
+}
+
 export interface ReceiptVerificationFields {
   societyName: string;
   receiptNumber: string;

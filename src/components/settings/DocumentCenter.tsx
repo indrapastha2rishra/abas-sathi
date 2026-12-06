@@ -6,7 +6,7 @@ import { tx } from '../../utils/i18n';
 
 const CATEGORIES = ['Owner Document','Expense Voucher','Gallery Photo','Notice Attachment','Activity Request Attachment','Payment Proof','Invoice PDF'];
 export const DocumentCenter: React.FC = () => {
-  const { currentUser, properties, owners, uploadPrivateFile, listPrivateFiles, getPrivateFile, language } = useApp();
+  const { activeRole, actualRole, currentUser, properties, owners, uploadPrivateFile, listPrivateFiles, getPrivateFile, language } = useApp();
   const [category,setCategory]=useState(CATEGORIES[0]);
   const [propertyId,setPropertyId]=useState(String(currentUser.PropertyID||''));
   const [ownerId,setOwnerId]=useState('');
@@ -20,13 +20,14 @@ export const DocumentCenter: React.FC = () => {
   const [message,setMessage]=useState('');
   const moduleForCategory:Record<string,string>={'Owner Document':'ownershipHistory','Expense Voucher':'expenses','Gallery Photo':'gallery','Notice Attachment':'notices','Activity Request Attachment':'activityRequests','Payment Proof':'receipts','Invoice PDF':'invoices'};
   const allowed=CATEGORIES.filter(c=>{
-    if(currentUser.Role==='Resident')return ['Activity Request Attachment','Payment Proof'].includes(c);
-    if(currentUser.Role==='Committee')return !['Owner Document','Property Document','Payment Proof'].includes(c);
-    if(currentUser.Role==='Accountant')return !['Owner Document','Property Document'].includes(c);
+    if(activeRole==='Resident')return ['Activity Request Attachment','Payment Proof'].includes(c);
+    if(activeRole==='Committee')return !['Owner Document','Property Document','Payment Proof'].includes(c);
+    if(activeRole==='Accountant')return !['Owner Document','Property Document'].includes(c);
     return true;
   });
+  useEffect(()=>{if(!allowed.includes(category)&&allowed[0]){setCategory(allowed[0]);setRelatedModule(moduleForCategory[allowed[0]]||'');}},[activeRole]);
   const refresh=async()=>{setBusy(true);try{setRows(await listPrivateFiles());}catch(e:any){setMessage(e?.message||tx(language,'Could not load documents.','নথিপত্র লোড করা যায়নি।'));}finally{setBusy(false);}};
-  useEffect(()=>{void refresh();const loadOptions=async()=>{try{const session=JSON.parse(localStorage.getItem('abasSathiSession')||'{}');const [p,o]=await Promise.all([authRequest<any>({action:'getModuleData',token:session.token,module:'properties',page:1,limit:100}),authRequest<any>({action:'getModuleData',token:session.token,module:'owners',page:1,limit:200})]);setPropertyOptions(p.data||[]);setOwnerOptions(o.data||[]);}catch{/* optional selectors remain empty if this role cannot read them */}};void loadOptions();},[]);
+  useEffect(()=>{void refresh();const loadOptions=async()=>{try{const session=JSON.parse(localStorage.getItem('abasSathiSession')||'{}');const previewMeta=actualRole==='Admin'&&activeRole!=='Admin'?{previewRole:activeRole}:{};const [p,o]=await Promise.all([authRequest<any>({action:'getModuleData',token:session.token,module:'properties',page:1,limit:100,...previewMeta}),authRequest<any>({action:'getModuleData',token:session.token,module:'owners',page:1,limit:200,...previewMeta})]);setPropertyOptions(p.data||[]);setOwnerOptions(o.data||[]);}catch{/* optional selectors remain empty if this role cannot read them */}};void loadOptions();},[activeRole,actualRole]);
   const upload=async(e:React.FormEvent)=>{e.preventDefault();if(!file){setMessage(tx(language,'Choose a file first.','প্রথমে একটি ফাইল নির্বাচন করুন।'));return;}setBusy(true);setMessage(tx(language,'Uploading to the society’s private Drive folder and linking the selected record…','সোসাইটির প্রাইভেট Drive ফোল্ডারে আপলোড করা হচ্ছে এবং নির্বাচিত রেকর্ডের সাথে সংযুক্ত করা হচ্ছে…'));
     try{const result=await uploadPrivateFile(file,category,propertyId||undefined,ownerId||undefined,relatedModule||undefined,relatedRecordId||undefined);setMessage(tx(language,`Uploaded: ${result.fileName}`,`আপলোড সম্পন্ন: ${result.fileName}`));setFile(null);await refresh();}
     catch(err:any){setMessage(err?.message||tx(language,'Upload failed.','আপলোড ব্যর্থ হয়েছে।'));}finally{setBusy(false);}

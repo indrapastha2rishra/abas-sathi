@@ -82,6 +82,11 @@ import {
   translateStatus,
   translations,
 } from '../../utils/i18n';
+import {
+  compressAttachmentWithinLimit,
+  formatFileSizeLabel,
+  MAX_PAYMENT_PROOF_BYTES,
+} from '../../utils/fileCompression';
 
 interface Props {
   initialSubTab?: 'pay_now' | 'receipts' | 'allocation' | 'advances' | 'record';
@@ -95,6 +100,8 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
   const {
     activeRole,
     currentUser,
+    residentOwnershipId,
+    isAdminResidentPreview,
     refreshActiveData,
     isRefreshingData,
     isDashboardLoading,
@@ -360,21 +367,22 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
   };
 
   // Resident data is scoped to the authenticated flat/ownership in the UI; backend authorization enforces the same scope.
+  const effectiveResidentOwnershipId = residentOwnershipId ?? currentUser.Ownership_ID;
   const residentScopedReceipts = useMemo(
     () =>
       activeRole === 'Resident'
         ? sortResidentReceiptsNewestFirst(
-            filterResidentScopedRecords(receipts, residentProperty?.PropertyID, currentUser.Ownership_ID)
+            filterResidentScopedRecords(receipts, residentProperty?.PropertyID, effectiveResidentOwnershipId)
           )
         : receipts,
-    [activeRole, receipts, residentProperty?.PropertyID, currentUser.Ownership_ID]
+    [activeRole, receipts, residentProperty?.PropertyID, effectiveResidentOwnershipId]
   );
   const residentScopedInvoicesRaw = useMemo(
     () =>
       activeRole === 'Resident'
-        ? filterResidentScopedRecords(invoices, residentProperty?.PropertyID, currentUser.Ownership_ID)
+        ? filterResidentScopedRecords(invoices, residentProperty?.PropertyID, effectiveResidentOwnershipId)
         : invoices,
-    [activeRole, invoices, residentProperty?.PropertyID, currentUser.Ownership_ID]
+    [activeRole, invoices, residentProperty?.PropertyID, effectiveResidentOwnershipId]
   );
   const residentScopedAllocations = useMemo(
     () =>
@@ -382,12 +390,12 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
         ? filterScopedAllocationsForInvoices(
             billAllocations,
             residentProperty?.PropertyID,
-            currentUser.Ownership_ID,
+            effectiveResidentOwnershipId,
             residentScopedInvoicesRaw,
             residentScopedReceipts
           )
         : billAllocations.filter((row) => !isExcludedAllocationStatus(row as any)),
-    [activeRole, billAllocations, residentProperty?.PropertyID, currentUser.Ownership_ID, residentScopedInvoicesRaw, residentScopedReceipts]
+    [activeRole, billAllocations, residentProperty?.PropertyID, effectiveResidentOwnershipId, residentScopedInvoicesRaw, residentScopedReceipts]
   );
 
   const computedInvoices = useMemo(
@@ -399,13 +407,13 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
   const myInvoices = useMemo(
     () =>
       sortResidentInvoicesNewestFirst(
-        filterResidentScopedRecords(computedInvoices, residentProperty?.PropertyID, currentUser.Ownership_ID).filter(
+        filterResidentScopedRecords(computedInvoices, residentProperty?.PropertyID, effectiveResidentOwnershipId).filter(
           (i) =>
             !isExcludedInvoiceStatus(i.Invoice_Status) &&
             toAmt(i.Calculated_Outstanding) > 0
         )
       ),
-    [computedInvoices, residentProperty?.PropertyID, currentUser.Ownership_ID]
+    [computedInvoices, residentProperty?.PropertyID, effectiveResidentOwnershipId]
   );
 
   const residentReceiptSummary = useMemo(
@@ -421,6 +429,9 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
   const [payMode, setPayMode] = useState<PaymentMode>('UPI');
   const [payRef, setPayRef] = useState('');
   const [proofFile, setProofFile] = useState<File | null>(null);
+  const [proofOriginalSize, setProofOriginalSize] = useState<number | null>(null);
+  const [compressingProof, setCompressingProof] = useState(false);
+  const [proofError, setProofError] = useState('');
   const [residentRemarks, setResidentRemarks] = useState('');
   const [residentSubmitSuccess, setResidentSubmitSuccess] = useState('');
   const [residentSubmitError, setResidentSubmitError] = useState('');
@@ -457,6 +468,9 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
   const [recordBankAccount, setRecordBankAccount] = useState<string>('');
   const [recordRemarks, setRecordRemarks] = useState('');
   const [recordProofFile, setRecordProofFile] = useState<File | null>(null);
+  const [recordProofOriginalSize, setRecordProofOriginalSize] = useState<number | null>(null);
+  const [compressingRecordProof, setCompressingRecordProof] = useState(false);
+  const [recordProofError, setRecordProofError] = useState('');
   const [recordPreviewDraft, setRecordPreviewDraft] = useState<RecordPaymentPreviewDraft | null>(null);
   const [recordConfirmedResult, setRecordConfirmedResult] = useState<{
     receipt: FundInflowRegister;
@@ -605,9 +619,66 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
     }));
   };
 
+  const handleRecordProofFileSelect = async (file: File | null) => {
+    setRecordProofError('');
+    if (!file) {
+      setRecordProofFile(null);
+      setRecordProofOriginalSize(null);
+      return;
+    }
+    setCompressingRecordProof(true);
+    try {
+      const result = await compressAttachmentWithinLimit(file, MAX_PAYMENT_PROOF_BYTES);
+      setRecordProofFile(result.file);
+      setRecordProofOriginalSize(result.originalSize);
+    } catch (err: any) {
+      setRecordProofFile(null);
+      setRecordProofOriginalSize(null);
+      setRecordProofError(
+        err?.message ||
+          tx(
+            language,
+            'Could not compress the selected attachment within 1 MB. Please choose a smaller PDF or image.',
+            'নির্বাচিত ফাইলটি ১ এমবি-র মধ্যে সংকুচিত করা যায়নি। অনুগ্রহ করে ছোট PDF বা ছবি বেছে নিন।'
+          )
+      );
+    } finally {
+      setCompressingRecordProof(false);
+    }
+  };
+
+  const handleResidentProofFileSelect = async (file: File | null) => {
+    setProofError('');
+    if (!file) {
+      setProofFile(null);
+      setProofOriginalSize(null);
+      return;
+    }
+    setCompressingProof(true);
+    try {
+      const result = await compressAttachmentWithinLimit(file, MAX_PAYMENT_PROOF_BYTES);
+      setProofFile(result.file);
+      setProofOriginalSize(result.originalSize);
+    } catch (err: any) {
+      setProofFile(null);
+      setProofOriginalSize(null);
+      setProofError(
+        err?.message ||
+          tx(
+            language,
+            'Could not compress the selected attachment within 1 MB. Please choose a smaller PDF or image.',
+            'নির্বাচিত ফাইলটি ১ এমবি-র মধ্যে সংকুচিত করা যায়নি। অনুগ্রহ করে ছোট PDF বা ছবি বেছে নিন।'
+          )
+      );
+    } finally {
+      setCompressingProof(false);
+    }
+  };
+
   // Step 1: Validate inputs and open Confirmation Preview Modal (NO database write yet).
   const handleAdminRecordPayment = (e: React.FormEvent) => {
     e.preventDefault();
+    if (compressingRecordProof) return;
     setActionError('');
     const requestId = `REC-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     const validation = buildRecordPaymentPreviewDraft({
@@ -622,7 +693,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
       bankAccount: selectedRecordBankAccount,
       activeBankAccountsCount: activeBankAccounts.length,
       remarks: recordRemarks,
-      fileReferenceLabel: recordProofFile ? recordProofFile.name : '',
+      fileReferenceLabel: recordProofFile ? `${recordProofFile.name} (${formatFileSizeLabel(recordProofFile.size)})` : '',
       selectedInvoices: selectedRecordInvoices,
       allocationAmountsByInvoiceId: recordAllocationMap,
       previouslyPaidByInvoice: previouslyPaidByInvoiceId,
@@ -671,11 +742,15 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
             'receipts',
             saved.transactionId
           );
-          const uploadedFileId = String(uploadRes?.data?.fileId || '').trim();
+          const uploadedFileId = String(uploadRes?.fileId || uploadRes?.data?.fileId || '').trim();
           if (uploadedFileId) {
             finalReceipt = { ...finalReceipt, File_Reference: uploadedFileId };
           }
-          attachmentMsg = tx(language, ' Payment proof uploaded.', ' পেমেন্ট প্রমাণপত্র আপলোড হয়েছে।');
+          attachmentMsg = tx(
+            language,
+            ` Payment proof uploaded to 03_Payment_Receipts (${formatFileSizeLabel(recordProofFile.size)}).`,
+            ` পেমেন্ট প্রমাণপত্র 03_Payment_Receipts ফোল্ডারে আপলোড হয়েছে (${formatFileSizeLabel(recordProofFile.size)})।`
+          );
         } catch (uploadErr: any) {
           attachmentMsg = tx(
             language,
@@ -703,6 +778,8 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
       setRecordAllocationMap({});
       setRecordAmount('');
       setRecordProofFile(null);
+      setRecordProofOriginalSize(null);
+      setRecordProofError('');
       setRecordDateOfReceived(todayLocalIso());
     } catch (error: any) {
       setActionError(error?.message || tx(language, 'Payment could not be saved.', 'পেমেন্ট সংরক্ষণ করা যায়নি।'));
@@ -733,7 +810,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
   const [submittingPayment, setSubmittingPayment] = useState(false);
   const handleResidentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (payableTotal <= 0 || submittingPayment) return;
+    if (payableTotal <= 0 || submittingPayment || compressingProof) return;
     setSubmittingPayment(true);
     setResidentSubmitError('');
     try {
@@ -745,7 +822,11 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
       if (proofFile) {
         try {
           await uploadPrivateFile(proofFile, 'Payment Proof', residentProperty?.PropertyID, undefined, 'receipts', receipt.Transaction_ID);
-          attachmentMessage = tx(language, ' Payment proof uploaded.', ' পেমেন্ট প্রমাণ আপলোড হয়েছে।');
+          attachmentMessage = tx(
+            language,
+            ` Payment proof uploaded to 03_Payment_Receipts (${formatFileSizeLabel(proofFile.size)}).`,
+            ` পেমেন্ট প্রমাণপত্র 03_Payment_Receipts ফোল্ডারে আপলোড হয়েছে (${formatFileSizeLabel(proofFile.size)})।`
+          );
         } catch (uploadError:any) {
           attachmentMessage = tx(
             language,
@@ -762,6 +843,8 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
         )
       );
       setProofFile(null);
+      setProofOriginalSize(null);
+      setProofError('');
       setPayRef('');
       setResidentRemarks('');
       window.setTimeout(() => setResidentSubmitSuccess(''), 7000);
@@ -1282,19 +1365,27 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                 </label>
                 <label className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 cursor-pointer hover:border-[#536B4D]">
                   <span className="inline-flex items-center gap-1.5 text-gray-600 truncate">
-                    <Upload className="h-3.5 w-3.5 text-[#536B4D] shrink-0" />
-                    <span className="truncate">
-                      {recordProofFile
-                        ? recordProofFile.name
-                        : tx(language, 'Attach receipt screenshot or PDF...', 'রসিদের ছবি বা PDF সংযুক্ত করুন...')}
+                    {compressingRecordProof ? (
+                      <Loader2 className="h-3.5 w-3.5 text-[#536B4D] shrink-0 animate-spin" />
+                    ) : (
+                      <Upload className="h-3.5 w-3.5 text-[#536B4D] shrink-0" />
+                    )}
+                    <span className="truncate" data-testid="record-proof-label">
+                      {compressingRecordProof
+                        ? tx(language, 'Optimizing attachment within 1 MB...', 'ফাইলটি ১ এমবি-র মধ্যে সংকুচিত হচ্ছে...')
+                        : recordProofFile
+                        ? `${recordProofFile.name} · ${formatFileSizeLabel(recordProofFile.size)}`
+                        : tx(language, 'Attach receipt image or PDF (auto-reduced <= 1 MB)...', 'রসিদের ছবি বা PDF সংযুক্ত করুন (স্বয়ংক্রিয়ভাবে <= ১ এমবি)...')}
                     </span>
                   </span>
-                  {recordProofFile && (
+                  {recordProofFile && !compressingRecordProof && (
                     <button
                       type="button"
                       onClick={(ev) => {
                         ev.preventDefault();
                         setRecordProofFile(null);
+                        setRecordProofOriginalSize(null);
+                        setRecordProofError('');
                       }}
                       className="text-red-700 font-bold hover:underline shrink-0"
                     >
@@ -1302,12 +1393,43 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                     </button>
                   )}
                   <input
+                    data-testid="record-proof-input"
                     type="file"
                     accept="image/*,.pdf"
-                    onChange={(e) => setRecordProofFile(e.target.files?.[0] || null)}
+                    disabled={compressingRecordProof}
+                    onChange={(e) => {
+                      const picked = e.target.files?.[0] || null;
+                      e.target.value = '';
+                      void handleRecordProofFileSelect(picked);
+                    }}
                     className="hidden"
                   />
                 </label>
+                {recordProofError ? (
+                  <p className="text-[10px] text-red-700 font-semibold mt-1" data-testid="record-proof-error">
+                    {recordProofError}
+                  </p>
+                ) : (
+                  <p className="text-[10px] text-gray-500 mt-1" data-testid="record-proof-hint">
+                    {recordProofFile && recordProofOriginalSize !== null
+                      ? recordProofFile.size < recordProofOriginalSize
+                        ? tx(
+                            language,
+                            `${formatFileSizeLabel(recordProofFile.size)} (reduced from ${formatFileSizeLabel(recordProofOriginalSize)}) · Saved in 03_Payment_Receipts`,
+                            `${formatFileSizeLabel(recordProofFile.size)} (${formatFileSizeLabel(recordProofOriginalSize)} থেকে সংকুচিত) · 03_Payment_Receipts ফোল্ডারে সংরক্ষিত হবে`
+                          )
+                        : tx(
+                            language,
+                            `${formatFileSizeLabel(recordProofFile.size)} · Saved in 03_Payment_Receipts`,
+                            `${formatFileSizeLabel(recordProofFile.size)} · 03_Payment_Receipts ফোল্ডারে সংরক্ষিত হবে`
+                          )
+                      : tx(
+                          language,
+                          'Auto-compressed to max 1 MB · Saved privately in Society folder / 03_Payment_Receipts.',
+                          'সর্বোচ্চ ১ এমবি-তে স্বয়ংক্রিয় সংকোচন · সোসাইটি ফোল্ডারের 03_Payment_Receipts-এ সংরক্ষিত হবে।'
+                        )}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -1322,7 +1444,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
               <button
                 data-testid="record-payment-submit-btn"
                 type="submit"
-                disabled={recordingPayment || !recordPropertyId || toAmt(recordAmount) <= 0}
+                disabled={recordingPayment || compressingRecordProof || !recordPropertyId || toAmt(recordAmount) <= 0}
                 className="px-6 py-2.5 rounded-xl bg-[#536B4D] text-white font-bold hover:bg-[#3F523A] shadow-xs cursor-pointer disabled:opacity-50"
               >
                 {t.navRecordPayment}
@@ -1544,20 +1666,36 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                   </label>
                   <div className="flex items-center gap-2">
                     <input
-                      type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
-                      onChange={(e) => setProofFile(e.target.files?.[0] || null)}
+                      type="file"
+                      accept="image/*,.pdf"
+                      disabled={compressingProof}
+                      onChange={(e) => {
+                        const picked = e.target.files?.[0] || null;
+                        e.target.value = '';
+                        void handleResidentProofFileSelect(picked);
+                      }}
                       className="flex-1 rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D]"
                     />
                   </div>
-                  <p className="text-[10px] text-gray-500 mt-1">
-                    {proofFile
-                      ? `${proofFile.name} · ${(proofFile.size / 1024).toFixed(0)} KB`
-                      : tx(
-                          language,
-                          'Optional · PDF, JPG or PNG · Maximum 5 MB. The file is uploaded privately to your society Drive folder.',
-                          'ঐচ্ছিক · PDF, JPG বা PNG · সর্বোচ্চ ৫ এমবি। ফাইলটি নিরাপদে আপনার সোসাইটির ড্রাইভ ফোল্ডারে আপলোড হবে।'
-                        )}
-                  </p>
+                  {proofError ? (
+                    <p className="text-[10px] text-red-700 font-semibold mt-1">{proofError}</p>
+                  ) : (
+                    <p className="text-[10px] text-gray-500 mt-1">
+                      {compressingProof
+                        ? tx(language, 'Optimizing attachment within 1 MB...', 'ফাইলটি ১ এমবি-র মধ্যে সংকুচিত হচ্ছে...')
+                        : proofFile
+                        ? `${proofFile.name} · ${formatFileSizeLabel(proofFile.size)}${
+                            proofOriginalSize && proofFile.size < proofOriginalSize
+                              ? ` (reduced from ${formatFileSizeLabel(proofOriginalSize)})`
+                              : ''
+                          } · 03_Payment_Receipts`
+                        : tx(
+                            language,
+                            'Optional · Max 1 MB (auto-compressed) · Stored privately in 03_Payment_Receipts.',
+                            'ঐচ্ছিক · সর্বোচ্চ ১ এমবি (স্বয়ংক্রিয় সংকোচন) · নিরাপদে 03_Payment_Receipts ফোল্ডারে সংরক্ষিত হবে।'
+                          )}
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -1583,9 +1721,19 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                   )}
                 </div>
 
+                {isAdminResidentPreview && (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-semibold">
+                    {tx(
+                      language,
+                      'Read-only Resident preview — switch back to Admin view or use Payments → Record Payment to record a society receipt.',
+                      'রিড-অনলি বাসিন্দা প্রিভিউ — পেমেন্ট রেকর্ড করতে অ্যাডমিন ভিউতে ফিরে পেমেন্টস → রেকর্ড পেমেন্ট ব্যবহার করুন।'
+                    )}
+                  </div>
+                )}
+
                 <button
                   type="submit"
-                  disabled={payableTotal <= 0 || !payRef || submittingPayment}
+                  disabled={payableTotal <= 0 || !payRef || submittingPayment || compressingProof || isAdminResidentPreview}
                   className="w-full rounded-xl bg-[#C97958] py-3 text-xs font-bold text-white shadow-xs hover:bg-[#A95D3E] disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer"
                 >
                   {submittingPayment

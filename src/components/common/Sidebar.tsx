@@ -5,7 +5,7 @@ import { tx, translateRole } from '../../utils/i18n';
 import { LayoutDashboard, Building2, Receipt, CreditCard, Wrench, TrendingDown, BarChart3, Settings, Home, FileText, Clock, Image, ShieldCheck, BookOpen, ChevronDown, ChevronRight } from 'lucide-react';
 
 interface Props { isOpen:boolean; onClose:()=>void; }
-type NavItem={id:string;label:string;module:string;action?:'Can_View'|'Can_Create'|'Can_Edit'|'Can_Approve';icon?:any};
+type NavItem={id:string;label:string;module:string;action?:'Can_View'|'Can_Create'|'Can_Edit'|'Can_Approve';icon?:any;adminOnlyActual?:boolean};
 type NavGroup={id:string;label:string;icon:any;items:NavItem[]};
 
 export const Sidebar:React.FC<Props> = ({isOpen,onClose}) => {
@@ -19,7 +19,8 @@ export const Sidebar:React.FC<Props> = ({isOpen,onClose}) => {
     {id:'resident_history',label:t.navPaymentHistory,module:'Payment History',aliases:['Payments','Fund Inflow'],icon:Clock},
     {id:'resident_requests',label:t.navActivityRequests,module:'Activity Requests',icon:Wrench},
     {id:'resident_notices',label:t.navNoticesGallery,module:'Notices & Gallery',aliases:['Notices','Gallery'],icon:Image},
-    {id:'resident_reports',label:t.navMyReports,module:'Resident Portal',aliases:['Reports','My Bills'],icon:BarChart3}
+    {id:'resident_reports',label:t.navMyReports,module:'Resident Portal',aliases:['Reports','My Bills'],icon:BarChart3},
+    ...(actualRole==='Admin'?[{id:'settings_dashboard_view',label:t.navViewDashboardAs,module:'Dashboard',icon:ShieldCheck,adminOnlyActual:true}]:[])
   ];
   const groups:NavGroup[]=[
     {id:'properties',label:t.navPropertiesResidents,icon:Building2,items:[{id:'properties_all',label:t.navAllProperties,module:'Properties & Residents'},{id:'properties_owners',label:t.navOwnerDirectory,module:'Owner Management'},{id:'properties_history',label:t.navOwnershipHistory,module:'Ownership History'},{id:'properties_tenants',label:t.navTenantDetails,module:'Tenant Management'}]},
@@ -29,10 +30,10 @@ export const Sidebar:React.FC<Props> = ({isOpen,onClose}) => {
     {id:'expenses',label:t.navExpenses,icon:TrendingDown,items:[{id:'expenses_add',label:t.navAddExpense,module:'Expenses',action:'Can_Create'},{id:'expenses_register',label:t.navExpenseRegister,module:'Expenses'},{id:'expenses_categories',label:t.navExpenseCategories,module:'Expenses'}]},
     {id:'financial',label:t.navFinancialTransactions,icon:BookOpen,items:[{id:'financial_rv',label:t.navReceiptVoucher,module:'Financial Transactions',action:'Can_Create'},{id:'financial_pv',label:t.navPaymentVoucher,module:'Financial Transactions',action:'Can_Create'},{id:'financial_jv',label:t.navJournalVoucher,module:'Financial Transactions',action:'Can_Create'},{id:'financial_cv',label:t.navContraVoucher,module:'Financial Transactions',action:'Can_Create'}]},
     {id:'reports',label:t.navReports,icon:BarChart3,items:[{id:'reports_monthly',label:t.navMonthlyReceiptPayment,module:'Reports'},{id:'reports_property_due',label:t.navPropertyOutstanding,module:'Reports'},{id:'reports_ownership_due',label:t.navOwnershipOutstanding,module:'Reports'},{id:'reports_year_end',label:t.navYearEndClosing,module:'Reports',action:'Can_Create'},{id:'reports_balancesheet',label:t.navBalanceSheet,module:'Reports'}]},
-    {id:'settings',label:t.navSettings,icon:Settings,items:[{id:'settings_google',label:t.navGoogleBackend,module:'Settings'},{id:'settings_users',label:t.navUserManagement,module:'User Management'},{id:'settings_role_permissions',label:t.navRolePermissions,module:'Role Permission Management'},{id:'settings_maintenance',label:t.navPreventiveMaintenance,module:'Preventive Maintenance'},{id:'settings_audit',label:t.navAuditLog,module:'Audit Log'}]}
+    {id:'settings',label:t.navSettings,icon:Settings,items:[...(actualRole==='Admin'?[{id:'settings_dashboard_view',label:t.navViewDashboardAs,module:'Settings',adminOnlyActual:true}]:[]),{id:'settings_google',label:t.navGoogleBackend,module:'Settings'},{id:'settings_users',label:t.navUserManagement,module:'User Management'},{id:'settings_role_permissions',label:t.navRolePermissions,module:'Role Permission Management'},{id:'settings_maintenance',label:t.navPreventiveMaintenance,module:'Preventive Maintenance'},{id:'settings_audit',label:t.navAuditLog,module:'Audit Log'}]}
   ];
-  const visibleResident=residentItems.filter(item=>{const mods=[item.module,...(item.aliases||[])];const reqAction=item.action||'Can_View';return mods.some(m=>hasPermission(m,'Can_View')&&hasPermission(m,reqAction));});
-  const visibleGroups=groups.map(g=>({...g,items:g.items.filter(i=>hasPermission(i.module,'Can_View')&&hasPermission(i.module,i.action||'Can_View'))})).filter(g=>g.items.length>0);
+  const visibleResident=residentItems.filter(item=>{if(item.adminOnlyActual)return actualRole==='Admin';const mods=[item.module,...(item.aliases||[])];const reqAction=item.action||'Can_View';return mods.some(m=>hasPermission(m,'Can_View')&&hasPermission(m,reqAction));});
+  const visibleGroups=groups.map(g=>({...g,items:g.items.filter(i=>i.adminOnlyActual?actualRole==='Admin':(hasPermission(i.module,'Can_View')&&hasPermission(i.module,i.action||'Can_View')))})).filter(g=>g.items.length>0);
   const visibleDashboard=hasPermission('Dashboard','Can_View');
 
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(() => {
@@ -56,12 +57,12 @@ export const Sidebar:React.FC<Props> = ({isOpen,onClose}) => {
     <aside className={`fixed top-16 bottom-0 left-0 z-40 w-64 md:w-72 border-r border-[#E8E1D4] bg-white transition-transform duration-200 md:static md:translate-x-0 overflow-y-auto no-print ${isOpen?'translate-x-0':'-translate-x-full'}`}>
       <div className="p-4 space-y-4">
         <div className="px-3 py-2 text-[11px] font-bold uppercase tracking-wider text-[#536B4D]">{activeRole==='Resident'?t.navPortalTitleResident:`${translateRole(activeRole, language)} ${t.navPortalTitleSuffix}`}</div>
-        {activeRole==='Resident'?visibleResident.map(item=>{const Icon=item.icon||FileText;return <button key={item.id} onClick={()=>nav(item.id)} className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold ${activeTab===item.id?'bg-[#536B4D] text-white shadow-xs':'text-[#29352D] hover:bg-[#F7F4EC]'}`}><Icon className="h-4 w-4"/><span>{item.label}</span></button>}) : <>
+        {activeRole==='Resident'?visibleResident.map(item=>{const Icon=item.icon||FileText;return <button key={item.id} data-testid={`nav-${item.id}`} onClick={()=>nav(item.id)} className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold ${activeTab===item.id?'bg-[#536B4D] text-white shadow-xs':'text-[#29352D] hover:bg-[#F7F4EC]'}`}><Icon className="h-4 w-4"/><span>{item.label}</span></button>}) : <>
           {visibleDashboard&&<button onClick={()=>nav('dashboard')} className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold ${activeTab==='dashboard'?'bg-[#536B4D] text-white':'text-[#29352D] hover:bg-[#F7F4EC]'}`}><LayoutDashboard size={16}/>{t.navDashboard}</button>}
           {visibleGroups.map(group=>{
             const isExpanded = !!expandedGroups[group.id];
             return <div key={group.id} className="space-y-1">
-              <div onClick={()=>toggleGroup(group.id)} className="flex items-center justify-between gap-2 px-3 py-2 text-xs font-bold text-[#29352D] rounded-xl hover:bg-[#F7F4EC] transition-colors cursor-pointer">
+              <div data-testid={`nav-group-${group.id}`} onClick={()=>toggleGroup(group.id)} className="flex items-center justify-between gap-2 px-3 py-2 text-xs font-bold text-[#29352D] rounded-xl hover:bg-[#F7F4EC] transition-colors cursor-pointer">
                 <div className="flex items-center gap-2 min-w-0">
                   <group.icon size={15} className="text-[#536B4D] shrink-0"/>
                   <span className="truncate">{group.label}</span>
@@ -77,12 +78,12 @@ export const Sidebar:React.FC<Props> = ({isOpen,onClose}) => {
                   {isExpanded ? <ChevronDown size={15}/> : <ChevronRight size={15}/>}
                 </button>
               </div>
-              {isExpanded && <div className="ml-5 pl-2 border-l-2 border-[#E8E1D4] space-y-1">{group.items.map(item=><button key={item.id} onClick={()=>nav(item.id)} className={`w-full text-left py-1.5 px-2 rounded-lg text-xs ${activeTab===item.id?'text-[#536B4D] font-bold bg-[#536B4D]/10':'text-[#29352D]/80 hover:bg-[#F7F4EC]'}`}>{item.label}</button>)}</div>}
+              {isExpanded && <div className="ml-5 pl-2 border-l-2 border-[#E8E1D4] space-y-1">{group.items.map(item=><button key={item.id} data-testid={`nav-${item.id}`} onClick={()=>nav(item.id)} className={`w-full text-left py-1.5 px-2 rounded-lg text-xs cursor-pointer ${activeTab===item.id?'text-[#536B4D] font-bold bg-[#536B4D]/10':'text-[#29352D]/80 hover:bg-[#F7F4EC]'}`}>{item.label}</button>)}</div>}
             </div>;
           })}
           {['Account Heads','Financial Year Management','Bank Accounts','Properties & Residents','Expenses'].some(m=>hasPermission(m,'Can_View'))&&<button onClick={()=>nav('settings_master')} className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold ${activeTab==='settings_master'?'bg-[#536B4D] text-white':'text-[#29352D] hover:bg-[#F7F4EC]'}`}><BookOpen size={16}/>{t.navMasterData}</button>}
         </>}
-        <div className="rounded-xl bg-[#F7F4EC] p-3 text-xs border border-[#E8E1D4] space-y-1"><p className="font-bold text-[#536B4D]">{tx(language,'Developer: Sanju Kr. Mallik','নির্মাতা: সঞ্জু কু. মল্লিক')}</p><p className="text-[11px] text-[#29352D]/70">{tx(language,'Version: 6.0.0','সংস্করণ: 6.0.0')}</p><p className="text-[10px] text-[#C97958] font-medium">{tx(language,'FY 2026-2027 (Active)','অর্থবছর 2026-2027 (সক্রিয়)')}</p>{activeRole==='Resident'&&actualRole!=='Resident'&&<p className="text-[10px] font-semibold text-blue-700 flex items-center gap-1"><ShieldCheck size={12}/>{tx(language,'Resident Preview Mode','বাসিন্দা প্রিভিউ মোড')}</p>}</div>
+        <div className="rounded-xl bg-[#F7F4EC] p-3 text-xs border border-[#E8E1D4] space-y-1"><p className="font-bold text-[#536B4D]">{tx(language,'Developer: Sanju Kr. Mallik','নির্মাতা: সঞ্জু কু. মল্লিক')}</p><p className="text-[11px] text-[#29352D]/70">{tx(language,'Version: 6.0.0','সংস্করণ: 6.0.0')}</p><p className="text-[10px] text-[#C97958] font-medium">{tx(language,'FY 2026-2027 (Active)','অর্থবছর 2026-2027 (সক্রিয়)')}</p>{activeRole!==actualRole&&<p className="text-[10px] font-semibold text-blue-700 flex items-center gap-1"><ShieldCheck size={12}/>{`${translateRole(activeRole, language)} ${tx(language,'Preview Mode','প্রিভিউ মোড')}`}</p>}</div>
       </div>
     </aside>
   </>;

@@ -12,7 +12,7 @@ const today = new Date().toISOString().slice(0, 10);
 const emptyLine = (): Line => ({ accountId: '', debit: '', credit: '', narration: '' });
 
 export const FinancialTransactionsView: React.FC<{ initialType?: VoucherType }> = ({ initialType = 'RV' }) => {
-  const { accountHeads, currentUser, hasPermission, language, t } = useApp();
+  const { accountHeads, activeRole, actualRole, hasPermission, language, t } = useApp();
   const [type, setType] = useState<VoucherType>(initialType);
   const [date, setDate] = useState(today);
   const [narration, setNarration] = useState('');
@@ -26,7 +26,8 @@ export const FinancialTransactionsView: React.FC<{ initialType?: VoucherType }> 
   const token = () => { try { return JSON.parse(localStorage.getItem('abasSathiSession') || '{}').token || ''; } catch { return ''; } };
   const call = async (action: string, payload: Record<string, unknown> = {}) => {
     const requestId = (typeof crypto !== 'undefined' && 'randomUUID' in crypto) ? crypto.randomUUID() : `acct-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const result: any = await authRequest({ action, token: token(), requestId, ...payload });
+    const previewMeta = actualRole === 'Admin' && activeRole !== 'Admin' ? { previewRole: activeRole } : {};
+    const result: any = await authRequest({ action, token: token(), requestId, ...previewMeta, ...payload });
     return result;
   };
   const refresh = useCallback(async () => {
@@ -35,7 +36,7 @@ export const FinancialTransactionsView: React.FC<{ initialType?: VoucherType }> 
     catch (e: any) { setError(e?.message || tx(language, 'Voucher register could not be loaded.', 'ভাউচার রেজিস্টার লোড করা যায়নি।')); }
     finally { setBusy(false); }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [activeRole, actualRole]);
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => { setType(initialType); }, [initialType]);
   const updateLine = (index: number, key: keyof Line, value: string) => setLines(prev => prev.map((x, i) => i === index ? { ...x, [key]: value } : x));
@@ -54,7 +55,7 @@ export const FinancialTransactionsView: React.FC<{ initialType?: VoucherType }> 
     catch (e: any) { setError(e?.message || tx(language, 'Voucher action failed.', 'ভাউচার কার্যক্রম ব্যর্থ হয়েছে।')); }
     finally { setBusy(false); }
   };
-  const canApprove = currentUser.Role === 'Admin' && hasPermission('Financial Transactions','Can_Approve');
+  const canApprove = activeRole === 'Admin' && hasPermission('Financial Transactions','Can_Approve');
   const canCreateVoucher = hasPermission('Financial Transactions','Can_Create');
   const voucherLabels: Record<VoucherType, string> = {
     RV: tx(language, 'Receipt Voucher', 'প্রাপ্তি ভাউচার'),
@@ -64,7 +65,7 @@ export const FinancialTransactionsView: React.FC<{ initialType?: VoucherType }> 
   };
   return <div className="space-y-5">
     <div><h2 className="text-xl font-bold text-[#29352D]">{t.navFinancialTransactions}</h2><p className="text-xs text-gray-500 mt-1">{tx(language, 'Voucher entry, approval and posting to the existing journal ledger.', 'বিদ্যমান জার্নাল খতিয়ানে ভাউচার এন্ট্রি, অনুমোদন ও পোস্টিং।')}</p></div>
-    {currentUser.Role !== 'Committee' && canCreateVoucher && <div className="rounded-xl border border-[#E8E1D4] bg-white p-4 space-y-4">
+    {activeRole !== 'Committee' && canCreateVoucher && <div className="rounded-xl border border-[#E8E1D4] bg-white p-4 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-bold text-sm">{tx(language, 'Create Voucher', 'নতুন ভাউচার তৈরি করুন')}</h3><span className="text-[11px] text-gray-500">{tx(language, 'New vouchers require Admin approval before posting.', 'পোস্ট করার আগে নতুন ভাউচারের জন্য অ্যাডমিন অনুমোদন প্রয়োজন।')}</span></div>
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <label className="text-xs font-semibold">{tx(language, 'Voucher Type', 'ভাউচারের ধরন')}<select value={type} onChange={e => setType(e.target.value as VoucherType)} className="mt-1 w-full border rounded-lg p-2 bg-white">{(['RV','PV','JV','CV'] as VoucherType[]).map(x => <option key={x} value={x}>{x} – {voucherLabels[x]}</option>)}</select></label>

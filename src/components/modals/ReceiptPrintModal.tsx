@@ -25,6 +25,7 @@ import { generateReceiptPdfFile } from '../../utils/pdfDocumentGenerator';
 import {
   enrichReceiptAllocationRows,
   formatPaymentModeWithRef,
+  resolveApprovedByName,
   resolveStrictOwnerDetails,
 } from '../../utils/receiptPrintHelpers';
 
@@ -48,6 +49,9 @@ export const ReceiptPrintModal: React.FC = () => {
     invoices,
     owners,
     ownerships,
+    users,
+    currentUser,
+    auditLogs,
     t,
     activeRole,
     residentProperty,
@@ -160,6 +164,11 @@ export const ReceiptPrintModal: React.FC = () => {
     [allocations, mergedInvoices]
   );
 
+  const approvedByName = useMemo(
+    () => resolveApprovedByName(previewReceipt, { users, currentUser, auditLogs }),
+    [previewReceipt, users, currentUser, auditLogs]
+  );
+
   if (!isVisible || !previewReceipt) return null;
 
   const receiptDateDisplay = formatDateDisplay(previewReceipt.Date_Of_Received, '—');
@@ -183,6 +192,7 @@ export const ReceiptPrintModal: React.FC = () => {
       societyName,
       societyAddress,
       societyRegistrationNo,
+      approvedByName,
     });
     const url = URL.createObjectURL(pdf.blob);
     const link = document.createElement('a');
@@ -388,8 +398,16 @@ export const ReceiptPrintModal: React.FC = () => {
                 {activeRole !== 'Resident' && <p className="text-[10px]">Bank: {previewReceipt.Bank_Account || '—'}</p>}
               </div>
 
-              <div className="text-right min-w-[150px] pt-4 shrink-0">
-                <div className="w-36 border-b border-gray-400 mb-1 ml-auto"></div>
+              <div className={`text-right min-w-[150px] shrink-0 ${approvedByName ? 'pt-1' : 'pt-4'}`}>
+                {approvedByName && (
+                  <p
+                    data-testid="receipt-approved-by"
+                    className="text-[10px] font-semibold text-[#29352D] mb-0.5 leading-tight"
+                  >
+                    {approvedByName}
+                  </p>
+                )}
+                <div className="w-40 border-b border-gray-400 mb-1 ml-auto"></div>
                 <p data-testid="receipt-treasurer-title" className="font-semibold text-[#29352D]">
                   Honorary Treasurer
                 </p>
@@ -426,6 +444,7 @@ export const ReceiptPrintModal: React.FC = () => {
                 societyName,
                 societyAddress,
                 societyRegistrationNo,
+                approvedByName,
               })
             }
           />

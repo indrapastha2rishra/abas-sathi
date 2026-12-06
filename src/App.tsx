@@ -9,7 +9,9 @@ import { isActiveAuthenticatedProfile, normalizeAuthRole } from './utils/authVal
 import { clearAllUserDataCaches } from './utils/localDataCache';
 import { Login } from './components/auth/Login';
 import { AppProvider, useApp } from './context/AppContext';
+import type { UserRole } from './types/database';
 import { tx, translateRole, type Language } from './utils/i18n';
+import { ADMIN_PREVIEW_ROLES } from './utils/rolePreviewHelpers';
 import { Header } from './components/common/Header';
 import { Sidebar } from './components/common/Sidebar';
 import { MobileBottomNav } from './components/common/MobileBottomNav';
@@ -70,7 +72,22 @@ class ViewErrorBoundary extends React.Component<
 }
 
 const MainLayout: React.FC = () => {
-  const { activeTab, activeRole, canAccessTab, isResidentMode, actualRole, permissionsReady, language } = useApp();
+  const {
+    activeTab,
+    activeRole,
+    canAccessTab,
+    isRolePreview,
+    isAdminResidentPreview,
+    actualRole,
+    setActiveRole,
+    previewPropertyId,
+    setPreviewPropertyId,
+    societyProperties,
+    societyOwnerships,
+    owners,
+    permissionsReady,
+    language,
+  } = useApp();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const renderContent = () => {
@@ -192,8 +209,96 @@ const MainLayout: React.FC = () => {
 
         {/* Main Content Area */}
         <main className="flex-1 p-4 md:p-6 lg:p-8 max-w-7xl mx-auto w-full pb-20 md:pb-8 overflow-x-hidden">
-          {isResidentMode && <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-xs font-semibold text-blue-800 no-print">{tx(language, `Resident Preview Mode — actual role remains ${actualRole}; resident-scoped view is active.`, `বাসিন্দা প্রিভিউ মোড — আপনার মূল ভূমিকা ${translateRole(actualRole, language)}; বাসিন্দা-ভিত্তিক দৃশ্য সক্রিয় আছে।`)}</div>}
-          <ViewErrorBoundary resetKey={`${activeTab}:${activeRole}`}>{renderContent()}</ViewErrorBoundary>
+          {isRolePreview && (
+            <div
+              data-testid="role-preview-banner"
+              className="mb-4 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs text-blue-900 flex flex-col lg:flex-row lg:items-center justify-between gap-3 no-print"
+            >
+              <div className="space-y-0.5">
+                <div className="font-bold">
+                  {tx(
+                    language,
+                    `${translateRole(activeRole, language)} Dashboard Preview (Signed in as ${translateRole(actualRole, language)})`,
+                    `${translateRole(activeRole, language)} ড্যাশবোর্ড প্রিভিউ (মূল লগইন: ${translateRole(actualRole, language)})`
+                  )}
+                </div>
+                <div className="text-[11px] text-blue-800/90">
+                  {isAdminResidentPreview
+                    ? tx(
+                        language,
+                        'Viewing Resident portal in read-only preview mode. Select any flat below or return to Admin view.',
+                        'বাসিন্দা পোর্টালটি রিড-অনলি প্রিভিউ মোডে দেখা যাচ্ছে। নিচ থেকে যেকোনো ফ্ল্যাট বাছুন বা অ্যাডমিন ভিউতে ফিরুন।'
+                      )
+                    : tx(
+                        language,
+                        `Navigation, permissions, and data scope reflect ${translateRole(activeRole, language)} access.`,
+                        `নেভিগেশন, অনুমতি ও তথ্য ${translateRole(activeRole, language)} ভূমিকার নিয়ম অনুযায়ী প্রদর্শিত হচ্ছে।`
+                      )}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {isAdminResidentPreview && societyProperties.length > 0 && (
+                  <label className="flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-blue-950">
+                    <span className="text-[11px] text-blue-700">{tx(language, 'Flat:', 'ফ্ল্যাট:')}</span>
+                    <select
+                      data-testid="admin-resident-flat-select"
+                      aria-label={tx(language, 'Select flat for Resident preview', 'বাসিন্দা প্রিভিউয়ের জন্য ফ্ল্যাট নির্বাচন করুন')}
+                      value={previewPropertyId}
+                      onChange={(e) => setPreviewPropertyId(e.target.value)}
+                      className="bg-transparent text-xs font-bold text-blue-950 focus:outline-none cursor-pointer max-w-[220px]"
+                    >
+                      {societyProperties.map((prop) => {
+                        const propPid = String(prop.PropertyID || '').trim();
+                        const activeOwn = societyOwnerships.find(
+                          (o) =>
+                            String(o.PropertyID || '').trim().toUpperCase() === propPid.toUpperCase() &&
+                            ['current', 'active'].includes(String(o.Ownership_Status || '').trim().toLowerCase())
+                        );
+                        const ownerRec = activeOwn
+                          ? owners.find((ow) => String(ow.OwnerID || '').trim().toUpperCase() === String(activeOwn.OwnerID || '').trim().toUpperCase())
+                          : undefined;
+                        const labelParts = [prop.Flat_No || propPid];
+                        if (prop.Block_Tower) labelParts.push(`(${prop.Block_Tower})`);
+                        if (ownerRec?.Owner_Name) labelParts.push(`- ${ownerRec.Owner_Name}`);
+                        return (
+                          <option key={propPid} value={propPid}>
+                            {labelParts.join(' ')}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </label>
+                )}
+                {actualRole === 'Admin' && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {ADMIN_PREVIEW_ROLES.filter((r) => r !== 'Admin').map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => setActiveRole(r as UserRole)}
+                        className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                          activeRole === r
+                            ? 'bg-[#536B4D] text-white'
+                            : 'bg-white text-blue-800 border border-blue-200 hover:bg-blue-100'
+                        }`}
+                      >
+                        {translateRole(r, language)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  data-testid="back-to-actual-role-btn"
+                  onClick={() => setActiveRole(actualRole)}
+                  className="rounded-lg bg-[#536B4D] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#3F523A] transition-colors cursor-pointer"
+                >
+                  {tx(language, `Back to ${actualRole}`, `${translateRole(actualRole, language)} ভিউতে ফিরুন`)}
+                </button>
+              </div>
+            </div>
+          )}
+          <ViewErrorBoundary resetKey={`${activeTab}:${activeRole}:${previewPropertyId}`}>{renderContent()}</ViewErrorBoundary>
         </main>
       </div>
 

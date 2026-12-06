@@ -26,6 +26,7 @@ export const ResidentNoticesView: React.FC = () => {
     ownerships,
     tenants,
     residentProperty,
+    residentOwnershipId,
     currentUser,
     getPrivateFile,
     refreshActiveData,
@@ -33,13 +34,14 @@ export const ResidentNoticesView: React.FC = () => {
     dataLoadError,
   } = useApp();
 
+  const effectiveOwnershipId = residentOwnershipId ?? currentUser.Ownership_ID;
   const today = new Date();
   const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
 
   const visibilityContext = useMemo(() => {
     const pid = residentProperty?.PropertyID || currentUser.PropertyID;
     const hasOwnership = (ownerships || []).some(
-      (o) => normId(o.PropertyID) === normId(pid) && (!currentUser.Ownership_ID || normId(o.Ownership_ID) === normId(currentUser.Ownership_ID))
+      (o) => normId(o.PropertyID) === normId(pid) && (!effectiveOwnershipId || normId(o.Ownership_ID) === normId(effectiveOwnershipId))
     );
     const hasActiveTenant = (tenants || []).some(
       (t) => normId(t.PropertyID) === normId(pid) && (!t.Status || normText(t.Status) === 'active' || normText(t.Status) === 'notice period')
@@ -49,7 +51,7 @@ export const ResidentNoticesView: React.FC = () => {
       isTenant: hasActiveTenant,
       propertyId: pid,
     };
-  }, [residentProperty?.PropertyID, currentUser.PropertyID, currentUser.Ownership_ID, ownerships, tenants]);
+  }, [residentProperty?.PropertyID, currentUser.PropertyID, effectiveOwnershipId, ownerships, tenants]);
 
   const activeNotices = useMemo(
     () => filterResidentNotices(notices, todayKey, visibilityContext),

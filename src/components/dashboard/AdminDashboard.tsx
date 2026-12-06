@@ -6,7 +6,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useApp } from '../../context/AppContext';
-import { translations, tx, translateStatus } from '../../utils/i18n';
+import { translations, tx, translateStatus, translateRole } from '../../utils/i18n';
 import {
   Building2,
   Users,
@@ -27,6 +27,7 @@ import {
   AlertCircle,
   Home,
   Printer,
+  Shield,
 } from 'lucide-react';
 import { NoticeMaster } from '../../types/database';
 import { NoticeDetailModal } from '../modals/NoticeDetailModal';
@@ -121,7 +122,7 @@ export const AdminDashboard: React.FC = () => {
       setNoticeAttachmentError(err?.message || tx(language, 'Unable to download attachment.', 'সংযুক্ত ফাইল ডাউনলোড করা যায়নি।'));
     }
   };
-  useEffect(()=>{if(!['Admin','Accountant','Committee'].includes(currentUser.Role)||activeRole==='Resident'||isRefreshingData)return;let live=true;getFundBalanceSummary().then((r:any)=>{if(live && r?.data){setFundBalanceSummary(r.data);writeFundBalanceCache(sessionInfo.societyCode, sessionInfo.user?.userId, r.data);}}).catch((e:any)=>console.warn('Fund balance summary unavailable:',e?.message||e));return()=>{live=false;};},[currentUser.Role,activeRole,isRefreshingData]);
+  useEffect(()=>{if(!['Admin','Accountant','Committee'].includes(activeRole)||isRefreshingData)return;let live=true;getFundBalanceSummary().then((r:any)=>{if(live && r?.data){setFundBalanceSummary(r.data);writeFundBalanceCache(sessionInfo.societyCode, sessionInfo.user?.userId, r.data);}}).catch((e:any)=>console.warn('Fund balance summary unavailable:',e?.message||e));return()=>{live=false;};},[activeRole,isRefreshingData]);
 
   // Metrics
   const totalProperties = properties.length;
@@ -365,9 +366,13 @@ export const AdminDashboard: React.FC = () => {
       {/* Top Banner / Welcome */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl bg-gradient-to-r from-[#536B4D] to-[#3F523A] p-6 text-white shadow-sm">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-white/20 text-white backdrop-blur-xs">
               {financialYearLabel}
+            </span>
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-white/15 text-white border border-white/20">
+              <Shield className="h-3 w-3" />
+              {`${translateRole(activeRole, language)} ${tx(language, 'Dashboard', 'ড্যাশবোর্ড')}`}
             </span>
             <span className="text-xs text-white/80">{tx(language, 'Society Management Overview', 'সোসাইটি পরিচালনার সারসংক্ষেপ')}</span>
           </div>
@@ -526,7 +531,7 @@ export const AdminDashboard: React.FC = () => {
             <p className="text-[10px] text-[#536B4D] font-medium mt-0.5">
               {fundBalanceSummary?.sourceStatus || tx(language, 'Opening balance from Fund Balance Register', 'Fund Balance Register থেকে প্রারম্ভিক স্থিতি')}
             </p>
-            {hasPermission('Reports', 'Can_Create') && actualRole === 'Admin' && (
+            {hasPermission('Reports', 'Can_Create') && activeRole === 'Admin' && (
               <button
                 onClick={() => setActiveTab('reports_year_end')}
                 className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-bold text-[#536B4D] hover:underline cursor-pointer"

@@ -31,6 +31,7 @@ export const ResidentDashboard: React.FC = () => {
   const {
     currentUser,
     residentProperty,
+    residentOwnershipId,
     ownerships,
     owners,
     tenants,
@@ -55,11 +56,13 @@ export const ResidentDashboard: React.FC = () => {
     setPreviewReceipt,
   } = useApp();
 
+  const effectiveOwnershipId = residentOwnershipId ?? currentUser.Ownership_ID;
+
   const summary = useMemo(
     () =>
       summarizeResidentPortalData({
         property: residentProperty,
-        ownershipId: currentUser.Ownership_ID,
+        ownershipId: effectiveOwnershipId,
         userId: currentUser.UserID,
         invoices,
         receipts,
@@ -75,7 +78,7 @@ export const ResidentDashboard: React.FC = () => {
       }),
     [
       residentProperty,
-      currentUser.Ownership_ID,
+      effectiveOwnershipId,
       currentUser.UserID,
       invoices,
       receipts,
@@ -365,7 +368,7 @@ export const ResidentDashboard: React.FC = () => {
                   <div className="flex justify-between py-1">
                     <span className="text-[#29352D]/70">{tx(language, 'Ownership / Property ID:', 'মালিকানা / প্রপার্টি আইডি:')}</span>
                     <span className="font-mono text-[11px] text-[#29352D]/80">
-                      {summary.currentOwnership?.Ownership_ID || currentUser.Ownership_ID || '—'} · {myProperty.PropertyID}
+                      {summary.currentOwnership?.Ownership_ID || effectiveOwnershipId || '—'} · {myProperty.PropertyID}
                     </span>
                   </div>
                 </div>

@@ -27,6 +27,7 @@ export const ResidentReportsView: React.FC = () => {
     language,
     currentUser,
     residentProperty,
+    residentOwnershipId,
     invoices,
     receipts,
     billAllocations,
@@ -48,11 +49,13 @@ export const ResidentReportsView: React.FC = () => {
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
 
+  const effectiveOwnershipId = residentOwnershipId ?? currentUser.Ownership_ID;
+
   const summary = useMemo(
     () =>
       summarizeResidentPortalData({
         property: residentProperty,
-        ownershipId: currentUser.Ownership_ID,
+        ownershipId: effectiveOwnershipId,
         userId: currentUser.UserID,
         invoices,
         receipts,
@@ -68,7 +71,7 @@ export const ResidentReportsView: React.FC = () => {
       }),
     [
       residentProperty,
-      currentUser.Ownership_ID,
+      effectiveOwnershipId,
       currentUser.UserID,
       invoices,
       receipts,
@@ -550,7 +553,7 @@ export const ResidentReportsView: React.FC = () => {
             <p><strong>{tx(language, 'Configuration:', 'ধরন:')}</strong> {residentProperty?.Property_Type || '—'} · <strong>{tx(language, 'Occupancy:', 'বসবাস:')}</strong> {translateStatus(residentProperty?.Occupancy_Status || '—', language)}</p>
             <p><strong>{tx(language, 'Areas (Sq.Ft):', 'আয়তন (Sq.Ft):')}</strong> {tx(language, 'Carpet', 'কার্পেট')} {residentProperty?.Carpet_Area ?? '—'} · {tx(language, 'Structural', 'স্ট্রাকচারাল')} {residentProperty?.Structural_Area ?? '—'} · {tx(language, 'Super Built-up', 'সুপার বিল্ট-আপ')} {residentProperty?.Super_Built_up_Area ?? '—'}</p>
             <p><strong>{tx(language, 'Owner:', 'মালিক:')}</strong> {summary.currentOwner?.Owner_Name || currentUser.Full_Name || '—'} ({summary.currentOwner?.Mobile_No || currentUser.Mobile_No || '—'})</p>
-            <p><strong>{tx(language, 'Current Ownership:', 'বর্তমান মালিকানা:')}</strong> {summary.currentOwnership?.Ownership_ID || currentUser.Ownership_ID || '—'} ({tx(language, 'Deed:', 'দলিল:')} {summary.currentOwnership?.Deed_No || '—'})</p>
+            <p><strong>{tx(language, 'Current Ownership:', 'বর্তমান মালিকানা:')}</strong> {summary.currentOwnership?.Ownership_ID || effectiveOwnershipId || '—'} ({tx(language, 'Deed:', 'দলিল:')} {summary.currentOwnership?.Deed_No || '—'})</p>
             {summary.activeTenants.length > 0 && (
               <div className="pt-2 border-t border-[#E8E1D4]">
                 <strong className="block mb-1">{tx(language, 'Active Tenant(s):', 'সক্রিয় ভাড়াটিয়া:')}</strong>

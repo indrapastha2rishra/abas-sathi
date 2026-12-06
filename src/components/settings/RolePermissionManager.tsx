@@ -10,7 +10,7 @@ const emptyRow = ():RolePermissionRecord => ({Permission_ID:'',Role:'Committee',
 const truth = (v:any) => v===true || String(v||'').trim().toLowerCase()==='true' || String(v||'').trim()==='1';
 
 export const RolePermissionManager:React.FC = () => {
-  const { rolePermissions, createModuleRecord, updateModuleRecord, deleteRolePermission, refreshRolePermissions, actualRole, hasPermission, language, t } = useApp();
+  const { rolePermissions, createModuleRecord, updateModuleRecord, deleteRolePermission, refreshRolePermissions, actualRole, activeRole, hasPermission, language, t } = useApp();
   const [draft,setDraft] = useState<RolePermissionRecord|null>(null);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
@@ -46,7 +46,7 @@ export const RolePermissionManager:React.FC = () => {
     };
     return map[f];
   };
-  if(actualRole!=='Admin') return <div className="p-5 rounded-2xl border bg-white text-sm text-red-700">{tx(language,'Permission management is Admin-only.','অনুমতি পরিচালনা শুধুমাত্র অ্যাডমিনের জন্য।')}</div>;
+  if(actualRole!=='Admin'||activeRole!=='Admin') return <div className="p-5 rounded-2xl border bg-white text-sm text-red-700">{tx(language,'Permission management is Admin-only.','অনুমতি পরিচালনা শুধুমাত্র অ্যাডমিনের জন্য।')}</div>;
   return <div className="space-y-4 rounded-2xl border border-[#E8E1D4] bg-white p-4 md:p-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><h2 className="font-bold text-[#29352D] flex gap-2 items-center"><ShieldCheck size={18}/> {t.navRolePermissions}</h2><p className="text-xs text-slate-500 mt-1">{tx(language,'Database-configured access. Missing or unknown permission records are denied.','ডাটাবেজ-ভিত্তিক প্রবেশাধিকার। অনুপস্থিত বা অজানা অনুমতি রেকর্ড প্রত্যাখ্যাত হয়।')}</p></div>

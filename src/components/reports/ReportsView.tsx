@@ -63,6 +63,7 @@ const formatINR = (val: unknown, decimals = 2) =>
 
 export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialReport = 'reports_monthly' }) => {
   const {
+    activeRole,
     currentUser,
     invoices,
     receipts,
@@ -123,7 +124,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
 
   // Keep Fund Balance Register summary warm for Opening Balance & FY linkage
   useEffect(() => {
-    if (!['Admin', 'Accountant', 'Committee'].includes(currentUser.Role)) return;
+    if (!['Admin', 'Accountant', 'Committee'].includes(activeRole)) return;
     let live = true;
     getFundBalanceSummary()
       .then((r: any) => {
@@ -136,7 +137,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
     return () => {
       live = false;
     };
-  }, [currentUser.Role, reloadNonce]);
+  }, [activeRole, reloadNonce]);
 
   const sortedFYs = useMemo(
     () =>
@@ -663,7 +664,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
     window.print();
   };
 
-  const canCreateYearEnd = hasPermission('Reports', 'Can_Create') || currentUser.Role === 'Admin';
+  const canCreateYearEnd = hasPermission('Reports', 'Can_Create') || activeRole === 'Admin';
 
   return (
     <div className="space-y-6">

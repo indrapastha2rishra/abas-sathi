@@ -9,7 +9,7 @@ const sessionToken=()=>{try{return JSON.parse(localStorage.getItem('abasSathiSes
 const input='w-full rounded-xl border border-[#E8E1D4] px-3 py-2.5 text-sm outline-none focus:border-[#536B4D]';
 
 export const AdminUsersView:React.FC=()=>{
- const {properties,ownerships,owners,currentUser,getPrivateFile,language,t}=useApp();
+ const {properties,ownerships,owners,activeRole,currentUser,getPrivateFile,language,t}=useApp();
  const [users,setUsers]=useState<any[]>([]),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState('');
  const [form,setForm]=useState({fullName:'',loginId:'',email:'',mobile:'',role:'Committee',propertyId:'',ownershipId:'',password:'',activateImmediately:true});
  const [showPassword,setShowPassword]=useState(false);
@@ -18,7 +18,7 @@ export const AdminUsersView:React.FC=()=>{
  const ownerNameById=new Map(owners.map(o=>[String(o.OwnerID||''),String(o.Owner_Name||'')]));
  const currentOwnershipsForProp=(propertyId:string)=>ownerships.filter(o=>String(o.PropertyID||'')===String(propertyId||'')&&String(o.Ownership_Status||'').trim().toLowerCase()==='current');
  const load=async()=>{setLoading(true);try{const r:any=await authRequest({action:'adminListUsers',token});setUsers(r.users||[])}catch(e:any){setError(e.message)}finally{setLoading(false)}};
- useEffect(()=>{if(currentUser.Role==='Admin')load();},[]);
+ useEffect(()=>{if(activeRole==='Admin')load();},[activeRole]);
  const handleCreatePropertyChange=(propertyId:string)=>{
   const matched=currentOwnershipsForProp(propertyId);
   setForm(prev=>({...prev,propertyId,ownershipId:matched.length===1?String(matched[0].Ownership_ID||''):''}));
@@ -68,7 +68,7 @@ export const AdminUsersView:React.FC=()=>{
   }catch(e:any){setError(e.message)}finally{setBusy(false)}
  };
  const changeStatus=async(u:any)=>{const next=u.Account_Status==='Active'?'Inactive':'Active';if(!window.confirm(tx(language,`Set ${u.Full_Name} account to ${next}?`,`${u.Full_Name}-এর অ্যাকাউন্ট ${translateStatus(next,language)} করবেন?`)))return;setBusy(true);setError('');try{const r:any=await authRequest({action:'adminSetUserStatus',token,userId:u.UserID,status:next});setMessage(r.message);await load()}catch(e:any){setError(e.message)}finally{setBusy(false)}};
- if(currentUser.Role!=='Admin')return <div className="rounded-2xl bg-white p-6">{tx(language,'Access denied. Only Admin can manage accounts.','প্রবেশাধিকার নেই। শুধুমাত্র অ্যাডমিন অ্যাকাউন্ট পরিচালনা করতে পারেন।')}</div>;
+ if(activeRole!=='Admin')return <div className="rounded-2xl bg-white p-6">{tx(language,'Access denied. Only Admin can manage accounts.','প্রবেশাধিকার নেই। শুধুমাত্র অ্যাডমিন অ্যাকাউন্ট পরিচালনা করতে পারেন।')}</div>;
  return <div className="space-y-5">
   <div><h1 className="text-xl font-bold text-[#29352D] flex items-center gap-2"><UserPlus size={20}/> {t.navUserManagement}</h1><p className="text-sm text-slate-500 mt-1">{tx(language,'Only Admin can create, approve or reject Committee, Accountant and Resident accounts.','শুধুমাত্র অ্যাডমিন কমিটি, হিসাবরক্ষক ও বাসিন্দা অ্যাকাউন্ট তৈরি, অনুমোদন বা বাতিল করতে পারেন।')}</p></div>
   {message&&<div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-sm text-emerald-800">{message}</div>}

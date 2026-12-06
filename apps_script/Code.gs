@@ -79,30 +79,85 @@ function doPost(e) {
       case "getSocietyData": return json_({status:"error",code:"SELECTIVE_READ_REQUIRED",message:"Use getModuleData to load one module at a time."});
       case "getModuleData": return getModuleData_(session, body);
       case "getMyPermissions": return getMyPermissions_(session);
-      case "deleteRolePermission": return deleteRolePermission_(session, body);
+      case "deleteRolePermission": requireAdminActiveMode_(session, body); return deleteRolePermission_(session, body);
       case "getModuleSchema": return getModuleSchema_(session, body);
-      case "getDashboardSummary": requirePermission_(session,"Dashboard","Can_View"); return getDashboardSummary_(session, body);
+      case "getDashboardSummary": {
+        const vs = resolveViewSession_(session, body);
+        if (!rolePermission_(vs, "Dashboard", "Can_View", vs.role) && !(vs.role === "Resident" && rolePermission_(vs, "Resident Portal", "Can_View", "Resident"))) {
+          throw new Error("Permission denied by Role_Permission configuration.");
+        }
+        return getDashboardSummary_(session, body);
+      }
       case "getDashboardData": return getDashboardData_(session, body);
       case "getRoleDashboardData": return getRoleDashboardData_(session, body);
       case "getReports": return getReports_(session, body);
-      case "getFundBalanceSummary": requirePermission_(session,"Reports","Can_View"); return getFundBalanceSummary_(session, body);
-      case "getYearEndClosingPreview": requirePermission_(session,"Reports","Can_View"); return getYearEndClosingPreview_(session, body);
-      case "finalizeYearEndClosing": requirePermission_(session,"Reports","Can_Approve"); return finalizeYearEndClosing_(session, body);
-      case "createReportSnapshot": requirePermission_(session,"Reports","Can_Create"); return createReportSnapshot_(session, body);
-      case "approveReportSnapshot": requirePermission_(session,"Reports","Can_Approve"); return approveReportSnapshot_(session, body);
-      case "listReportSnapshots": requirePermission_(session,"Reports","Can_View"); return listReportSnapshots_(session, body);
-      case "postOpeningBalances": requireRole_(session,["Admin"]); requirePermission_(session,"Financial Transactions","Can_Create"); return postOpeningBalances_(session, body);
-      case "listAccountingVouchers": requirePermission_(session,"Financial Transactions","Can_View"); return listAccountingVouchers_(session, body);
-      case "createAccountingVoucher": requirePermission_(session,"Financial Transactions","Can_Create"); return createAccountingVoucher_(session, body);
-      case "approveAccountingVoucher": requirePermission_(session,"Financial Transactions","Can_Approve"); return approveAccountingVoucher_(session, body);
-      case "postAccountingVoucher": requirePermission_(session,"Financial Transactions","Can_Edit"); return postAccountingVoucher_(session, body);
-      case "cancelAccountingVoucher": requirePermission_(session,"Financial Transactions","Can_Delete"); return cancelAccountingVoucher_(session, body);
-      case "getAccountingBook": requirePermission_(session,"Financial Transactions","Can_View"); return getAccountingBook_(session, body);
+      case "getFundBalanceSummary": return getFundBalanceSummary_(session, body);
+      case "getYearEndClosingPreview": {
+        const vs = resolveViewSession_(session, body);
+        requirePermission_(vs, "Reports", "Can_View", vs.role);
+        return getYearEndClosingPreview_(vs, body);
+      }
+      case "finalizeYearEndClosing": {
+        const vs = resolveViewSession_(session, body);
+        requirePermission_(vs, "Reports", "Can_Approve", vs.role);
+        return finalizeYearEndClosing_(vs, body);
+      }
+      case "createReportSnapshot": {
+        const vs = resolveViewSession_(session, body);
+        requirePermission_(vs, "Reports", "Can_Create", vs.role);
+        return createReportSnapshot_(vs, body);
+      }
+      case "approveReportSnapshot": {
+        const vs = resolveViewSession_(session, body);
+        requirePermission_(vs, "Reports", "Can_Approve", vs.role);
+        return approveReportSnapshot_(vs, body);
+      }
+      case "listReportSnapshots": {
+        const vs = resolveViewSession_(session, body);
+        requirePermission_(vs, "Reports", "Can_View", vs.role);
+        return listReportSnapshots_(vs, body);
+      }
+      case "postOpeningBalances": {
+        const vs = resolveViewSession_(session, body);
+        requireRole_(vs, ["Admin"]);
+        requirePermission_(vs, "Financial Transactions", "Can_Create", vs.role);
+        return postOpeningBalances_(vs, body);
+      }
+      case "listAccountingVouchers": {
+        const vs = resolveViewSession_(session, body);
+        requirePermission_(vs, "Financial Transactions", "Can_View", vs.role);
+        return listAccountingVouchers_(vs, body);
+      }
+      case "createAccountingVoucher": {
+        const vs = resolveViewSession_(session, body);
+        requirePermission_(vs, "Financial Transactions", "Can_Create", vs.role);
+        return createAccountingVoucher_(vs, body);
+      }
+      case "approveAccountingVoucher": {
+        const vs = resolveViewSession_(session, body);
+        requirePermission_(vs, "Financial Transactions", "Can_Approve", vs.role);
+        return approveAccountingVoucher_(vs, body);
+      }
+      case "postAccountingVoucher": {
+        const vs = resolveViewSession_(session, body);
+        requirePermission_(vs, "Financial Transactions", "Can_Edit", vs.role);
+        return postAccountingVoucher_(vs, body);
+      }
+      case "cancelAccountingVoucher": {
+        const vs = resolveViewSession_(session, body);
+        requirePermission_(vs, "Financial Transactions", "Can_Delete", vs.role);
+        return cancelAccountingVoucher_(vs, body);
+      }
+      case "getAccountingBook": {
+        const vs = resolveViewSession_(session, body);
+        requirePermission_(vs, "Financial Transactions", "Can_View", vs.role);
+        return getAccountingBook_(vs, body);
+      }
       case "listPrivateFiles": return listPrivateFiles_(session, body);
-      case "configureAutomatedBackup": return configureAutomatedBackup_(session, body);
-      case "restoreSocietyBackup": return restoreSocietyBackup_(session, body);
-      case "listSocietyBackups": return listSocietyBackups_(session, body);
-      case "listRecoveryOperations": return listRecoveryOperations_(session, body);
+      case "configureAutomatedBackup": requireAdminActiveMode_(session, body); return configureAutomatedBackup_(session, body);
+      case "restoreSocietyBackup": requireAdminActiveMode_(session, body); return restoreSocietyBackup_(session, body);
+      case "listSocietyBackups": requireAdminActiveMode_(session, body); return listSocietyBackups_(session, body);
+      case "listRecoveryOperations": requireAdminActiveMode_(session, body); return listRecoveryOperations_(session, body);
       case "getMyProfile": {
         const rawProfile = publicUser_(getUserRow_(session));
         if (rawProfile.Mapping_Conflict && session.role !== "Resident") {
@@ -113,14 +168,14 @@ function doPost(e) {
         }
         return json_({status:"success",profile:rawProfile,society:liveSocietyPublic_(session)});
       }
-      case "updateSocietySettings": return updateSocietySettings_(session,body);
-      case "adminCreateUser": return adminCreateUser_(session,body);
-      case "adminListUsers": return adminListUsers_(session);
-      case "adminUpdateUser": return adminUpdateUser_(session,body);
-      case "adminSetUserStatus": return adminSetUserStatus_(session,body);
-      case "adminApproveUser": return adminApproveUser_(session,body);
-      case "adminRejectUser": return adminRejectUser_(session,body);
-      case "adminSetKycStatus": return adminSetKycStatus_(session,body);
+      case "updateSocietySettings": requireAdminActiveMode_(session, body); return updateSocietySettings_(session,body);
+      case "adminCreateUser": requireAdminActiveMode_(session, body); return adminCreateUser_(session,body);
+      case "adminListUsers": requireAdminActiveMode_(session, body); return adminListUsers_(session);
+      case "adminUpdateUser": requireAdminActiveMode_(session, body); return adminUpdateUser_(session,body);
+      case "adminSetUserStatus": requireAdminActiveMode_(session, body); return adminSetUserStatus_(session,body);
+      case "adminApproveUser": requireAdminActiveMode_(session, body); return adminApproveUser_(session,body);
+      case "adminRejectUser": requireAdminActiveMode_(session, body); return adminRejectUser_(session,body);
+      case "adminSetKycStatus": requireAdminActiveMode_(session, body); return adminSetKycStatus_(session,body);
       case "updateMyProfile": return updateMyProfile_(session,body);
       case "uploadKycDocument": return uploadKycDocument_(session,body);
       case "submitPayment": return submitPayment_(session,body);
@@ -141,7 +196,7 @@ function doPost(e) {
       case "cancelRecord": return cancelRecord_(session,body);
       case "uploadPrivateFile": return uploadPrivateFile_(session,body);
       case "getPrivateFile": return getPrivateFile_(session,body);
-      case "createSocietyBackup": return createSocietyBackup_(session,body);
+      case "createSocietyBackup": requireAdminActiveMode_(session, body); return createSocietyBackup_(session,body);
       case "translateNotice": return translateNotice_(session,body);
       default: return json_({status:"error",code:"UNSUPPORTED_ACTION",requestId,message:"Unsupported action"});
     }
@@ -171,8 +226,8 @@ function getModuleData_(session, body) {
   const key = String(body.module || "");
   const sheetName = MODULE_SHEETS[key];
   if (!sheetName) throw new Error("Unknown or unsupported module.");
-  const viewSession = residentViewSession_(session, body.viewAsResident);
-  authorizeModuleRead_(session, key, Boolean(body.viewAsResident));
+  const viewSession = resolveViewSession_(session, body);
+  authorizeModuleRead_(viewSession, key, viewSession.role);
   const page = Math.max(1, Math.floor(Number(body.page) || 1));
   const limit = Math.min(200, Math.max(1, Math.floor(Number(body.limit) || 50)));
   const ss = SpreadsheetApp.openById(session.databaseId);
@@ -195,6 +250,7 @@ function getModuleData_(session, body) {
     const last=sheet.getLastRow(),total=Math.max(0,last-1),start=(page-1)*limit+2;
     let data=(total&&start<=last)?sheetObjectsRange_(sheet,start,Math.min(limit,last-start+1)):[];
     if (key === "receipts") data = enrichReceiptCreatorNames_(ss, session.societyCode, data);
+    if (key === "invoices") data = enrichInvoiceUserNames_(ss, session.societyCode, data);
     return json_({status:"success",module:key,data,pagination:{page,limit,total,totalPages:Math.ceil(total/limit)}});
   }
   let records = viewSession.role==="Resident" ? residentModuleRecords_(viewSession,key,ss,sheet) : sheetObjects_(sheet);
@@ -227,16 +283,18 @@ function getModuleData_(session, body) {
   const start = (page - 1) * limit;
   let pageRows = records.slice(start,start+limit);
   if (key === "receipts") pageRows = enrichReceiptCreatorNames_(ss, session.societyCode, pageRows);
+  if (key === "invoices") pageRows = enrichInvoiceUserNames_(ss, session.societyCode, pageRows);
   return json_({status:"success",module:key,data:pageRows,pagination:{page,limit,total,totalPages:Math.ceil(total/limit)}});
 }
 
 
 function getModuleSchema_(session, body) {
+  const viewSession=resolveViewSession_(session,body);
   const key=String(body.module||""), cfg=CRUD_MODULES[key], sheetName=MODULE_SHEETS[key];
   if(!cfg||!sheetName) throw new Error("Module does not support generic maintenance.");
   const roles=cfg.roles||[];
-  if(roles.indexOf(session.role)<0) throw new Error("Permission denied.");
-  if(key==="rolePermissions")requireRole_(session,["Admin"]);else requirePermission_(session,PERMISSION_MODULE_MAP_[key]||key,"Can_View");
+  if(roles.indexOf(viewSession.role)<0) throw new Error("Permission denied.");
+  if(key==="rolePermissions")requireRole_(viewSession,["Admin"]);else requirePermission_(viewSession,PERMISSION_MODULE_MAP_[key]||key,"Can_View",viewSession.role);
   const sh=societySheet_(session,cfg.sheet).sh;
   if(key==="owners")ensureHeaders_(sh,["Owner_Status"]);
   const headers=headerMap_(sh);
@@ -914,7 +972,9 @@ function getYearEndClosingPreview_(session,body){
   return json_({status:"success",data:preview,generatedAt:new Date().toISOString(),source:"Fund Balance Register + Fund Inflow Register + Expense Register"});
 }
 function getFundBalanceSummary_(session,body){
-  requireRole_(session,["Admin","Accountant","Committee"]);
+  const viewSession=resolveViewSession_(session,body||{});
+  requirePermission_(viewSession,"Reports","Can_View",viewSession.role);
+  requireRole_(viewSession,["Admin","Accountant","Committee"]);
   const cache=CacheService.getScriptCache();
   const cacheKey="FUND_BAL_"+sha256_(String(session.societyCode||""));
   const cached=cache.get(cacheKey);
@@ -1065,9 +1125,10 @@ function openingBalanceAtDate_(ss, fromDate) {
 }
 
 function getReports_(session, body) {
-  requirePermission_(session,"Reports","Can_View");
+  const viewSession=resolveViewSession_(session,body||{});
+  requirePermission_(viewSession,"Reports","Can_View",viewSession.role);
   const type=String(body.reportType||"");
-  if(["Admin","Accountant","Committee"].indexOf(session.role)<0) throw new Error("Permission denied.");
+  if(["Admin","Accountant","Committee"].indexOf(viewSession.role)<0) throw new Error("Permission denied.");
   const ss = SpreadsheetApp.openById(session.databaseId);
   if(type==="outstanding") {
     const invoiceSheet = ss.getSheetByName("Invoice_Register") || ss.getSheetByName("Invoice Register");
@@ -1433,12 +1494,13 @@ function residentCanAccessLinkedFile_(session,registered){
 }
 
 function listPrivateFiles_(session, body) {
+  const viewSession=resolveViewSession_(session,body||{});
   const ss=SpreadsheetApp.openById(session.databaseId),sh=ss.getSheetByName("_File Registry");
   if(!sh)return json_({status:"success",data:[]});
   let rows=sheetObjects_(sh);
-  if(session.role==="Resident")rows=rows.filter(x=>residentCanAccessLinkedFile_(session,x)&&!["bank statement","expense voucher"].includes(String(x.Category||"").toLowerCase()));
-  if(session.role==="Committee")rows=rows.filter(x=>!["kyc","owner document","ownership document","bank statement"].includes(String(x.Category||"").toLowerCase()));
-  if(session.role==="Accountant")rows=rows.filter(x=>!["kyc","owner document","ownership document"].includes(String(x.Category||"").toLowerCase()));
+  if(viewSession.role==="Resident")rows=rows.filter(x=>residentCanAccessLinkedFile_(viewSession,x)&&!["bank statement","expense voucher"].includes(String(x.Category||"").toLowerCase()));
+  if(viewSession.role==="Committee")rows=rows.filter(x=>!["kyc","owner document","ownership document","bank statement"].includes(String(x.Category||"").toLowerCase()));
+  if(viewSession.role==="Accountant")rows=rows.filter(x=>!["kyc","owner document","ownership document"].includes(String(x.Category||"").toLowerCase()));
   if(body.category)rows=rows.filter(x=>String(x.Category)===String(body.category));
   return json_({status:"success",data:rows.slice(-Math.min(200,Math.max(1,Number(body.limit)||100))).reverse()});
 }
@@ -1511,8 +1573,9 @@ const RESIDENT_PERMISSION_ALIASES_ = {
 };
 function hasModuleReadPermission_(session, key, effectiveRole) {
   const role = effectiveRole || session.role;
+  const actualRole = session.actualRole || session.role;
   if (key === "rolePermissions") {
-    return role === "Admin" && rolePermission_(session, "Role Permission Management", "Can_View", "Admin");
+    return actualRole === "Admin" && rolePermission_(session, "Role Permission Management", "Can_View", "Admin");
   }
   if (key === "bankAccounts" && !["Admin", "Accountant"].includes(String(role))) {
     return false;
@@ -1556,16 +1619,16 @@ function hasModuleReadPermission_(session, key, effectiveRole) {
 }
 
 function getDashboardData_(session,body) {
-  const viewSession=residentViewSession_(session,body&&body.viewAsResident);
+  const viewSession=resolveViewSession_(session,body||{});
   const role = String(viewSession.role || "Resident");
   const ss = SpreadsheetApp.openById(session.databaseId);
-  if (role === "Resident") {
+  if (role === "Resident" && !viewSession.adminResidentPreview) {
     validateResidentOwnershipMapping_(viewSession, ss);
   }
   const bypassCache = Boolean(body && body.refresh);
   const cache=CacheService.getScriptCache();
   const cacheVer=dashboardCacheVersion_(session.societyCode);
-  const cacheKey="DASH_"+cacheVer+"_"+sha256_(String(session.societyCode)+"|"+role+"|"+String(viewSession.propertyId||"")+"|"+String(viewSession.ownershipId||"")+"|"+String(viewSession.ownerId||"")+"|"+Boolean(body&&body.viewAsResident));
+  const cacheKey="DASH_"+cacheVer+"_"+sha256_(String(session.societyCode)+"|"+role+"|"+String(viewSession.propertyId||"")+"|"+String(viewSession.ownershipId||"")+"|"+String(viewSession.ownerId||"")+"|"+Boolean(viewSession.isPreview));
   if(!bypassCache){
     const cached=cache.get(cacheKey);
     if(cached){try{return json_(JSON.parse(cached));}catch(e){cache.remove(cacheKey);}}
@@ -1579,12 +1642,12 @@ function getDashboardData_(session,body) {
   const recentLimits={activityRequests:250,notices:150,gallery:30,galleryPhotos:200,preventiveMaintenance:250};
   const data = {};
   keys=keys.filter(function(key){
-    const granted=hasModuleReadPermission_(session,key,role);
+    const granted=hasModuleReadPermission_(viewSession,key,role);
     if(!granted) console.warn("ABAS_PERMISSION_AUDIT",JSON.stringify({role:role,module:key,permission:"Can_View",result:"DENIED",reason:"Role permission not granted",societyCode:session.societyCode||""}));
     return granted;
   });
   keys.forEach(function(key) {
-    authorizeModuleRead_(session, key, Boolean(body&&body.viewAsResident));
+    authorizeModuleRead_(viewSession, key, role);
     const sheetName = MODULE_SHEETS[key];
     const aliases = key === "invoices" ? ["Invoice_Register","Invoice Register"] : key === "galleryPhotos" ? ["Gallery_Photos","Gallery Photos"] : [sheetName];
     let sh = null;
@@ -1601,6 +1664,7 @@ function getDashboardData_(session,body) {
       rows=recentLimits[key]?sheetObjectsTail_(sh,recentLimits[key]):sheetObjects_(sh);
     }
     if (key === "receipts") rows = enrichReceiptCreatorNames_(ss, session.societyCode, rows);
+    if (key === "invoices") rows = enrichInvoiceUserNames_(ss, session.societyCode, rows);
     data[key] = rows;
   });
   const payload={status:"success",data:data,generatedAt:new Date().toISOString(),source:"live-google-sheets",cache:"20-second role-scoped"};
@@ -1610,26 +1674,26 @@ function getDashboardData_(session,body) {
 }
 
 function getDashboardSummary_(session, body) {
-  const viewSession = residentViewSession_(session, body && body.viewAsResident);
+  const viewSession = resolveViewSession_(session, body || {});
   const ss = SpreadsheetApp.openById(viewSession.databaseId);
-  if (viewSession.role === "Resident") {
+  if (viewSession.role === "Resident" && !viewSession.adminResidentPreview) {
     validateResidentOwnershipMapping_(viewSession, ss);
   }
   const cache=CacheService.getScriptCache();
   const cacheVer=dashboardCacheVersion_(viewSession.societyCode);
-  const cacheKey="DASH_SUM_"+cacheVer+"_"+sha256_(String(viewSession.societyCode)+"|"+String(viewSession.role||"")+"|"+String(viewSession.propertyId||"")+"|"+String(viewSession.ownershipId||""));
+  const cacheKey="DASH_SUM_"+cacheVer+"_"+sha256_(String(viewSession.societyCode)+"|"+String(viewSession.role||"")+"|"+String(viewSession.propertyId||"")+"|"+String(viewSession.ownershipId||"")+"|"+Boolean(viewSession.isPreview));
   if(!(body&&body.refresh)){
     const cached=cache.get(cacheKey);
     if(cached){try{return json_(JSON.parse(cached));}catch(e){cache.remove(cacheKey);}}
   }
   const read = name => {const aliases={"Invoice_Register":["Invoice_Register","Invoice Register"]};const list=aliases[name]||[name];for(let i=0;i<list.length;i++){const sh=ss.getSheetByName(list[i]);if(sh)return sheetObjects_(sh);}return [];};
-  const properties = hasModuleReadPermission_(session,"properties",viewSession.role)?(viewSession.role==="Resident"?residentModuleRecords_(viewSession,"properties",ss,ss.getSheetByName("Property Master")):read("Property Master")):[];
+  const properties = hasModuleReadPermission_(viewSession,"properties",viewSession.role)?(viewSession.role==="Resident"?residentModuleRecords_(viewSession,"properties",ss,ss.getSheetByName("Property Master")):read("Property Master")):[];
   const invoiceSheet=ss.getSheetByName("Invoice_Register")||ss.getSheetByName("Invoice Register");
-  const invoices = hasModuleReadPermission_(session,"invoices",viewSession.role)?(viewSession.role==="Resident"?residentModuleRecords_(viewSession,"invoices",ss,invoiceSheet):read("Invoice_Register")):[];
+  const invoices = hasModuleReadPermission_(viewSession,"invoices",viewSession.role)?(viewSession.role==="Resident"?residentModuleRecords_(viewSession,"invoices",ss,invoiceSheet):read("Invoice_Register")):[];
   const receiptSheet=ss.getSheetByName("Fund Inflow Register"),requestSheet=ss.getSheetByName("Activity Request Register");
-  const receipts = hasModuleReadPermission_(session,"receipts",viewSession.role)?(viewSession.role==="Resident"?residentModuleRecords_(viewSession,"receipts",ss,receiptSheet):read("Fund Inflow Register")):[];
-  const requests = hasModuleReadPermission_(session,"activityRequests",viewSession.role)?(viewSession.role==="Resident"?residentModuleRecords_(viewSession,"activityRequests",ss,requestSheet):read("Activity Request Register")):[];
-  const billWiseRows = hasModuleReadPermission_(session,"billWiseDetails",viewSession.role)?(viewSession.role==="Resident"?residentModuleRecords_(viewSession,"billWiseDetails",ss,ss.getSheetByName("Bill Wise Details")):read("Bill Wise Details")):[];
+  const receipts = hasModuleReadPermission_(viewSession,"receipts",viewSession.role)?(viewSession.role==="Resident"?residentModuleRecords_(viewSession,"receipts",ss,receiptSheet):read("Fund Inflow Register")):[];
+  const requests = hasModuleReadPermission_(viewSession,"activityRequests",viewSession.role)?(viewSession.role==="Resident"?residentModuleRecords_(viewSession,"activityRequests",ss,requestSheet):read("Activity Request Register")):[];
+  const billWiseRows = hasModuleReadPermission_(viewSession,"billWiseDetails",viewSession.role)?(viewSession.role==="Resident"?residentModuleRecords_(viewSession,"billWiseDetails",ss,ss.getSheetByName("Bill Wise Details")):read("Bill Wise Details")):[];
   const paid = receipts.filter(r => String(r.Receipt_Status || r.Status || "").trim().toLowerCase() === "confirmed");
   const outstanding = invoiceDueDetails_(invoices, receipts, billWiseRows).reduce((sum,item) => sum + (item.excluded ? 0 : item.due), 0);
   const payload={status:"success",society:liveSocietyPublic_(viewSession),summary:{totalProperties:properties.length,occupiedProperties:properties.filter(r=>String(r.Occupancy_Status||"").trim().toLowerCase()!=="vacant").length,totalInvoices:invoices.length,confirmedReceipts:paid.length,confirmedCollection:fundMoney_(paid.reduce((s,r)=>s+Math.max(0,fundMoney_(r.Received_Amount)),0)),outstandingMaintenance:fundMoney_(outstanding),pendingRequests:requests.filter(r=>String(r.Request_Status||"").trim().toLowerCase()==="pending").length,recentActivity:requests.slice(-5).reverse()}};
@@ -1680,7 +1744,7 @@ function seedRolePermissionDefaults_(sh){
 
 function getMyPermissions_(session){
   const sessionRole=normalizeRole_(session.role)||String(session.role||"").trim();
-  const rows=rolePermissionRows_(session),roles=sessionRole==="Admin"?["Admin"]:sessionRole==="Resident"?["Resident"]:[sessionRole,"Resident"];
+  const rows=rolePermissionRows_(session),roles=sessionRole==="Admin"?["Admin","Accountant","Committee","Resident"]:sessionRole==="Resident"?["Resident"]:[sessionRole,"Resident"];
   const data=rows.filter(r=>roles.includes(normalizeRole_(r.Role)||String(r.Role||"").trim()))
     .map(r=>Object.assign({},r,{Role:normalizeRole_(r.Role)||String(r.Role||"").trim()}));
   return json_({status:"success",data,role:sessionRole});
@@ -1728,6 +1792,97 @@ function rolePermission_(session,moduleName,action,effectiveRole){
 function requirePermission_(session,moduleName,action,effectiveRole){
   if(!rolePermission_(session,moduleName,action,effectiveRole))throw new Error("Permission denied by Role_Permission configuration.");
 }
+function requireAdminActiveMode_(session,body){
+  requireRole_(session,["Admin"]);
+  const rawPreview=body&&body.previewRole?(normalizeRole_(body.previewRole)||String(body.previewRole).trim()):"";
+  if((rawPreview&&rawPreview!=="Admin")||(body&&body.viewAsResident))throw new Error("Switch back to Admin view to perform Admin-only actions.");
+}
+function resolveViewSession_(session,body){
+  const actualRole=normalizeRole_(session.role)||String(session.role||"").trim();
+  const rawPreview=body&&body.previewRole?(normalizeRole_(body.previewRole)||String(body.previewRole).trim()):"";
+  const viewAsResident=Boolean(body&&body.viewAsResident);
+  if(rawPreview&&!["Admin","Accountant","Committee","Resident"].includes(rawPreview)){
+    throw new Error("Unsupported preview role.");
+  }
+  let targetRole=actualRole;
+  if(rawPreview){
+    if(actualRole==="Admin"){
+      targetRole=rawPreview;
+    }else if(rawPreview===actualRole&&!viewAsResident){
+      targetRole=actualRole;
+    }else if((rawPreview==="Resident"||viewAsResident)&&["Committee","Accountant"].includes(actualRole)){
+      targetRole="Resident";
+    }else{
+      throw new Error("Role preview is restricted to Admin accounts.");
+    }
+  }else if(viewAsResident){
+    targetRole="Resident";
+  }
+
+  if(targetRole===actualRole&&!(viewAsResident&&["Committee","Accountant"].includes(actualRole))){
+    return Object.assign({},session,{role:actualRole,actualRole:actualRole,isPreview:false});
+  }
+
+  if(actualRole==="Admin"){
+    if(session.mappingConflict){
+      throw new Error("User mapping conflict detected between Central and Society records. Contact your Society Admin.");
+    }
+    if(targetRole==="Accountant"||targetRole==="Committee"){
+      return Object.assign({},session,{role:targetRole,actualRole:"Admin",isPreview:true});
+    }
+    if(targetRole==="Resident"){
+      const requestedPropId=cleanText_(body&&body.previewPropertyId,80);
+      const requestedOwnId=cleanText_(body&&body.previewOwnershipId,80);
+      const ss=SpreadsheetApp.openById(session.databaseId);
+      const propSheet=ss.getSheetByName("Property Master");
+      const ownSheet=ss.getSheetByName("Ownership History");
+      const propRows=propSheet?sheetObjects_(propSheet):[];
+      const ownRows=ownSheet?sheetObjects_(ownSheet):[];
+      const norm=v=>String(v==null?"":v).trim().toUpperCase();
+      const currentOwns=ownRows.filter(x=>{
+        const st=norm(rowField_(x,["Ownership_Status","Ownership Status"]));
+        return st==="CURRENT"||st==="ACTIVE";
+      });
+      let propertyId="";
+      if(requestedPropId){
+        const matchedProp=propRows.find(p=>norm(rowField_(p,["PropertyID","Property_ID","Property ID"]))===norm(requestedPropId));
+        if(!matchedProp)throw new Error("Selected preview property was not found.");
+        propertyId=String(rowField_(matchedProp,["PropertyID","Property_ID","Property ID"])||"").trim();
+      }else if(String(session.propertyId||"").trim()){
+        propertyId=String(session.propertyId||"").trim();
+      }else{
+        const activeProps=propRows.filter(p=>String(p.Property_Status||"Active").trim().toLowerCase()==="active");
+        const pool=activeProps.length?activeProps:propRows;
+        const propWithOwn=pool.find(p=>currentOwns.some(o=>norm(rowField_(o,["PropertyID","Property_ID","Property ID"]))===norm(rowField_(p,["PropertyID","Property_ID","Property ID"]))));
+        const chosen=propWithOwn||pool[0]||null;
+        propertyId=chosen?String(rowField_(chosen,["PropertyID","Property_ID","Property ID"])||"").trim():"";
+      }
+      const propOwns=propertyId?currentOwns.filter(o=>norm(rowField_(o,["PropertyID","Property_ID","Property ID"]))===norm(propertyId)):[];
+      let matchedOwn=null;
+      if(requestedOwnId){
+        matchedOwn=propOwns.find(o=>norm(rowField_(o,["Ownership_ID","OwnershipID","Ownership ID"]))===norm(requestedOwnId))||null;
+      }else if(String(session.ownershipId||"").trim()){
+        matchedOwn=propOwns.find(o=>norm(rowField_(o,["Ownership_ID","OwnershipID","Ownership ID"]))===norm(session.ownershipId))||propOwns[0]||null;
+      }else{
+        matchedOwn=propOwns[0]||null;
+      }
+      const ownershipId=matchedOwn?String(rowField_(matchedOwn,["Ownership_ID","OwnershipID","Ownership ID"])||"").trim():"";
+      const ownerId=matchedOwn?String(rowField_(matchedOwn,["OwnerID","Owner_ID","Owner ID"])||"").trim():"";
+      return Object.assign({},session,{
+        role:"Resident",
+        actualRole:"Admin",
+        isPreview:true,
+        adminResidentPreview:true,
+        propertyId:propertyId,
+        ownershipId:ownershipId,
+        ownerId:ownerId
+      });
+    }
+  }
+
+  const resSess=residentViewSession_(session,true);
+  return Object.assign({},resSess,{actualRole:actualRole,isPreview:true});
+}
 function residentViewSession_(session,viewAsResident){
   if(!viewAsResident)return session;
   if(!["Committee","Accountant"].includes(session.role))throw new Error("Resident preview is available only to Committee and Accountant accounts.");
@@ -1747,14 +1902,15 @@ function residentViewSession_(session,viewAsResident){
   if(!current)throw new Error("Your linked Ownership_ID is not current for the assigned property.");
   return Object.assign({},session,{role:"Resident",ownerId:String(current.OwnerID||session.ownerId||""),ownershipId:effectiveOwnershipId});
 }
-function authorizeModuleRead_(session,key,viewAsResident){
+function authorizeModuleRead_(session,key,viewAsResidentOrRole){
+  const actualRole=session.actualRole||session.role;
   if(key==="rolePermissions"){
-    requireRole_(session,["Admin"]);
-    requirePermission_(session,"Role Permission Management","Can_View");
+    if(actualRole!=="Admin")throw new Error("Permission denied.");
+    requirePermission_(session,"Role Permission Management","Can_View","Admin");
     return;
   }
   const moduleName=PERMISSION_MODULE_MAP_[key];if(!moduleName)throw new Error("Permission denied.");
-  const effectiveRole=viewAsResident?"Resident":session.role;
+  const effectiveRole=typeof viewAsResidentOrRole==="string"&&viewAsResidentOrRole?viewAsResidentOrRole:(viewAsResidentOrRole?"Resident":session.role);
   if(key==="bankAccounts"&&!["Admin","Accountant"].includes(String(effectiveRole)))throw new Error("Bank account details are restricted.");
   if(hasModuleReadPermission_(session,key,effectiveRole))return;
   requirePermission_(session,moduleName,"Can_View",effectiveRole);
@@ -1867,19 +2023,34 @@ function residentScopedBillAllocations_(ss, propertyId, currentIds, allBillRows)
 function residentModuleRecords_(session,key,ss,sheet){
   const norm=v=>String(v==null?"":v).trim().toUpperCase();
   const propertyId=String(session.propertyId||"").trim(),ownershipId=String(session.ownershipId||"").trim();
-  const currentRows=validateResidentOwnershipMapping_(session,ss);
+  let currentRows=[];
+  if(session&&session.adminResidentPreview){
+    if(propertyId&&ownershipId){
+      const ownershipSheet=ss&&ss.getSheetByName("Ownership History");
+      if(ownershipSheet){
+        currentRows=findRowsByHeaderValue_(ownershipSheet,"PropertyID",propertyId).filter(r=>{
+          const st=norm(rowField_(r,["Ownership_Status","Ownership Status"]));
+          const rOwn=norm(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"]));
+          return (st==="CURRENT"||st==="ACTIVE")&&rOwn===norm(ownershipId);
+        });
+      }
+    }
+  }else{
+    currentRows=validateResidentOwnershipMapping_(session,ss);
+  }
   if(!sheet)return [];
   const currentIds=Array.from(new Set(currentRows.map(r=>String(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"])||"").trim()).filter(Boolean)));
   const currentOwnerIds=Array.from(new Set(currentRows.map(r=>String(rowField_(r,["OwnerID","Owner_ID","Owner ID"])||"").trim()).filter(Boolean)));
   if (key === "billWiseDetails") {
-    return residentScopedBillAllocations_(ss, propertyId, currentIds, sheetObjects_(sheet));
+    return currentIds.length ? residentScopedBillAllocations_(ss, propertyId, currentIds, sheetObjects_(sheet)) : [];
   }
   if(["properties","propertyUtilityDetails","invoices","receipts","ownershipHistory","tenants","activityRequests"].includes(key)){
+    if(!propertyId)return [];
     let rows=findRowsByHeaderValue_(sheet,"PropertyID",propertyId);
     if(key==="ownershipHistory")return rows.filter(r=>{const st=norm(rowField_(r,["Ownership_Status","Ownership Status"]));const rOwn=norm(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"]));return (st==="CURRENT"||st==="ACTIVE")&&currentIds.some(id=>norm(id)===rOwn);});
     if(key==="tenants")return rows.filter(r=>String(r.Status||"").trim().toLowerCase()==="active");
-    if(key==="activityRequests")return rows.filter(r=>{const rOwn=norm(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"]));const rReq=norm(rowField_(r,["Requested_By","Requested By"]));return (!rOwn||currentIds.some(id=>norm(id)===rOwn))||(rReq===norm(session.userId));});
-    if(["invoices","receipts"].includes(key))return rows.filter(r=>{const rOwn=norm(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"]));return currentIds.some(id=>norm(id)===rOwn);});
+    if(key==="activityRequests")return rows.filter(r=>{const rOwn=norm(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"]));const rReq=norm(rowField_(r,["Requested_By","Requested By"]));return (!rOwn||currentIds.some(id=>norm(id)===rOwn))||(!session.adminResidentPreview&&rReq===norm(session.userId));});
+    if(["invoices","receipts"].includes(key))return currentIds.length?rows.filter(r=>{const rOwn=norm(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"]));return currentIds.some(id=>norm(id)===rOwn);}):[];
     return rows;
   }
   if(key==="owners")return currentOwnerIds.flatMap(id=>findRowsByHeaderValue_(sheet,"OwnerID",id));
@@ -1903,7 +2074,21 @@ function scopeRecords_(session,key,records,ss) {
   if (session.role !== "Resident") return records;
   const norm = v => String(v == null ? "" : v).trim().toUpperCase();
   const propertyId = String(session.propertyId || "").trim();
-  const currentOwnerships = validateResidentOwnershipMapping_(session, ss);
+  let currentOwnerships = [];
+  if (session && session.adminResidentPreview) {
+    if (propertyId && session.ownershipId) {
+      const ownershipSheet = ss && ss.getSheetByName("Ownership History");
+      if (ownershipSheet) {
+        currentOwnerships = findRowsByHeaderValue_(ownershipSheet, "PropertyID", propertyId).filter(r => {
+          const st = norm(rowField_(r, ["Ownership_Status", "Ownership Status"]));
+          const rOwn = norm(rowField_(r, ["Ownership_ID", "OwnershipID", "Ownership ID"]));
+          return (st === "CURRENT" || st === "ACTIVE") && rOwn === norm(session.ownershipId);
+        });
+      }
+    }
+  } else {
+    currentOwnerships = validateResidentOwnershipMapping_(session, ss);
+  }
   const currentOwnershipIds = currentOwnerships.map(r=>norm(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"])));
   if (["properties","propertyUtilityDetails"].includes(key)) return records.filter(r=>norm(rowField_(r,["PropertyID","Property_ID","Property ID"]))===norm(propertyId));
   if (key === "billWiseDetails") return residentScopedBillAllocations_(ss, propertyId, currentOwnershipIds, records);
@@ -2769,7 +2954,55 @@ function writeOperation_(sh,key,action,recordId,status,result){
   if(existing){sh.getRange(existing.row,2,1,5).setValues([[action,recordId,status,payload,new Date()]]);}
   else {const row=sh.getLastRow()+1;sh.getRange(row,1,1,6).setValues([[key,action,recordId,status,payload,new Date()]]);}
 }
-function nextReceiptNumber_(sh){const headers=headerMap_(sh),col=headers.indexOf("Receipt_Number");if(col<0)throw new Error("Fund Inflow Register is missing Receipt_Number column.");const prefix="RCT-"+new Date().getFullYear()+"-";let max=0;if(sh.getLastRow()>1){const vals=sh.getRange(2,col+1,sh.getLastRow()-1,1).getDisplayValues();vals.forEach(r=>{const v=String(r[0]||"");if(v.indexOf(prefix)===0){const n=parseInt(v.slice(prefix.length),10);if(Number.isFinite(n))max=Math.max(max,n);}});}return prefix+String(max+1).padStart(6,"0");}
+function receiptFyCode_(dateValue){
+  const fallback=fundTodayKey_();
+  const parsed=dateValue?fundDateKey_(dateValue):"";
+  const key=/^\d{4}-\d{2}-\d{2}$/.test(parsed)?parsed:fallback;
+  const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
+  let year,month;
+  if(m){year=Number(m[1]);month=Number(m[2]);}
+  else{const now=new Date();year=now.getFullYear();month=now.getMonth()+1;}
+  if(!isFinite(year)||!isFinite(month)||month<1||month>12){const now=new Date();year=now.getFullYear();month=now.getMonth()+1;}
+  const fyStart=month>=4?year:year-1;
+  const fyEnd=fyStart+1;
+  return String(fyStart)+"-"+String(((fyEnd%100)+100)%100).padStart(2,"0");
+}
+function nextReceiptNumber_(sh, receiptDate){
+  const headers=headerMap_(sh),col=headers.indexOf("Receipt_Number");
+  if(col<0)throw new Error("Fund Inflow Register is missing Receipt_Number column.");
+  const fyCode=receiptFyCode_(receiptDate);
+  const prefix="RCT-"+fyCode+"-";
+  const dateCol=headers.indexOf("Date_Of_Received");
+  const createdCol=headers.indexOf("Created_At");
+  const fyStartYear=fyCode.slice(0,4);
+  let max=0;
+  if(sh.getLastRow()>1){
+    const lastCol=Math.max(col,dateCol,createdCol)+1;
+    const vals=sh.getRange(2,1,sh.getLastRow()-1,lastCol).getDisplayValues();
+    vals.forEach(r=>{
+      const v=String(r[col]||"").trim();
+      if(!v)return;
+      if(v.indexOf(prefix)===0){
+        const suffix=v.slice(prefix.length).trim();
+        if(/^\d+$/.test(suffix)){
+          const n=parseInt(suffix,10);
+          if(Number.isFinite(n))max=Math.max(max,n);
+        }
+        return;
+      }
+      const legacyMatch=/^RCT-(\d{4})-(\d+)$/.exec(v);
+      if(legacyMatch){
+        const rowDateRaw=(dateCol>=0?r[dateCol]:"")||(createdCol>=0?r[createdCol]:"");
+        const rowFy=rowDateRaw?receiptFyCode_(rowDateRaw):(legacyMatch[1]===fyStartYear?fyCode:"");
+        if(rowFy===fyCode){
+          const n=parseInt(legacyMatch[2],10);
+          if(Number.isFinite(n))max=Math.max(max,n);
+        }
+      }
+    });
+  }
+  return prefix+String(max+1).padStart(6,"0");
+}
 function rowById_(sh,idHeader,id){const h=headerMap_(sh),c=h.indexOf(idHeader);if(c<0)throw new Error("Missing key column: "+idHeader);const last=sh.getLastRow();if(last<2)return null;const vals=sh.getRange(2,c+1,last-1,1).getDisplayValues();for(let i=0;i<vals.length;i++)if(String(vals[i][0])===String(id))return {row:i+2,headers:h,values:sh.getRange(i+2,1,1,h.length).getValues()[0]};return null;}
 function objectFromRow_(headers,values){const o={};headers.forEach((h,i)=>{if(h)o[h]=values[i] instanceof Date?values[i].toISOString():values[i];});return o;}
 function assertPropertyAccess_(session,propertyId){
@@ -2788,7 +3021,20 @@ function assertOwnership_(session,propertyId,ownershipId,ownerId){
 function appendByHeaders_(sh,obj){const h=headerMap_(sh);const row=h.map(k=>Object.prototype.hasOwnProperty.call(obj,k)?obj[k]:"");sh.getRange(sh.getLastRow()+1,1,1,h.length).setValues([row]);}
 function updateByHeaders_(sh,row,obj,immutable){const h=headerMap_(sh),old=sh.getRange(row,1,1,h.length).getValues()[0];const blocked=(immutable||[]);const next=old.slice();h.forEach((key,i)=>{if(Object.prototype.hasOwnProperty.call(obj,key)&&blocked.indexOf(key)<0)next[i]=obj[key];});sh.getRange(row,1,1,h.length).setValues([next]);}
 function actionMapForModuleWrite_(action){return ({create:"Can_Create",update:"Can_Edit",cancel:"Can_Delete"})[action]||"Can_View";}
-function requireModuleWrite_(session,mod,action,body){const cfg=CRUD_MODULES[mod];if(!cfg)throw new Error("Unsupported module.");if(mod==="rolePermissions"){requireRole_(session,["Admin"]);requirePermission_(session,"Role Permission Management",actionMapForModuleWrite_(action));return cfg;}if(mod==="activityRequests"&&body&&body.viewAsResident){if(!["Committee","Accountant"].includes(session.role)||!session.propertyId||!session.ownershipId)throw new Error("Resident preview requires a linked PropertyID and Ownership_ID.");requirePermission_(session,"Activity Requests",action==="create"?"Can_Create":"Can_Edit","Resident");return cfg;}if(mod==="ownershipHistory"&&action==="update"&&(session.role==="Resident"||(body&&body.viewAsResident))){const effRole=(body&&body.viewAsResident)?(["Committee","Accountant"].includes(session.role)?"Resident":""):"Resident";if(!effRole)throw new Error("Permission denied.");if(!hasModuleReadPermission_(session,"ownershipHistory","Resident"))throw new Error("Permission denied by Role_Permission configuration.");return cfg;}if(cfg.roles.indexOf(session.role)<0)throw new Error("Permission denied.");if(mod==="bankAccounts"&&session.role==="Committee")throw new Error("Bank account details are restricted.");const permissionModule=PERMISSION_MODULE_MAP_[mod]||mod;const actionMap={create:"Can_Create",update:mod==="activityRequests"&&body&&Object.prototype.hasOwnProperty.call(body.record||{},"Request_Status")?"Can_Approve":"Can_Edit",cancel:"Can_Delete"};requirePermission_(session,permissionModule,actionMap[action]||"Can_View");return cfg;}
+function requireModuleWrite_(session,mod,action,body){
+  const viewSession=resolveViewSession_(session,body);
+  const cfg=CRUD_MODULES[mod];if(!cfg)throw new Error("Unsupported module.");
+  if(viewSession.adminResidentPreview)throw new Error("Resident Preview Mode is read-only for Admin. Switch back to Admin view to perform actions.");
+  if(mod==="rolePermissions"){requireRole_(viewSession,["Admin"]);requirePermission_(viewSession,"Role Permission Management",actionMapForModuleWrite_(action),"Admin");return cfg;}
+  if(mod==="activityRequests"&&body&&body.viewAsResident){if(!["Committee","Accountant"].includes(session.role)||!session.propertyId||!session.ownershipId)throw new Error("Resident preview requires a linked PropertyID and Ownership_ID.");requirePermission_(session,"Activity Requests",action==="create"?"Can_Create":"Can_Edit","Resident");return cfg;}
+  if(mod==="ownershipHistory"&&action==="update"&&(viewSession.role==="Resident"||(body&&body.viewAsResident))){const effRole=(body&&body.viewAsResident)?(["Committee","Accountant"].includes(session.role)?"Resident":""):"Resident";if(!effRole)throw new Error("Permission denied.");if(!hasModuleReadPermission_(viewSession,"ownershipHistory","Resident"))throw new Error("Permission denied by Role_Permission configuration.");return cfg;}
+  if(cfg.roles.indexOf(viewSession.role)<0)throw new Error("Permission denied.");
+  if(mod==="bankAccounts"&&viewSession.role==="Committee")throw new Error("Bank account details are restricted.");
+  const permissionModule=PERMISSION_MODULE_MAP_[mod]||mod;
+  const actionMap={create:"Can_Create",update:mod==="activityRequests"&&body&&Object.prototype.hasOwnProperty.call(body.record||{},"Request_Status")?"Can_Approve":"Can_Edit",cancel:"Can_Delete"};
+  requirePermission_(viewSession,permissionModule,actionMap[action]||"Can_View",viewSession.role);
+  return cfg;
+}
 function deleteRolePermission_(session,body){
   requireRole_(session,["Admin"]);requirePermission_(session,"Role Permission Management","Can_Delete");const permissionId=cleanText_(body.permissionId,100);if(!permissionId)throw new Error("Permission_ID is required.");
   const ss=SpreadsheetApp.openById(session.databaseId),sh=ensureRolePermissionSheet_(ss),found=rowById_(sh,"Permission_ID",permissionId);if(!found)throw new Error("Permission record not found.");
@@ -2910,21 +3156,23 @@ function createRecord_(session,body){
   return json_({status:"success",data:result});
 }
 function updateRecord_(session,body){
+  const viewSession=resolveViewSession_(session,body);
   const mod=String(body.module||""),cfg=requireModuleWrite_(session,mod,"update",body);if(mod==="activityRequests"&&body.viewAsResident){if(!["Committee","Accountant"].includes(session.role)||!session.propertyId)throw new Error("Resident preview request update requires your linked property.");requirePermission_(session,"Activity Requests","Can_Edit","Resident");}const id=requireOperationId_(body);const lock=LockService.getScriptLock();lock.waitLock(15000);
   try{const {ss,sh}=societySheet_(session,cfg.sheet);const ledger=operationLedger_(ss);const prior=findOperation_(ledger,id);if(prior&&prior.status==="DONE")return json_({status:"success",duplicate:true,data:JSON.parse(prior.result)});
     if(prior)throw new Error("A previous update is incomplete; reconcile it before retrying.");
-    const recordId=cleanText_(body.recordId,100),found=rowById_(sh,cfg.id,recordId);if(!found)throw new Error("Record not found.");const current=objectFromRow_(found.headers,found.values);if(cfg.resident){if(body.viewAsResident)assertPropertyAccess_(Object.assign({},session,{role:"Resident"}),current.PropertyID);else assertPropertyAccess_(session,current.PropertyID);if((session.role==="Resident"||body.viewAsResident)&&String(current.Requested_By)!==String(session.userId))throw new Error("You may update only your own activity request.");}
-    const isResidentOwnershipEdit=mod==="ownershipHistory"&&(session.role==="Resident"||Boolean(body&&body.viewAsResident));
-    if(isResidentOwnershipEdit){const resSession=body&&body.viewAsResident?residentViewSession_(session,true):session;validateResidentOwnershipMapping_(resSession,ss);const norm=v=>String(v==null?"":v).trim().toUpperCase();if(norm(recordId)!==norm(resSession.ownershipId)||norm(current.PropertyID)!==norm(resSession.propertyId)||!["CURRENT","ACTIVE"].includes(norm(current.Ownership_Status)))throw new Error("You may edit Ownership Title & Municipal Records only for your own active ownership record.");}
-    const changes=safeRecord_(body.record,found.headers);if(mod==="activityRequests"&&Object.prototype.hasOwnProperty.call(changes,"Request_Status")&&!body.viewAsResident)requirePermission_(session,"Activity Requests","Can_Approve");if(mod==="rolePermissions"){delete changes.Role;delete changes.Module_Name;validateRolePermissionRecord_(Object.assign({},current,changes),sh,recordId);if(String(current.Role)==="Admin"&&String(current.Module_Name)==="Role Permission Management"&&changes.Can_View===false)throw new Error("Admin permission-management access cannot be disabled here.");}if(mod==="bankAccounts")delete changes.Opening_Balance;if(mod==="ownershipHistory"&&!isResidentOwnershipEdit&&(Object.prototype.hasOwnProperty.call(body.record||{},"Ownership_Status")||Object.prototype.hasOwnProperty.call(body.record||{},"Ownership_End_Date")))throw new Error("Use End Ownership to close an ownership period; ownership history status/date cannot be edited directly.");
+    const recordId=cleanText_(body.recordId,100),found=rowById_(sh,cfg.id,recordId);if(!found)throw new Error("Record not found.");const current=objectFromRow_(found.headers,found.values);if(cfg.resident){if(body.viewAsResident)assertPropertyAccess_(Object.assign({},session,{role:"Resident"}),current.PropertyID);else assertPropertyAccess_(viewSession,current.PropertyID);if((viewSession.role==="Resident"||body.viewAsResident)&&String(current.Requested_By)!==String(session.userId))throw new Error("You may update only your own activity request.");}
+    const isResidentOwnershipEdit=mod==="ownershipHistory"&&(viewSession.role==="Resident"||Boolean(body&&body.viewAsResident));
+    if(isResidentOwnershipEdit){const resSession=body&&body.viewAsResident?residentViewSession_(session,true):viewSession;validateResidentOwnershipMapping_(resSession,ss);const norm=v=>String(v==null?"":v).trim().toUpperCase();if(norm(recordId)!==norm(resSession.ownershipId)||norm(current.PropertyID)!==norm(resSession.propertyId)||!["CURRENT","ACTIVE"].includes(norm(current.Ownership_Status)))throw new Error("You may edit Ownership Title & Municipal Records only for your own active ownership record.");}
+    const changes=safeRecord_(body.record,found.headers);if(mod==="activityRequests"&&Object.prototype.hasOwnProperty.call(changes,"Request_Status")&&!body.viewAsResident)requirePermission_(viewSession,"Activity Requests","Can_Approve",viewSession.role);if(mod==="rolePermissions"){delete changes.Role;delete changes.Module_Name;validateRolePermissionRecord_(Object.assign({},current,changes),sh,recordId);if(String(current.Role)==="Admin"&&String(current.Module_Name)==="Role Permission Management"&&changes.Can_View===false)throw new Error("Admin permission-management access cannot be disabled here.");}if(mod==="bankAccounts")delete changes.Opening_Balance;if(mod==="ownershipHistory"&&!isResidentOwnershipEdit&&(Object.prototype.hasOwnProperty.call(body.record||{},"Ownership_Status")||Object.prototype.hasOwnProperty.call(body.record||{},"Ownership_End_Date")))throw new Error("Use End Ownership to close an ownership period; ownership history status/date cannot be edited directly.");
     if(isResidentOwnershipEdit){const allowedOwnFields=["Ownership_Type","Deed_No","Municipality_Assessee_No","Municipality_Holding_No","Khatian","JL_No","Remarks"];Object.keys(changes).forEach(k=>{if(allowedOwnFields.indexOf(k)<0)delete changes[k];});if(Object.prototype.hasOwnProperty.call(changes,"Ownership_Type")){const oType=cleanText_(changes.Ownership_Type,40);if(oType&&["Sole","Joint","Inherited","Purchased"].indexOf(oType)<0)throw new Error("Invalid Ownership Type.");changes.Ownership_Type=oType;}["Deed_No","Municipality_Assessee_No","Municipality_Holding_No","Khatian","JL_No"].forEach(k=>{if(Object.prototype.hasOwnProperty.call(changes,k))changes[k]=cleanText_(changes[k],100);});if(Object.prototype.hasOwnProperty.call(changes,"Remarks"))changes.Remarks=cleanText_(changes.Remarks,300);if(!Object.keys(changes).length)throw new Error("No valid Ownership Title or Municipal Record fields were provided.");}
-    validateMasterRecord_(session,mod,Object.assign({},current,changes),recordId);if(cfg.resident&&(session.role==="Resident"||body.viewAsResident)){const allowed=["Subject","Description","Priority","Attachment"];Object.keys(changes).forEach(k=>{if(allowed.indexOf(k)<0)delete changes[k];});}
+    validateMasterRecord_(session,mod,Object.assign({},current,changes),recordId);if(cfg.resident&&(viewSession.role==="Resident"||body.viewAsResident)){const allowed=["Subject","Description","Priority","Attachment"];Object.keys(changes).forEach(k=>{if(allowed.indexOf(k)<0)delete changes[k];});}
     changes.Updated_At=new Date();writeOperation_(ledger,id,"updateRecord",recordId,"STARTED",{});updateByHeaders_(sh,found.row,changes,[cfg.id,"Created_By","Created_At"]);auditEvent_(session,"UPDATE",cfg.sheet,recordId,"Record updated through server API",current,changes);if(mod==="rolePermissions")clearRolePermissionCache_(session.societyCode);bumpDashboardCacheVersion_(session.societyCode);
     const result={recordId,record:Object.assign({},current,changes)};writeOperation_(ledger,id,"updateRecord",recordId,"DONE",result);return json_({status:"success",data:result});
   }finally{lock.releaseLock();}
 }
 function cancelRecord_(session,body){
-  const mod=String(body.module||""),cfg=requireModuleWrite_(session,mod,"cancel",body);if(session.role==="Resident")throw new Error("Permission denied.");const id=requireOperationId_(body),recordId=cleanText_(body.recordId,100),reason=cleanText_(body.reason,300);if(!reason)throw new Error("Cancellation reason is required.");
+  const viewSession=resolveViewSession_(session,body);
+  const mod=String(body.module||""),cfg=requireModuleWrite_(session,mod,"cancel",body);if(viewSession.role==="Resident")throw new Error("Permission denied.");const id=requireOperationId_(body),recordId=cleanText_(body.recordId,100),reason=cleanText_(body.reason,300);if(!reason)throw new Error("Cancellation reason is required.");
   const lock=LockService.getScriptLock();lock.waitLock(15000);try{const {ss,sh}=societySheet_(session,cfg.sheet),ledger=operationLedger_(ss),prior=findOperation_(ledger,id);if(prior&&prior.status==="DONE")return json_({status:"success",duplicate:true});if(prior)throw new Error("A previous cancellation is incomplete; reconcile it before retrying.");const found=rowById_(sh,cfg.id,recordId);if(!found)throw new Error("Record not found.");if(mod==="owners"){ensureHeaders_(sh,["Owner_Status"]);found.headers=headerMap_(sh);}const h=found.headers;
     const cancelMap={properties:["Property_Status","Inactive"],owners:["Owner_Status","Inactive"],ownershipHistory:["Ownership_Status","Previous"],rates:["Status","Inactive"],bankAccounts:["Status","Inactive"],expenseCategories:["Status","Inactive"],notices:["Notice_Status","Archived"],gallery:["Status","Archived"],tenants:["Status","Vacated"],activityRequests:["Request_Status","Cancelled"]};const target=cancelMap[mod];const statusKey=target&&h.indexOf(target[0])>=0?target[0]:["Invoice_Status","Expense_Status","Request_Status","Notice_Status","Status"].find(k=>h.indexOf(k)>=0);if(!statusKey)throw new Error("This record type does not support soft cancellation.");
     const current=objectFromRow_(found.headers,found.values);
@@ -3036,9 +3284,10 @@ function findLatestElectricityReading_(invoiceRows, propertyId, ownershipId){
     billPeriodTo:fundDateKey_(latest.Bill_Period_To)||""
   };
 }
-function getElectricityPreviousReadings_(session){
-  requireRole_(session,FINANCE_ROLES.invoice);
-  requirePermission_(session,"Maintenance & Invoices","Can_View");
+function getElectricityPreviousReadings_(session,body){
+  const viewSession=resolveViewSession_(session,body||{});
+  requireRole_(viewSession,FINANCE_ROLES.invoice);
+  requirePermission_(viewSession,"Maintenance & Invoices","Can_View",viewSession.role);
   const {sh}=societySheet_(session,"Invoice_Register");
   const invoiceRows=sheetObjects_(sh);
   const norm=v=>String(v==null?"":v).trim().toUpperCase();
@@ -3286,7 +3535,8 @@ function processSingleInvoiceItem_(ctx, session, item, resolveInvoiceNo){
   return {record,net,rawNet,roundOffAdjustment:roundOffAdj,originalDiscount:Math.round(originalDiscount*100)/100,finalDiscount,prop,own,rate};
 }
 function generateInvoice_(session,body){
-  requireRole_(session,FINANCE_ROLES.invoice);requirePermission_(session,"Maintenance & Invoices","Can_Create");const opId=requireOperationId_(body),propertyId=cleanText_(body.propertyId,80),rateId=cleanText_(body.rateId,80);if(!propertyId||!rateId)throw new Error("Property and Rate are required.");
+  const viewSession=resolveViewSession_(session,body||{});
+  requireRole_(viewSession,FINANCE_ROLES.invoice);requirePermission_(viewSession,"Maintenance & Invoices","Can_Create",viewSession.role);const opId=requireOperationId_(body),propertyId=cleanText_(body.propertyId,80),rateId=cleanText_(body.rateId,80);if(!propertyId||!rateId)throw new Error("Property and Rate are required.");
   const societyCode=normalizeSociety_(session.societyCode);
   if(!societyCode)throw new Error("Society Code is missing from active session.");
   const lock=LockService.getScriptLock();lock.waitLock(20000);try{const {ss,sh}=societySheet_(session,"Invoice_Register"),ledger=operationLedger_(ss),prior=findOperation_(ledger,opId);if(prior&&prior.status==="DONE")return json_({status:"success",duplicate:true,data:JSON.parse(prior.result)});if(prior)throw new Error("A previous invoice generation is incomplete; reconcile it before retrying.");
@@ -3310,13 +3560,15 @@ function generateInvoice_(session,body){
     appendByHeaders_(sh,record);
     postJournalEntry_(ss,"Invoice",record.InvoiceID,new Date(),[{accountName:"Accounts Receivable",accountType:"Asset",debit:net,credit:0,propertyId:record.PropertyID,ownershipId:own.Ownership_ID,narration:"Invoice "+invoiceNo},{accountName:String(rate.Purpose||"Maintenance")+" Income",accountType:"Income",debit:0,credit:net,propertyId:record.PropertyID,ownershipId:own.Ownership_ID,narration:"Invoice "+invoiceNo}],session);
     auditEvent_(session,"CREATE","Invoice_Register",record.InvoiceID,"Invoice generated; Net amount="+net,"",record);
-    writeOperation_(ledger,opId,"generateInvoice",record.InvoiceID,"DONE",{invoiceId:record.InvoiceID,invoiceNo,net,invoice:record});
+    const enrichedRecord=Object.assign({},record,{Created_By_Name:session.fullName||"",Approved_By_Name:session.fullName||""});
+    writeOperation_(ledger,opId,"generateInvoice",record.InvoiceID,"DONE",{invoiceId:record.InvoiceID,invoiceNo,net,invoice:enrichedRecord});
     bumpDashboardCacheVersion_(session.societyCode);
-    return json_({status:"success",data:{invoiceId:record.InvoiceID,invoiceNo,net,invoice:record}});
+    return json_({status:"success",data:{invoiceId:record.InvoiceID,invoiceNo,net,invoice:enrichedRecord}});
   }finally{lock.releaseLock();}
 }
 function generateInvoicesBatch_(session,body){
-  requireRole_(session,FINANCE_ROLES.invoice);requirePermission_(session,"Maintenance & Invoices","Can_Create");
+  const viewSession=resolveViewSession_(session,body||{});
+  requireRole_(viewSession,FINANCE_ROLES.invoice);requirePermission_(viewSession,"Maintenance & Invoices","Can_Create",viewSession.role);
   const opId=requireOperationId_(body);
   const items=Array.isArray(body.items)?body.items:[];
   if(!items.length)throw new Error("Select at least one property to generate invoices.");
@@ -3362,7 +3614,7 @@ function generateInvoicesBatch_(session,body){
         ctx.existingInvoices.push(built.record);
         postJournalEntry_(ss,"Invoice",built.record.InvoiceID,new Date(),[{accountName:"Accounts Receivable",accountType:"Asset",debit:built.net,credit:0,propertyId:built.record.PropertyID,ownershipId:built.own.Ownership_ID,narration:"Invoice "+invoiceNo},{accountName:String(built.rate.Purpose||"Maintenance")+" Income",accountType:"Income",debit:0,credit:built.net,propertyId:built.record.PropertyID,ownershipId:built.own.Ownership_ID,narration:"Invoice "+invoiceNo}],session);
         auditEvent_(session,"CREATE","Invoice_Register",built.record.InvoiceID,"Batch invoice generated; Net amount="+built.net,"",built.record);
-        generatedInvoices.push(built.record);
+        generatedInvoices.push(Object.assign({},built.record,{Created_By_Name:session.fullName||"",Approved_By_Name:session.fullName||""}));
         totalAmount=Math.round((totalAmount+built.net)*100)/100;
       }catch(err){
         const msg=safeError_(err);
@@ -3385,7 +3637,8 @@ function generateInvoicesBatch_(session,body){
   }finally{lock.releaseLock();}
 }
 function cancelInvoice_(session,body){
-  requireRole_(session,["Admin"]);const op=requireOperationId_(body),invoiceId=cleanText_(body.invoiceId,100),reason=cleanText_(body.reason,300);
+  const viewSession=resolveViewSession_(session,body||{});
+  requireRole_(viewSession,["Admin"]);const op=requireOperationId_(body),invoiceId=cleanText_(body.invoiceId,100),reason=cleanText_(body.reason,300);
   if(!reason)throw new Error("Invoice cancellation reason is required.");
   const lock=LockService.getScriptLock();lock.waitLock(15000);
   try{
@@ -3407,11 +3660,13 @@ function cancelInvoice_(session,body){
 }
 
 function submitPayment_(session,body){
+  const viewSession=resolveViewSession_(session,body||{});
+  if(viewSession.adminResidentPreview)throw new Error("Resident Preview Mode is read-only for Admin. Switch back to Admin view to perform actions.");
   const residentPreview=Boolean(body.viewAsResident)&&["Committee","Accountant"].includes(session.role);
   if(residentPreview){if(!session.propertyId||!session.ownershipId||String(body.propertyId||"").trim().toUpperCase()!==String(session.propertyId).trim().toUpperCase()||String(body.ownershipId||"").trim().toUpperCase()!==String(session.ownershipId).trim().toUpperCase())throw new Error("Resident preview payment is restricted to your linked property and ownership.");requirePermission_(session,"Pay Now","Can_Create","Resident");}
-  else if(session.role==="Resident")requirePermission_(session,"Pay Now","Can_Create","Resident");
-  else {requireRole_(session,FINANCE_ROLES.paymentSubmit);requirePermission_(session,"Payments","Can_Create");}
-  const opId=requireOperationId_(body),amount=Number(body.amount);if(!isFinite(amount)||amount<=0||amount>100000000)throw new Error("Payment amount must be greater than zero and within the permitted limit.");if(["UPI","NEFT","IMPS","Cheque","Cash","Card"].indexOf(String(body.mode))<0)throw new Error("Invalid payment mode.");const propertyId=session.role==="Resident"||residentPreview?(cleanText_(body.propertyId,80)||String(session.propertyId||"")):cleanText_(body.propertyId,80);if(session.role==="Resident"){if(!String(session.propertyId||"").trim())throw new Error("Your PropertyID is not assigned.");if(!String(session.ownershipId||"").trim())throw new Error("Your Ownership_ID is not assigned.");}assertPropertyAccess_(session,propertyId);const requestedOwnershipId=session.role==="Resident"||residentPreview?(cleanText_(body.ownershipId,80)||String(session.ownershipId||"")):cleanText_(body.ownershipId,80);if((session.role==="Resident"||residentPreview)&&String(requestedOwnershipId).trim().toUpperCase()!==String(session.ownershipId||"").trim().toUpperCase())throw new Error("You may submit payments only for your assigned Ownership_ID.");const ownershipSession=residentPreview?Object.assign({},session,{role:"Resident"}):session;const own=assertOwnership_(ownershipSession,propertyId,requestedOwnershipId,body.ownerId);
+  else if(viewSession.role==="Resident")requirePermission_(viewSession,"Pay Now","Can_Create","Resident");
+  else {requireRole_(viewSession,FINANCE_ROLES.paymentSubmit);requirePermission_(viewSession,"Payments","Can_Create",viewSession.role);}
+  const opId=requireOperationId_(body),amount=Number(body.amount);if(!isFinite(amount)||amount<=0||amount>100000000)throw new Error("Payment amount must be greater than zero and within the permitted limit.");if(["UPI","NEFT","IMPS","Cheque","Cash","Card"].indexOf(String(body.mode))<0)throw new Error("Invalid payment mode.");const propertyId=viewSession.role==="Resident"||residentPreview?(cleanText_(body.propertyId,80)||String(session.propertyId||"")):cleanText_(body.propertyId,80);if(viewSession.role==="Resident"){if(!String(session.propertyId||"").trim())throw new Error("Your PropertyID is not assigned.");if(!String(session.ownershipId||"").trim())throw new Error("Your Ownership_ID is not assigned.");}assertPropertyAccess_(session,propertyId);const requestedOwnershipId=viewSession.role==="Resident"||residentPreview?(cleanText_(body.ownershipId,80)||String(session.ownershipId||"")):cleanText_(body.ownershipId,80);if((viewSession.role==="Resident"||residentPreview)&&String(requestedOwnershipId).trim().toUpperCase()!==String(session.ownershipId||"").trim().toUpperCase())throw new Error("You may submit payments only for your assigned Ownership_ID.");const ownershipSession=residentPreview?Object.assign({},session,{role:"Resident"}):session;const own=assertOwnership_(ownershipSession,propertyId,requestedOwnershipId,body.ownerId);
   const norm=v=>String(v==null?"":v).trim().toUpperCase();
   const lock=LockService.getScriptLock();lock.waitLock(15000);try{const {ss,sh}=societySheet_(session,"Fund Inflow Register"),ledger=operationLedger_(ss),prior=findOperation_(ledger,opId);if(prior&&prior.status==="DONE")return json_({status:"success",duplicate:true,data:JSON.parse(prior.result)});if(prior)throw new Error("A previous payment submission is incomplete; reconcile it before retrying.");
     const ref=cleanText_(body.reference,120);if(String(body.mode||"")!=="Cash"&&!ref)throw new Error("Payment transaction reference is required for non-cash payments.");if(ref){const existing=sheetObjects_(sh).find(r=>String(r.Received_Reference||"")===ref&&norm(r.PropertyID)===norm(propertyId)&&String(r.Receipt_Status||"")!=="Cancelled");if(existing)throw new Error("This payment reference has already been submitted.");}
@@ -3419,16 +3674,16 @@ function submitPayment_(session,body){
     const bankId=cleanText_(body.bankAccount,80);if(bankId){const bankRows=sheetObjects_(societySheet_(session,"Bank Account Master").sh);if(!bankRows.some(b=>String(b.BankAccount_ID)===bankId&&String(b.Status||"Active")==="Active"))throw new Error("Selected bank account is not active.");}
     const prop=sheetObjects_(societySheet_(session,"Property Master").sh).find(x=>norm(x.PropertyID)===norm(propertyId));const owner=sheetObjects_(societySheet_(session,"Owner Master").sh).find(x=>norm(x.OwnerID)===norm(own.OwnerID));const receiptNo="";const transactionId="TXN-"+randomHex_(8).toUpperCase();
     const flatNoVal=prop?(prop.Flat_No||prop["Flat No."]||""):"";const ownerNameVal=owner?(owner.Owner_Name||owner["Owner Name"]||""):"";
-    const record={Transaction_ID:transactionId,Receipt_Number:receiptNo,Date_Of_Received:new Date(),PropertyID:propertyId,Ownership_ID:own.Ownership_ID,OwnerID:own.OwnerID,"Flat No.":flatNoVal,Flat_No:flatNoVal,"Owner Name":ownerNameVal,Owner_Name:ownerNameVal,Received_Amount:amount,Received_Mode:cleanText_(body.mode,30),Received_Reference:ref,Bank_Account:session.role==="Resident"||residentPreview?"":cleanText_(body.bankAccount,80),Unallocated_Amount:amount,Remarks:cleanText_(body.remarks,300),File_Reference:cleanText_(body.fileReference,300),Created_By:session.userId,Created_At:new Date(),Receipt_Status:"Pending Verification"};writeOperation_(ledger,opId,"submitPayment",transactionId,"STARTED",{});appendByHeaders_(sh,record);writeOperation_(ledger,opId,"submitPayment",transactionId,"DONE",{transactionId,receiptNo,amount});auditEvent_(session,"CREATE","Fund Inflow Register",transactionId,"Payment submitted; Amount="+amount,"",record);bumpDashboardCacheVersion_(session.societyCode);return json_({status:"success",data:{transactionId,receiptNo,amount,status:"Pending Verification",receipt:record}});
+    const record={Transaction_ID:transactionId,Receipt_Number:receiptNo,Date_Of_Received:new Date(),PropertyID:propertyId,Ownership_ID:own.Ownership_ID,OwnerID:own.OwnerID,"Flat No.":flatNoVal,Flat_No:flatNoVal,"Owner Name":ownerNameVal,Owner_Name:ownerNameVal,Received_Amount:amount,Received_Mode:cleanText_(body.mode,30),Received_Reference:ref,Bank_Account:viewSession.role==="Resident"||residentPreview?"":cleanText_(body.bankAccount,80),Unallocated_Amount:amount,Remarks:cleanText_(body.remarks,300),File_Reference:cleanText_(body.fileReference,300),Created_By:session.userId,Created_At:new Date(),Receipt_Status:"Pending Verification"};writeOperation_(ledger,opId,"submitPayment",transactionId,"STARTED",{});appendByHeaders_(sh,record);writeOperation_(ledger,opId,"submitPayment",transactionId,"DONE",{transactionId,receiptNo,amount});auditEvent_(session,"CREATE","Fund Inflow Register",transactionId,"Payment submitted; Amount="+amount,"",record);bumpDashboardCacheVersion_(session.societyCode);return json_({status:"success",data:{transactionId,receiptNo,amount,status:"Pending Verification",receipt:record}});
   }finally{lock.releaseLock();}
 }
-function confirmPayment_(session,body){requirePermission_(session,"Payments","Can_Approve");return settlePayment_(session,body,false);}
-function rejectPayment_(session,body){requireRole_(session,FINANCE_ROLES.paymentVerify);requirePermission_(session,"Payments","Can_Approve");const reason=cleanText_(body.reason,300);if(!reason)throw new Error("Rejection reason is required.");const lock=LockService.getScriptLock();lock.waitLock(15000);try{const {ss,sh}=societySheet_(session,"Fund Inflow Register"),ledger=operationLedger_(ss),op=requireOperationId_(body),prior=findOperation_(ledger,op);if(prior&&prior.status==="DONE")return json_({status:"success",duplicate:true});if(prior)throw new Error("A previous payment rejection is incomplete; reconcile it before retrying.");const priorTxn=findOperationByActionRecord_(ledger,"rejectPayment",body.transactionId);if(priorTxn){if(priorTxn.status==="DONE")return json_({status:"success",duplicate:true});throw new Error("A previous rejection for this payment is incomplete; reconcile it before retrying.");}const f=rowById_(sh,"Transaction_ID",body.transactionId);if(!f)throw new Error("Payment not found.");const rec=objectFromRow_(f.headers,f.values);if(rec.Receipt_Status!=="Pending Verification")throw new Error("Only pending payments can be rejected.");writeOperation_(ledger,op,"rejectPayment",body.transactionId,"STARTED",{});updateByHeaders_(sh,f.row,{Receipt_Status:"Rejected",Remarks:String(rec.Remarks||"")+" | Rejected: "+reason},["Transaction_ID","Receipt_Number"]);writeOperation_(ledger,op,"rejectPayment",body.transactionId,"DONE",{transactionId:body.transactionId});bumpDashboardCacheVersion_(session.societyCode);auditEvent_(session,"CANCEL","Fund Inflow Register",body.transactionId,reason,rec,{Receipt_Status:"Rejected"});return json_({status:"success"});}finally{lock.releaseLock();}}
-function settlePayment_(session,body,allowConfirmedAdvance){requireRole_(session,FINANCE_ROLES.paymentVerify);const norm=v=>String(v==null?"":v).trim().toUpperCase();const op=requireOperationId_(body),lock=LockService.getScriptLock();lock.waitLock(20000);try{const {ss,sh}=societySheet_(session,"Fund Inflow Register"),ledger=operationLedger_(ss),prior=findOperation_(ledger,op);if(prior&&prior.status==="DONE")return json_({status:"success",duplicate:true,data:JSON.parse(prior.result)});if(prior)throw new Error("A previous payment confirmation is incomplete; reconcile it before retrying.");const actionKey=allowConfirmedAdvance?"allocatePayment":"confirmPayment";if(!allowConfirmedAdvance){const priorTxn=findOperationByActionRecord_(ledger,"confirmPayment",body.transactionId);if(priorTxn){if(priorTxn.status==="DONE")return json_({status:"success",duplicate:true,data:JSON.parse(priorTxn.result)});throw new Error("A previous confirmation for this payment is incomplete; reconcile it before retrying.");}}const found=rowById_(sh,"Transaction_ID",body.transactionId);if(!found)throw new Error("Payment not found.");const receipt=objectFromRow_(found.headers,found.values);const status=String(receipt.Receipt_Status||"").trim();const isPending=status==="Pending Verification";const isConfirmedAdvance=Boolean(allowConfirmedAdvance)&&status==="Confirmed";if(!isPending&&!isConfirmedAdvance)throw new Error(allowConfirmedAdvance?"Only pending or confirmed advance payments can be allocated.":"Only pending payments can be confirmed.");const allocations=Array.isArray(body.allocations)?body.allocations:[];if(isConfirmedAdvance&&!allocations.length)throw new Error("Select at least one invoice to allocate advance balance.");let remaining=isConfirmedAdvance?Math.max(0,Number(receipt.Unallocated_Amount||0)):Number(receipt.Received_Amount),totalAllocated=0;if(isConfirmedAdvance&&remaining<=0)throw new Error("No unallocated advance balance remains on this receipt.");const invSh=societySheet_(session,"Invoice_Register").sh,billSh=societySheet_(session,"Bill Wise Details").sh;const invoiceRows=sheetObjects_(invSh);const toWrite=[],seenInvoiceIds={};
+function confirmPayment_(session,body){const vs=resolveViewSession_(session,body||{});requirePermission_(vs,"Payments","Can_Approve",vs.role);return settlePayment_(vs,body,false);}
+function rejectPayment_(session,body){const vs=resolveViewSession_(session,body||{});requireRole_(vs,FINANCE_ROLES.paymentVerify);requirePermission_(vs,"Payments","Can_Approve",vs.role);const reason=cleanText_(body.reason,300);if(!reason)throw new Error("Rejection reason is required.");const lock=LockService.getScriptLock();lock.waitLock(15000);try{const {ss,sh}=societySheet_(session,"Fund Inflow Register"),ledger=operationLedger_(ss),op=requireOperationId_(body),prior=findOperation_(ledger,op);if(prior&&prior.status==="DONE")return json_({status:"success",duplicate:true});if(prior)throw new Error("A previous payment rejection is incomplete; reconcile it before retrying.");const priorTxn=findOperationByActionRecord_(ledger,"rejectPayment",body.transactionId);if(priorTxn){if(priorTxn.status==="DONE")return json_({status:"success",duplicate:true});throw new Error("A previous rejection for this payment is incomplete; reconcile it before retrying.");}const f=rowById_(sh,"Transaction_ID",body.transactionId);if(!f)throw new Error("Payment not found.");const rec=objectFromRow_(f.headers,f.values);if(rec.Receipt_Status!=="Pending Verification")throw new Error("Only pending payments can be rejected.");writeOperation_(ledger,op,"rejectPayment",body.transactionId,"STARTED",{});updateByHeaders_(sh,f.row,{Receipt_Status:"Rejected",Remarks:String(rec.Remarks||"")+" | Rejected: "+reason},["Transaction_ID","Receipt_Number"]);writeOperation_(ledger,op,"rejectPayment",body.transactionId,"DONE",{transactionId:body.transactionId});bumpDashboardCacheVersion_(session.societyCode);auditEvent_(session,"CANCEL","Fund Inflow Register",body.transactionId,reason,rec,{Receipt_Status:"Rejected"});return json_({status:"success"});}finally{lock.releaseLock();}}
+function settlePayment_(session,body,allowConfirmedAdvance){const vs=session.isPreview!==undefined?session:resolveViewSession_(session,body||{});requireRole_(vs,FINANCE_ROLES.paymentVerify);const norm=v=>String(v==null?"":v).trim().toUpperCase();const op=requireOperationId_(body),lock=LockService.getScriptLock();lock.waitLock(20000);try{const {ss,sh}=societySheet_(session,"Fund Inflow Register"),ledger=operationLedger_(ss),prior=findOperation_(ledger,op);if(prior&&prior.status==="DONE")return json_({status:"success",duplicate:true,data:JSON.parse(prior.result)});if(prior)throw new Error("A previous payment confirmation is incomplete; reconcile it before retrying.");const actionKey=allowConfirmedAdvance?"allocatePayment":"confirmPayment";if(!allowConfirmedAdvance){const priorTxn=findOperationByActionRecord_(ledger,"confirmPayment",body.transactionId);if(priorTxn){if(priorTxn.status==="DONE")return json_({status:"success",duplicate:true,data:JSON.parse(priorTxn.result)});throw new Error("A previous confirmation for this payment is incomplete; reconcile it before retrying.");}}const found=rowById_(sh,"Transaction_ID",body.transactionId);if(!found)throw new Error("Payment not found.");const receipt=objectFromRow_(found.headers,found.values);const status=String(receipt.Receipt_Status||"").trim();const isPending=status==="Pending Verification";const isConfirmedAdvance=Boolean(allowConfirmedAdvance)&&status==="Confirmed";if(!isPending&&!isConfirmedAdvance)throw new Error(allowConfirmedAdvance?"Only pending or confirmed advance payments can be allocated.":"Only pending payments can be confirmed.");const allocations=Array.isArray(body.allocations)?body.allocations:[];if(isConfirmedAdvance&&!allocations.length)throw new Error("Select at least one invoice to allocate advance balance.");let remaining=isConfirmedAdvance?Math.max(0,Number(receipt.Unallocated_Amount||0)):Number(receipt.Received_Amount),totalAllocated=0;if(isConfirmedAdvance&&remaining<=0)throw new Error("No unallocated advance balance remains on this receipt.");const invSh=societySheet_(session,"Invoice_Register").sh,billSh=societySheet_(session,"Bill Wise Details").sh;const invoiceRows=sheetObjects_(invSh);const toWrite=[],seenInvoiceIds={};
     allocations.forEach(a=>{if(seenInvoiceIds[norm(a.invoiceId)])throw new Error("Duplicate invoice allocation was supplied.");seenInvoiceIds[norm(a.invoiceId)]=true;const inv=invoiceRows.find(x=>norm(x.InvoiceID)===norm(a.invoiceId));if(!inv)throw new Error("Invoice not found: "+a.invoiceId);if(norm(inv.PropertyID)!==norm(receipt.PropertyID))throw new Error("Payment can only be allocated to invoices for the same property.");if(norm(inv.Ownership_ID)!==norm(receipt.Ownership_ID))throw new Error("Invoice ownership period does not match payment ownership.");const out=Math.max(0,Number(inv.Outstanding_Amount||0)),amt=Number(a.amount);if(!isFinite(amt)||amt<=0||amt>out||amt>remaining)throw new Error("Invalid allocation amount.");const after=out-amt;toWrite.push({invoice:inv,amount:amt,before:out,after});remaining-=amt;totalAllocated+=amt;});
     let bankId=String(receipt.Bank_Account||""),receiptNo=String(receipt.Receipt_Number||""),bf=null,bankRec=null;
     if(isPending){
-      const bankSh=societySheet_(session,"Bank Account Master").sh;bf=bankId?rowById_(bankSh,"BankAccount_ID",bankId):null;if(!bf){const activeBanks=sheetObjects_(bankSh).filter(b=>String(b.Status||"Active")==="Active");const defaultBank=activeBanks.find(b=>String(b.Is_Default||"").toLowerCase()==="true"||String(b.Is_Default||"")==="1")||activeBanks[0];if(defaultBank){bankId=String(defaultBank.BankAccount_ID);bf=rowById_(bankSh,"BankAccount_ID",bankId);}}if(!bf)throw new Error("No active bank account is configured; payment confirmation was not completed.");receiptNo=nextReceiptNumber_(sh);bankRec=objectFromRow_(bf.headers,bf.values);
+      const bankSh=societySheet_(session,"Bank Account Master").sh;bf=bankId?rowById_(bankSh,"BankAccount_ID",bankId):null;if(!bf){const activeBanks=sheetObjects_(bankSh).filter(b=>String(b.Status||"Active")==="Active");const defaultBank=activeBanks.find(b=>String(b.Is_Default||"").toLowerCase()==="true"||String(b.Is_Default||"")==="1")||activeBanks[0];if(defaultBank){bankId=String(defaultBank.BankAccount_ID);bf=rowById_(bankSh,"BankAccount_ID",bankId);}}if(!bf)throw new Error("No active bank account is configured; payment confirmation was not completed.");receiptNo=nextReceiptNumber_(sh,receipt.Date_Of_Received||new Date());bankRec=objectFromRow_(bf.headers,bf.values);
     }
     writeOperation_(ledger,op,actionKey,body.transactionId,"STARTED",{});
     const writtenAllocations=[];toWrite.forEach(x=>{const f=rowById_(invSh,"InvoiceID",x.invoice.InvoiceID);updateByHeaders_(invSh,f.row,{Paid_Amount:Number(x.invoice.Paid_Amount||0)+x.amount,Outstanding_Amount:x.after,Invoice_Status:x.after<=0?"Paid":"Partially Paid"},["InvoiceID","Invoice_Number"]);const allocation={Allocation_ID:"ALC-"+randomHex_(7),Transaction_ID:receipt.Transaction_ID,InvoiceID:x.invoice.InvoiceID,PropertyID:receipt.PropertyID,Ownership_ID:receipt.Ownership_ID,OwnerID:receipt.OwnerID,Invoice_Number:x.invoice.Invoice_Number,Invoice_Amount:x.invoice.Net_Charge_Amount,Previously_Paid:x.invoice.Paid_Amount,Outstanding_Before:x.before,Allocated_Amount:x.amount,Outstanding_After:x.after,Allocation_Date:new Date(),Created_By:session.userId,Created_At:new Date()};appendByHeaders_(billSh,allocation);writtenAllocations.push(allocation);});
@@ -3449,9 +3704,9 @@ function settlePayment_(session,body,allowConfirmedAdvance){requireRole_(session
         ],session);
       }
     }
-    const result={transactionId:receipt.Transaction_ID,receiptNo,bankAccount:bankId,allocated:totalAllocated,unallocated:remaining,allocationRows:writtenAllocations};writeOperation_(ledger,op,actionKey,receipt.Transaction_ID,"DONE",result);clearFundBalanceCache_(session.societyCode);bumpDashboardCacheVersion_(session.societyCode);auditEvent_(session,"ALLOCATE","Fund Inflow Register",receipt.Transaction_ID,"Allocated="+totalAllocated+", advance="+remaining,receipt,{Receipt_Status:"Confirmed",Receipt_Number:receiptNo,Unallocated_Amount:remaining,Bank_Account:bankId});return json_({status:"success",data:result});
+    const result={transactionId:receipt.Transaction_ID,receiptNo,bankAccount:bankId,allocated:totalAllocated,unallocated:remaining,approvedBy:session.userId,approvedByName:session.fullName||"",allocationRows:writtenAllocations};writeOperation_(ledger,op,actionKey,receipt.Transaction_ID,"DONE",result);clearFundBalanceCache_(session.societyCode);bumpDashboardCacheVersion_(session.societyCode);auditEvent_(session,"ALLOCATE","Fund Inflow Register",receipt.Transaction_ID,"Allocated="+totalAllocated+", advance="+remaining,receipt,{Receipt_Status:"Confirmed",Receipt_Number:receiptNo,Unallocated_Amount:remaining,Bank_Account:bankId});return json_({status:"success",data:result});
   }finally{lock.releaseLock();}}
-function allocatePayment_(session,body){requirePermission_(session,"Bill Wise Details","Can_Edit");return settlePayment_(session,body,true);}
+function allocatePayment_(session,body){const vs=resolveViewSession_(session,body||{});requirePermission_(vs,"Bill Wise Details","Can_Edit",vs.role);return settlePayment_(vs,body,true);}
 function parsePaymentReceivedDate_(raw){
   if(raw instanceof Date&&!isNaN(raw.getTime()))return raw;
   const str=cleanText_(raw||"",40);
@@ -3468,11 +3723,12 @@ function parsePaymentReceivedDate_(raw){
   return parsed;
 }
 function recordConfirmedPayment_(session,body){
-  requireRole_(session,FINANCE_ROLES.paymentVerify);
-  requirePermission_(session,"Payments","Can_Create");
-  requirePermission_(session,"Payments","Can_Approve");
+  const vs=resolveViewSession_(session,body||{});
+  requireRole_(vs,FINANCE_ROLES.paymentVerify);
+  requirePermission_(vs,"Payments","Can_Create",vs.role);
+  requirePermission_(vs,"Payments","Can_Approve",vs.role);
   const allocations=Array.isArray(body.allocations)?body.allocations:[];
-  if(allocations.length)requirePermission_(session,"Bill Wise Details","Can_Edit");
+  if(allocations.length)requirePermission_(vs,"Bill Wise Details","Can_Edit",vs.role);
   const opId=requireOperationId_(body);
   const amount=fundMoney_(body.amount);
   if(!isFinite(amount)||amount<=0||amount>100000000)throw new Error("Payment amount must be greater than zero and within the permitted limit.");
@@ -3554,7 +3810,7 @@ function recordConfirmedPayment_(session,body){
     const flatNoVal=prop?(prop.Flat_No||prop["Flat No."]||""):"";
     const ownerNameVal=owner?(owner.Owner_Name||owner["Owner Name"]||""):"";
     const transactionId="TXN-"+randomHex_(8).toUpperCase();
-    const receiptNo=nextReceiptNumber_(sh);
+    const receiptNo=nextReceiptNumber_(sh,receivedDate);
     const remarks=cleanText_(body.remarks,300);
     const fileRef=cleanText_(body.fileReference,300);
     const now=new Date();
@@ -3613,7 +3869,8 @@ function recordConfirmedPayment_(session,body){
     if(totalAllocated>0)journalEntries.push({accountName:"Accounts Receivable",accountType:"Asset",debit:0,credit:totalAllocated,propertyId,ownershipId:own.Ownership_ID,narration:"Allocation for receipt "+receiptNo});
     if(remaining>0)journalEntries.push({accountName:"Resident Advances",accountType:"Liability",debit:0,credit:remaining,propertyId,ownershipId:own.Ownership_ID,narration:"Unallocated advance "+receiptNo});
     postJournalEntry_(ss,"Receipt",transactionId,receivedDate,journalEntries,session);
-    const result={transactionId,receiptNo,bankAccount:bankId,allocated:totalAllocated,unallocated:remaining,receipt:receiptRecord,allocationRows:writtenAllocations};
+    const enrichedReceipt=Object.assign({},receiptRecord,{Created_By_Name:session.fullName||"",Approved_By:session.userId,Approved_By_Name:session.fullName||""});
+    const result={transactionId,receiptNo,bankAccount:bankId,allocated:totalAllocated,unallocated:remaining,receipt:enrichedReceipt,allocationRows:writtenAllocations};
     writeOperation_(ledger,opId,"recordConfirmedPayment",transactionId,"DONE",result);
     clearFundBalanceCache_(session.societyCode);
     bumpDashboardCacheVersion_(session.societyCode);
@@ -3621,10 +3878,10 @@ function recordConfirmedPayment_(session,body){
     return json_({status:"success",data:result});
   }finally{lock.releaseLock();}
 }
-function createExpense_(session,body){requireRole_(session,FINANCE_ROLES.expenseCreate);requirePermission_(session,"Expenses","Can_Create");const op=requireOperationId_(body),r=body.record||{},amount=Number(r.Payment_Amount);if(!isFinite(amount)||amount<=0)throw new Error("Expense amount must be greater than zero.");if(!cleanText_(r.Expense_Category,100)||!cleanText_(r.Payee_Name,120)||!cleanText_(r.Particulars,300))throw new Error("Expense category, payee and particulars are required.");if(["UPI","NEFT","IMPS","Cheque","Cash","Card"].indexOf(String(r.Payment_Mode))<0)throw new Error("Invalid expense payment mode.");const lock=LockService.getScriptLock();lock.waitLock(15000);try{const bankSh=societySheet_(session,"Bank Account Master").sh;if(!sheetObjects_(bankSh).some(b=>String(b.BankAccount_ID)===String(r.Bank_Account)&&String(b.Status||"Active")==="Active"))throw new Error("Select an active society bank account.");const {ss,sh}=societySheet_(session,"Expense Register"),ledger=operationLedger_(ss),prior=findOperation_(ledger,op);if(prior&&prior.status==="DONE")return json_({status:"success",duplicate:true,data:JSON.parse(prior.result)});if(prior)throw new Error("A previous expense creation is incomplete; reconcile it before retrying.");const existingExpense=sheetObjects_(sh).find(x=>String(x.Payment_Reference||"")===String(r.Payment_Reference||"")&&String(x.Payee_Name||"").toLowerCase()===String(r.Payee_Name||"").toLowerCase()&&Number(x.Payment_Amount||0)===amount&&String(x.Expense_Status||"")!=="Cancelled"&&String(r.Payment_Reference||"")!=="N/A");if(existingExpense)throw new Error("An expense with the same payee, payment reference and amount already exists.");writeOperation_(ledger,op,"createExpense","","STARTED",{});const id="EXP-"+randomHex_(8).toUpperCase(),voucher="VOU-"+new Date().getFullYear()+"-"+String(Math.max(1,sh.getLastRow())).padStart(6,"0");const rec=Object.assign({},r,{Expense_ID:id,Voucher_No:voucher,Expense_Status:"Pending Approval",Created_By:session.userId,Created_At:new Date(),Approved_By:"",Approved_At:"",Cancelled_By:"",Cancelled_At:"",Cancellation_Reason:""});appendByHeaders_(sh,rec);writeOperation_(ledger,op,"createExpense",id,"DONE",{expenseId:id,voucherNo:voucher});auditEvent_(session,"CREATE","Expense Register",id,"Voucher="+voucher,"",rec);return json_({status:"success",data:{expenseId:id,voucherNo:voucher,expense:rec}});}finally{lock.releaseLock();}}
-function approveExpense_(session,body){requireRole_(session,FINANCE_ROLES.expenseApprove);requirePermission_(session,"Expenses","Can_Approve");return updateExpenseStatus_(session,body,"Approved");}
-function markExpensePaid_(session,body){requireRole_(session,FINANCE_ROLES.expensePay);requirePermission_(session,"Expenses","Can_Edit");return updateExpenseStatus_(session,body,"Paid");}
-function cancelExpense_(session,body){requireRole_(session,FINANCE_ROLES.expenseApprove);requirePermission_(session,"Expenses","Can_Delete");const reason=cleanText_(body.reason,300);if(!reason)throw new Error("Cancellation reason is required.");const op=requireOperationId_(body),lock=LockService.getScriptLock();lock.waitLock(15000);try{const {ss,sh}=societySheet_(session,"Expense Register"),ledger=operationLedger_(ss),prior=findOperation_(ledger,op);if(prior&&prior.status==="DONE")return json_({status:"success",duplicate:true});if(prior)throw new Error("A previous expense operation is incomplete; reconcile it before retrying.");const priorCancel=findOperationByActionRecord_(ledger,"cancelExpense",body.expenseId);if(priorCancel){if(priorCancel.status==="DONE")return json_({status:"success",duplicate:true});throw new Error("A previous cancellation for this expense is incomplete; reconcile it before retrying.");}const f=rowById_(sh,"Expense_ID",body.expenseId);if(!f)throw new Error("Expense not found.");const r=objectFromRow_(f.headers,f.values);if(r.Expense_Status==="Paid")throw new Error("Paid expenses cannot be cancelled. Use a reversal entry.");writeOperation_(ledger,op,"cancelExpense",body.expenseId,"STARTED",{});updateByHeaders_(sh,f.row,{Expense_Status:"Cancelled",Cancelled_By:session.userId,Cancelled_At:new Date(),Cancellation_Reason:reason},["Expense_ID","Voucher_No"]);writeOperation_(ledger,op,"cancelExpense",body.expenseId,"DONE",{expenseId:body.expenseId});clearFundBalanceCache_(session.societyCode);auditEvent_(session,"CANCEL","Expense Register",body.expenseId,reason,r,{Expense_Status:"Cancelled"});return json_({status:"success"});}finally{lock.releaseLock();}}
+function createExpense_(session,body){const vs=resolveViewSession_(session,body||{});requireRole_(vs,FINANCE_ROLES.expenseCreate);requirePermission_(vs,"Expenses","Can_Create",vs.role);const op=requireOperationId_(body),r=body.record||{},amount=Number(r.Payment_Amount);if(!isFinite(amount)||amount<=0)throw new Error("Expense amount must be greater than zero.");if(!cleanText_(r.Expense_Category,100)||!cleanText_(r.Payee_Name,120)||!cleanText_(r.Particulars,300))throw new Error("Expense category, payee and particulars are required.");if(["UPI","NEFT","IMPS","Cheque","Cash","Card"].indexOf(String(r.Payment_Mode))<0)throw new Error("Invalid expense payment mode.");const lock=LockService.getScriptLock();lock.waitLock(15000);try{const bankSh=societySheet_(session,"Bank Account Master").sh;if(!sheetObjects_(bankSh).some(b=>String(b.BankAccount_ID)===String(r.Bank_Account)&&String(b.Status||"Active")==="Active"))throw new Error("Select an active society bank account.");const {ss,sh}=societySheet_(session,"Expense Register"),ledger=operationLedger_(ss),prior=findOperation_(ledger,op);if(prior&&prior.status==="DONE")return json_({status:"success",duplicate:true,data:JSON.parse(prior.result)});if(prior)throw new Error("A previous expense creation is incomplete; reconcile it before retrying.");const existingExpense=sheetObjects_(sh).find(x=>String(x.Payment_Reference||"")===String(r.Payment_Reference||"")&&String(x.Payee_Name||"").toLowerCase()===String(r.Payee_Name||"").toLowerCase()&&Number(x.Payment_Amount||0)===amount&&String(x.Expense_Status||"")!=="Cancelled"&&String(r.Payment_Reference||"")!=="N/A");if(existingExpense)throw new Error("An expense with the same payee, payment reference and amount already exists.");writeOperation_(ledger,op,"createExpense","","STARTED",{});const id="EXP-"+randomHex_(8).toUpperCase(),voucher="VOU-"+new Date().getFullYear()+"-"+String(Math.max(1,sh.getLastRow())).padStart(6,"0");const rec=Object.assign({},r,{Expense_ID:id,Voucher_No:voucher,Expense_Status:"Pending Approval",Created_By:session.userId,Created_At:new Date(),Approved_By:"",Approved_At:"",Cancelled_By:"",Cancelled_At:"",Cancellation_Reason:""});appendByHeaders_(sh,rec);writeOperation_(ledger,op,"createExpense",id,"DONE",{expenseId:id,voucherNo:voucher});auditEvent_(session,"CREATE","Expense Register",id,"Voucher="+voucher,"",rec);return json_({status:"success",data:{expenseId:id,voucherNo:voucher,expense:rec}});}finally{lock.releaseLock();}}
+function approveExpense_(session,body){const vs=resolveViewSession_(session,body||{});requireRole_(vs,FINANCE_ROLES.expenseApprove);requirePermission_(vs,"Expenses","Can_Approve",vs.role);return updateExpenseStatus_(session,body,"Approved");}
+function markExpensePaid_(session,body){const vs=resolveViewSession_(session,body||{});requireRole_(vs,FINANCE_ROLES.expensePay);requirePermission_(vs,"Expenses","Can_Edit",vs.role);return updateExpenseStatus_(session,body,"Paid");}
+function cancelExpense_(session,body){const vs=resolveViewSession_(session,body||{});requireRole_(vs,FINANCE_ROLES.expenseApprove);requirePermission_(vs,"Expenses","Can_Delete",vs.role);const reason=cleanText_(body.reason,300);if(!reason)throw new Error("Cancellation reason is required.");const op=requireOperationId_(body),lock=LockService.getScriptLock();lock.waitLock(15000);try{const {ss,sh}=societySheet_(session,"Expense Register"),ledger=operationLedger_(ss),prior=findOperation_(ledger,op);if(prior&&prior.status==="DONE")return json_({status:"success",duplicate:true});if(prior)throw new Error("A previous expense operation is incomplete; reconcile it before retrying.");const priorCancel=findOperationByActionRecord_(ledger,"cancelExpense",body.expenseId);if(priorCancel){if(priorCancel.status==="DONE")return json_({status:"success",duplicate:true});throw new Error("A previous cancellation for this expense is incomplete; reconcile it before retrying.");}const f=rowById_(sh,"Expense_ID",body.expenseId);if(!f)throw new Error("Expense not found.");const r=objectFromRow_(f.headers,f.values);if(r.Expense_Status==="Paid")throw new Error("Paid expenses cannot be cancelled. Use a reversal entry.");writeOperation_(ledger,op,"cancelExpense",body.expenseId,"STARTED",{});updateByHeaders_(sh,f.row,{Expense_Status:"Cancelled",Cancelled_By:session.userId,Cancelled_At:new Date(),Cancellation_Reason:reason},["Expense_ID","Voucher_No"]);writeOperation_(ledger,op,"cancelExpense",body.expenseId,"DONE",{expenseId:body.expenseId});clearFundBalanceCache_(session.societyCode);auditEvent_(session,"CANCEL","Expense Register",body.expenseId,reason,r,{Expense_Status:"Cancelled"});return json_({status:"success"});}finally{lock.releaseLock();}}
 function updateExpenseStatus_(session,body,status){const op=requireOperationId_(body),lock=LockService.getScriptLock();lock.waitLock(15000);try{const {ss,sh}=societySheet_(session,"Expense Register"),ledger=operationLedger_(ss),prior=findOperation_(ledger,op);if(prior&&prior.status==="DONE")return json_({status:"success",duplicate:true});if(prior)throw new Error("A previous expense operation is incomplete; reconcile it before retrying.");const priorExpense=findOperationByActionRecord_(ledger,"expensePaid",body.expenseId);if(status==="Paid"&&priorExpense){if(priorExpense.status==="DONE")return json_({status:"success",duplicate:true});throw new Error("A previous payment for this expense is incomplete; reconcile it before retrying.");}const f=rowById_(sh,"Expense_ID",body.expenseId);if(!f)throw new Error("Expense not found.");const r=objectFromRow_(f.headers,f.values);if(status==="Approved"&&r.Expense_Status!=="Pending Approval")throw new Error("Only pending expenses can be approved.");if(status==="Paid"&&String(r.Expense_Status)!=="Approved")throw new Error("Expense must be approved before it can be marked Paid.");if(status==="Paid"){const bankSh=societySheet_(session,"Bank Account Master").sh,bf=rowById_(bankSh,"BankAccount_ID",r.Bank_Account);if(!bf)throw new Error("Bank account not found.");const bank=objectFromRow_(bf.headers,bf.values),amount=Number(r.Payment_Amount||0),balance=Number(bank.Current_Balance||0);if(amount<=0||balance<amount)throw new Error("Insufficient bank balance or invalid expense amount.");writeOperation_(ledger,op,"expensePaid",body.expenseId,"STARTED",{});updateByHeaders_(bankSh,bf.row,{Current_Balance:balance-amount},["BankAccount_ID","Account_Number"]);const bankName=String(bank.Bank_Name||bank.Account_Name||r.Bank_Account);postJournalEntry_(ss,"Expense",body.expenseId,new Date(),[{accountName:"Expense: "+String(r.Expense_Category),accountType:"Expense",debit:amount,credit:0,narration:"Voucher "+String(r.Voucher_No||body.expenseId)},{accountName:"Bank: "+bankName,accountType:"Asset",debit:0,credit:amount,narration:"Voucher "+String(r.Voucher_No||body.expenseId)}],session);}
     if(status!=="Paid")writeOperation_(ledger,op,"expense"+status,body.expenseId,"STARTED",{});
     updateByHeaders_(sh,f.row,status==="Approved"?{Expense_Status:status,Approved_By:session.userId,Approved_At:new Date()}:{Expense_Status:"Paid",Approved_By:session.userId,Approved_At:r.Approved_At||new Date(),Payment_Date:r.Payment_Date||new Date()},["Expense_ID","Voucher_No"]);writeOperation_(ledger,op,"expense"+status,body.expenseId,"DONE",{expenseId:body.expenseId,status});clearFundBalanceCache_(session.societyCode);auditEvent_(session,status==="Paid"?"APPROVE":"UPDATE","Expense Register",body.expenseId,status,r,{Expense_Status:status,Payment_Date:status==="Paid"?(r.Payment_Date||new Date()):r.Payment_Date});return json_({status:"success"});}finally{lock.releaseLock();}}
@@ -3654,13 +3911,27 @@ function createPrivateSocietyFolder_(session){
   if(sub.getSharingAccess()!==DriveApp.Access.PRIVATE)throw new Error("Society private document folder must not be shared.");
   cache.put(key,sub.getId(),21600);return sub;
 }
+function ensureSocietySubfolder_(session, societyFolder, subfolderName){
+  const cache=CacheService.getScriptCache(),key="DRIVE_SUBFOLDER_"+sha256_(String(session.societyCode)+"|"+String(subfolderName));
+  const cachedId=cache.get(key);
+  if(cachedId){try{const cached=DriveApp.getFolderById(cachedId);if(cached.getSharingAccess()===DriveApp.Access.PRIVATE)return cached;}catch(e){}cache.remove(key);}
+  const iterator=societyFolder.getFoldersByName(subfolderName);
+  const sub=iterator.hasNext()?iterator.next():societyFolder.createFolder(subfolderName);
+  if(sub.getSharingAccess()!==DriveApp.Access.PRIVATE)throw new Error("Society document subfolder must not be shared.");
+  cache.put(key,sub.getId(),21600);
+  return sub;
+}
 function uploadPrivateFile_(session,body){
   const op=requireOperationId_(body),name=cleanText_(body.fileName,120),mime=String(body.mimeType||""),encoded=String(body.base64||"").replace(/^data:[^;]+;base64,/i,"");
   if(!name)throw new Error("File name is required.");
   if(["application/pdf","image/jpeg","image/png"].indexOf(mime)<0)throw new Error("Only PDF, JPG and PNG files are accepted.");
-  if(encoded.length>7*1024*1024)throw new Error("Maximum upload size is 5 MB.");
-  const bytes=Utilities.base64Decode(encoded);if(!bytes.length||bytes.length>5*1024*1024)throw new Error("Maximum upload size is 5 MB.");
   const category=cleanText_(body.category,40),lower=category.toLowerCase(),propertyId=cleanText_(body.propertyId,80),ownerId=cleanText_(body.ownerId,80);
+  const isPaymentProof=lower==="payment proof";
+  const maxBytes=isPaymentProof?1*1024*1024:5*1024*1024;
+  const maxEncodedLen=isPaymentProof?1500000:7*1024*1024;
+  const maxSizeError=isPaymentProof?"Payment proof attachment must not exceed 1 MB.":"Maximum upload size is 5 MB.";
+  if(encoded.length>maxEncodedLen)throw new Error(maxSizeError);
+  const bytes=Utilities.base64Decode(encoded);if(!bytes.length||bytes.length>maxBytes)throw new Error(maxSizeError);
   const relatedModule=cleanText_(body.relatedModule,60),relatedRecordId=cleanText_(body.relatedRecordId,100);
   const categoryRoles={
     "owner document":["Admin","Resident"],"ownership document":["Admin","Resident"],"property document":["Admin"],
@@ -3670,13 +3941,15 @@ function uploadPrivateFile_(session,body){
     "kyc":["Admin"],"bank statement":["Admin"]
   };
   if(!categoryRoles[lower])throw new Error("Unsupported document category.");
+  const viewSession=resolveViewSession_(session,body||{});
+  if(viewSession.adminResidentPreview)throw new Error("Resident Preview Mode is read-only for Admin. Switch back to Admin view to perform actions.");
   const residentPreview=Boolean(body.viewAsResident)&&["Committee","Accountant"].includes(session.role);
   const previewAllowedCategories=["payment proof","activity request attachment","owner document","ownership document"];
-  if(categoryRoles[lower].indexOf(session.role)<0&&!(residentPreview&&previewAllowedCategories.includes(lower)))throw new Error("Permission denied for this document category.");
+  if(categoryRoles[lower].indexOf(viewSession.role)<0&&!(residentPreview&&previewAllowedCategories.includes(lower)))throw new Error("Permission denied for this document category.");
   if(residentPreview){if(!session.propertyId||!session.ownershipId||String(propertyId)!==String(session.propertyId))throw new Error("Resident preview document access is restricted to your linked property and ownership.");if(lower==="payment proof")requirePermission_(session,"Pay Now","Can_Create","Resident");if(lower==="activity request attachment")requirePermission_(session,"Activity Requests","Can_Create","Resident");}
   if(propertyId&&!rowById_(societySheet_(session,"Property Master").sh,"PropertyID",propertyId))throw new Error("Selected property does not exist in this society.");
   if(ownerId&&!rowById_(societySheet_(session,"Owner Master").sh,"OwnerID",ownerId))throw new Error("Selected owner does not exist in this society.");
-  if(session.role==="Resident"||residentPreview)assertPropertyAccess_(residentPreview?Object.assign({},session,{role:"Resident"}):session,propertyId);
+  if(viewSession.role==="Resident"||residentPreview)assertPropertyAccess_(residentPreview?Object.assign({},session,{role:"Resident"}):viewSession,propertyId);
   const linkMap={
     "owner document":{module:"ownershipHistory",sheet:"Ownership History",id:"Ownership_ID",fields:["Owner_Document","Owner_Document_File_ID"]},
     "ownership document":{module:"ownershipHistory",sheet:"Ownership History",id:"Ownership_ID",fields:["Owner_Document","Owner_Document_File_ID"]},
@@ -3730,7 +4003,8 @@ function uploadPrivateFile_(session,body){
   // creation and privacy enforcement can now run concurrently for other users.
   let file=null,reg=null,linked=false,committed=false;
   try{
-    const folder=createPrivateSocietyFolder_(session);
+    const societyFolder=createPrivateSocietyFolder_(session);
+    const folder=isPaymentProof?ensureSocietySubfolder_(session,societyFolder,"03_Payment_Receipts"):societyFolder;
     const safeName=name.replace(/[^\w.\-]/g,"_");
     const blob=Utilities.newBlob(bytes,mime,session.societyCode+"_"+Date.now()+"_"+safeName);
     file=folder.createFile(blob);
@@ -3772,7 +4046,7 @@ function uploadPrivateFile_(session,body){
   auditEvent_(session,"CREATE","Drive",file.getId(),"Category="+category,"",{fileId:file.getId(),fileName:file.getName(),propertyId:resolvedPropertyId,ownerId:resolvedOwnerId,relatedModule,relatedRecordId,linked});
   return json_({status:"success",data:{fileId:file.getId(),fileName:file.getName(),mimeType:mime,linked}});
 }
-function getPrivateFile_(session,body){const fileId=cleanText_(body.fileId,200);if(!fileId)throw new Error("File ID is required.");const ss=SpreadsheetApp.openById(session.databaseId),reg=ss.getSheetByName("_File Registry");if(!reg)throw new Error("File registry is not available.");const registered=sheetObjects_(reg).find(r=>String(r.File_ID)===fileId);if(!registered)throw new Error("File is not registered to this society.");const category=String(registered.Category||"").trim().toLowerCase(),residentPreview=Boolean(body.viewAsResident)&&["Committee","Accountant"].includes(session.role);if(session.role==="Resident"||residentPreview){const residentSession=residentPreview?residentViewSession_(session,true):session;const societyWide=["notice attachment","gallery photo"].includes(category);if(!societyWide||String(registered.PropertyID||"").trim())assertPropertyAccess_(residentSession,registered.PropertyID);if(body.propertyId&&String(registered.PropertyID||"").trim()&&String(body.propertyId).trim().toUpperCase()!==String(registered.PropertyID).trim().toUpperCase())throw new Error("File property access denied.");if(["bank statement","expense voucher","kyc"].includes(category))throw new Error("This document category is not available in Resident View.");if(!residentCanAccessLinkedFile_(residentSession,registered))throw new Error("This document is not available to your account or its linked record is not visible.");}else if(session.role==="Committee"&&["kyc","owner document","ownership document","bank statement"].includes(category)){throw new Error("This document category is restricted to Admin.");}else if(session.role==="Accountant"&&["kyc","owner document","ownership document"].includes(category)){throw new Error("This document category is restricted to Admin.");}const file=DriveApp.getFileById(fileId);if(file.getSharingAccess()!==DriveApp.Access.PRIVATE)throw new Error("Public/shared Drive files are not served by this API.");let allowed=false;let level=[file.getParents()];for(let depth=0;depth<5&&level.length;depth++){const next=[];level.forEach(it=>{while(it.hasNext()){const folder=it.next();if(folder.getName()==="Society_"+session.societyCode)allowed=true;next.push(folder.getParents());}});level=next;}if(!allowed)throw new Error("File does not belong to this society folder.");const blob=file.getBlob();if(blob.getBytes().length>5*1024*1024)throw new Error("File too large for inline preview; use an authorized Drive workflow.");return json_({status:"success",data:{fileName:file.getName(),mimeType:blob.getContentType(),base64:Utilities.base64Encode(blob.getBytes())}});}
+function getPrivateFile_(session,body){const viewSession=resolveViewSession_(session,body||{});const fileId=cleanText_(body.fileId,200);if(!fileId)throw new Error("File ID is required.");const ss=SpreadsheetApp.openById(session.databaseId),reg=ss.getSheetByName("_File Registry");if(!reg)throw new Error("File registry is not available.");const registered=sheetObjects_(reg).find(r=>String(r.File_ID)===fileId);if(!registered)throw new Error("File is not registered to this society.");const category=String(registered.Category||"").trim().toLowerCase(),residentPreview=viewSession.role==="Resident"&&viewSession.isPreview;if(viewSession.role==="Resident"){const residentSession=viewSession;const societyWide=["notice attachment","gallery photo"].includes(category);if(!societyWide||String(registered.PropertyID||"").trim())assertPropertyAccess_(residentSession,registered.PropertyID);if(body.propertyId&&String(registered.PropertyID||"").trim()&&String(body.propertyId).trim().toUpperCase()!==String(registered.PropertyID).trim().toUpperCase())throw new Error("File property access denied.");if(["bank statement","expense voucher","kyc"].includes(category))throw new Error("This document category is not available in Resident View.");if(!residentCanAccessLinkedFile_(residentSession,registered))throw new Error("This document is not available to your account or its linked record is not visible.");}else if(viewSession.role==="Committee"&&["kyc","owner document","ownership document","bank statement"].includes(category)){throw new Error("This document category is restricted to Admin.");}else if(viewSession.role==="Accountant"&&["kyc","owner document","ownership document"].includes(category)){throw new Error("This document category is restricted to Admin.");}const file=DriveApp.getFileById(fileId);if(file.getSharingAccess()!==DriveApp.Access.PRIVATE)throw new Error("Public/shared Drive files are not served by this API.");let allowed=false;let level=[file.getParents()];for(let depth=0;depth<5&&level.length;depth++){const next=[];level.forEach(it=>{while(it.hasNext()){const folder=it.next();if(folder.getName()==="Society_"+session.societyCode)allowed=true;next.push(folder.getParents());}});level=next;}if(!allowed)throw new Error("File does not belong to this society folder.");const blob=file.getBlob();if(blob.getBytes().length>5*1024*1024)throw new Error("File too large for inline preview; use an authorized Drive workflow.");return json_({status:"success",data:{fileName:file.getName(),mimeType:blob.getContentType(),base64:Utilities.base64Encode(blob.getBytes())}});}
 function createSocietyBackup_(session,body){
   requireRole_(session,["Admin"]);const op=requireOperationId_(body),lock=LockService.getScriptLock();lock.waitLock(20000);
   try{
@@ -4719,8 +4993,7 @@ function audit_(s,action,id,remarks){
   try{const ss=SpreadsheetApp.openById(s.databaseId),sh=ss.getSheetByName("Audit Log");if(sh)sh.appendRow([Utilities.getUuid(),s.userId,action,"User Management",id,"", "",new Date(),remarks]);}catch(e){}
 }
 function nextReceipt_(sh){return "RCT-"+String(Math.max(sh.getLastRow(),1)).padStart(6,"0");}
-function enrichReceiptCreatorNames_(ss, societyCode, rows) {
-  if (!Array.isArray(rows) || !rows.length) return rows;
+function resolveUserNameMap_(ss, societyCode) {
   const cache = CacheService.getScriptCache();
   const cacheKey = "USER_NAMES_" + sha256_(String(societyCode || "").trim().toUpperCase());
   let nameMap = null;
@@ -4759,12 +5032,88 @@ function enrichReceiptCreatorNames_(ss, societyCode, rows) {
       if (serialized.length < 50000) cache.put(cacheKey, serialized, 30);
     } catch (e) {}
   }
+  return nameMap;
+}
+function enrichReceiptCreatorNames_(ss, societyCode, rows) {
+  if (!Array.isArray(rows) || !rows.length) return rows;
+  const nameMap = resolveUserNameMap_(ss, societyCode);
+  let receiptApprovalLogMap = null;
+  const needsApprovalLookup = rows.some(r => r && !String(r.Approved_By_Name || "").trim() && !String(r.Approved_By || "").trim() && String(r.Transaction_ID || "").trim());
+  if (needsApprovalLookup) {
+    receiptApprovalLogMap = {};
+    try {
+      const logSh = ss && ss.getSheetByName("Audit Log");
+      if (logSh && logSh.getLastRow() >= 2) {
+        sheetObjects_(logSh).forEach(log => {
+          const mod = String(rowField_(log, ["Module_Name"]) || "").trim().toLowerCase();
+          const act = String(rowField_(log, ["Action_Type"]) || "").trim().toUpperCase();
+          if ((mod === "fund inflow register" || mod === "payments" || mod === "receipts") && (act === "ALLOCATE" || act === "CONFIRM" || act === "APPROVE")) {
+            const recId = String(rowField_(log, ["Record_ID"]) || "").trim().toUpperCase();
+            if (!recId) return;
+            const uid = String(rowField_(log, ["UserID"]) || "").trim();
+            const uname = String(rowField_(log, ["User_Name"]) || "").trim();
+            const resolved = (uid && nameMap[uid.toUpperCase()]) || uname || uid;
+            if (resolved) {
+              receiptApprovalLogMap[recId] = { userId: uid, userName: resolved };
+            }
+          }
+        });
+      }
+    } catch (e) {}
+  }
   return rows.map(r => {
-    const existing = String(r && r.Created_By_Name || "").trim();
-    if (existing) return r;
-    const creatorId = String(r && r.Created_By || "").trim().toUpperCase();
-    const resolvedName = (creatorId && nameMap[creatorId]) ? nameMap[creatorId] : "";
-    return resolvedName ? Object.assign({}, r, { Created_By_Name: resolvedName }) : r;
+    if (!r) return r;
+    const existingCreator = String(r.Created_By_Name || "").trim();
+    const creatorId = String(r.Created_By || "").trim().toUpperCase();
+    const creatorName = existingCreator || ((creatorId && nameMap[creatorId]) ? nameMap[creatorId] : "");
+
+    const existingApproverName = String(r.Approved_By_Name || "").trim();
+    let approverId = String(r.Approved_By || "").trim();
+    let approverName = existingApproverName;
+    if (!approverName && approverId) {
+      approverName = nameMap[approverId.toUpperCase()] || approverId;
+    }
+    if (!approverName && receiptApprovalLogMap) {
+      const txnKey = String(r.Transaction_ID || "").trim().toUpperCase();
+      const logHit = txnKey ? receiptApprovalLogMap[txnKey] : null;
+      if (logHit) {
+        if (!approverId && logHit.userId) approverId = logHit.userId;
+        approverName = logHit.userName;
+      }
+    }
+    if (!approverName && String(r.Receipt_Status || "").trim().toLowerCase() === "confirmed") {
+      approverName = creatorName || String(r.Created_By || "").trim();
+      if (!approverId && r.Created_By) approverId = String(r.Created_By).trim();
+    }
+
+    const patch = {};
+    if (!existingCreator && creatorName) patch.Created_By_Name = creatorName;
+    if (!String(r.Approved_By || "").trim() && approverId) patch.Approved_By = approverId;
+    if (!existingApproverName && approverName) patch.Approved_By_Name = approverName;
+    return Object.keys(patch).length ? Object.assign({}, r, patch) : r;
+  });
+}
+function enrichInvoiceUserNames_(ss, societyCode, rows) {
+  if (!Array.isArray(rows) || !rows.length) return rows;
+  const nameMap = resolveUserNameMap_(ss, societyCode);
+  return rows.map(r => {
+    if (!r) return r;
+    const existingCreator = String(r.Created_By_Name || "").trim();
+    const creatorId = String(r.Created_By || "").trim().toUpperCase();
+    const creatorName = existingCreator || ((creatorId && nameMap[creatorId]) ? nameMap[creatorId] : "");
+
+    const existingApprover = String(r.Approved_By_Name || "").trim();
+    const approverId = String(r.Approved_By || "").trim().toUpperCase();
+    const approverName =
+      existingApprover ||
+      (approverId ? (nameMap[approverId] || String(r.Approved_By || "").trim()) : "") ||
+      creatorName ||
+      String(r.Created_By || "").trim();
+
+    const patch = {};
+    if (!existingCreator && creatorName) patch.Created_By_Name = creatorName;
+    if (!existingApprover && approverName) patch.Approved_By_Name = approverName;
+    return Object.keys(patch).length ? Object.assign({}, r, patch) : r;
   });
 }
 function receiptVerificationDigest_(societyCode, receiptNo, receiptDateStr, amountNum, flatNo) {
