@@ -241,11 +241,7 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
                 <span className="inline-block rounded bg-[#536B4D]/10 px-2 py-0.5 text-[10px] font-bold tracking-wider text-[#536B4D] uppercase border border-[#536B4D]/30">
                   OWNERSHIP-WISE OUTSTANDING REPORT
                 </span>
-                <p className="mt-0.5 text-[10px] font-semibold text-[#536B4D]">
-                  Segregated by Purpose · Grouped by Floor
-                  {selectedPurposeLabel && selectedPurposeLabel !== 'All Purposes' ? ` (${selectedPurposeLabel})` : ''}
-                </p>
-                <p className="text-[10px] text-gray-500">
+                <p className="mt-0.5 text-[10px] text-gray-500">
                   Report Date: {formatDateDisplay(printedDate)}
                 </p>
               </div>
@@ -364,10 +360,6 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
                                   ownership{pGrp.ownershipCount === 1 ? '' : 's'})
                                 </span>
                               </div>
-                              <span className="inline-flex items-center gap-1 rounded border border-[#536B4D]/40 bg-white px-2 py-0.5 text-[10px] font-bold text-[#29352D] shrink-0">
-                                <span className="text-[#536B4D]">Purpose Total:</span>
-                                <span className="text-red-700">{formatINR(pGrp.totalOutstanding)}</span>
-                              </span>
                             </div>
                           </td>
                         </tr>
@@ -382,10 +374,6 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
                                     <span className="font-normal text-gray-600">
                                       ({grp.ownershipCount} ownership{grp.ownershipCount === 1 ? '' : 's'})
                                     </span>
-                                  </span>
-                                  <span className="text-[10px] font-semibold text-[#536B4D]">
-                                    Floor Due:{' '}
-                                    <span className="font-bold text-red-700">{formatINR(grp.totalOutstanding)}</span>
                                   </span>
                                 </div>
                               </td>

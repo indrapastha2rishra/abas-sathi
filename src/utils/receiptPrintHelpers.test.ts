@@ -12,6 +12,7 @@ import {
   formatPaymentModeWithRef,
   parseReceiptVerificationParams,
   resolveApprovedByName,
+  resolveBankNameForReceipt,
   resolveReceiptCreatorName,
   resolveStrictOwnerDetails,
 } from './receiptPrintHelpers';
@@ -256,4 +257,47 @@ test('buildReceiptVerificationData generates scannable QR matrix and round-trips
   const tampered = parseReceiptVerificationParams(query.replace('4250.00', '9999.00'));
   assert.equal(tampered.isVerificationRequest, true);
   assert.equal(tampered.isValidDigest, false);
+});
+
+test('resolveBankNameForReceipt resolves Bank_Name from matching BankAccountMaster record and falls back cleanly', () => {
+  const bankAccounts = [
+    {
+      BankAccount_ID: 'BANK-01',
+      Bank_Name: 'State Bank of India',
+      Account_Number: '30912345678',
+      Account_Name: 'Indra Prastha Main A/C',
+    },
+    {
+      BankAccount_ID: 'BANK-02',
+      Bank_Name: 'HDFC Bank',
+      Account_Number: '502000998877',
+      Account_Name: 'Sinking Fund A/C',
+    },
+  ] as any[];
+
+  assert.equal(
+    resolveBankNameForReceipt({ Bank_Account: 'bank-01' }, bankAccounts),
+    'State Bank of India'
+  );
+  assert.equal(
+    resolveBankNameForReceipt({ Bank_Account: 'BANK 01' }, bankAccounts),
+    'State Bank of India'
+  );
+  assert.equal(
+    resolveBankNameForReceipt({ Bank_Account: '502000998877' }, bankAccounts),
+    'HDFC Bank'
+  );
+  assert.equal(
+    resolveBankNameForReceipt({ Bank_Account: 'Indra Prastha Main A/C' }, bankAccounts),
+    'State Bank of India'
+  );
+  assert.equal(
+    resolveBankNameForReceipt({ Bank_Account: 'BANK-02', Bank_Name: 'Axis Bank' }, bankAccounts),
+    'Axis Bank'
+  );
+  assert.equal(
+    resolveBankNameForReceipt({ Bank_Account: 'BANK-99' }, bankAccounts),
+    'BANK-99'
+  );
+  assert.equal(resolveBankNameForReceipt({ Bank_Account: '' }, bankAccounts), '');
 });

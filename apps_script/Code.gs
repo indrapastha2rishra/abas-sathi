@@ -3704,7 +3704,8 @@ function settlePayment_(session,body,allowConfirmedAdvance){const vs=session.isP
         ],session);
       }
     }
-    const result={transactionId:receipt.Transaction_ID,receiptNo,bankAccount:bankId,allocated:totalAllocated,unallocated:remaining,approvedBy:session.userId,approvedByName:session.fullName||"",allocationRows:writtenAllocations};writeOperation_(ledger,op,actionKey,receipt.Transaction_ID,"DONE",result);clearFundBalanceCache_(session.societyCode);bumpDashboardCacheVersion_(session.societyCode);auditEvent_(session,"ALLOCATE","Fund Inflow Register",receipt.Transaction_ID,"Allocated="+totalAllocated+", advance="+remaining,receipt,{Receipt_Status:"Confirmed",Receipt_Number:receiptNo,Unallocated_Amount:remaining,Bank_Account:bankId});return json_({status:"success",data:result});
+    const resolvedBankName=bankRec?String(bankRec.Bank_Name||bankRec.Account_Name||""):"";
+    const result={transactionId:receipt.Transaction_ID,receiptNo,bankAccount:bankId,bankName:resolvedBankName,allocated:totalAllocated,unallocated:remaining,approvedBy:session.userId,approvedByName:session.fullName||"",allocationRows:writtenAllocations};writeOperation_(ledger,op,actionKey,receipt.Transaction_ID,"DONE",result);clearFundBalanceCache_(session.societyCode);bumpDashboardCacheVersion_(session.societyCode);auditEvent_(session,"ALLOCATE","Fund Inflow Register",receipt.Transaction_ID,"Allocated="+totalAllocated+", advance="+remaining,receipt,{Receipt_Status:"Confirmed",Receipt_Number:receiptNo,Unallocated_Amount:remaining,Bank_Account:bankId});return json_({status:"success",data:result});
   }finally{lock.releaseLock();}}
 function allocatePayment_(session,body){const vs=resolveViewSession_(session,body||{});requirePermission_(vs,"Bill Wise Details","Can_Edit",vs.role);return settlePayment_(vs,body,true);}
 function parsePaymentReceivedDate_(raw){
@@ -3869,8 +3870,9 @@ function recordConfirmedPayment_(session,body){
     if(totalAllocated>0)journalEntries.push({accountName:"Accounts Receivable",accountType:"Asset",debit:0,credit:totalAllocated,propertyId,ownershipId:own.Ownership_ID,narration:"Allocation for receipt "+receiptNo});
     if(remaining>0)journalEntries.push({accountName:"Resident Advances",accountType:"Liability",debit:0,credit:remaining,propertyId,ownershipId:own.Ownership_ID,narration:"Unallocated advance "+receiptNo});
     postJournalEntry_(ss,"Receipt",transactionId,receivedDate,journalEntries,session);
-    const enrichedReceipt=Object.assign({},receiptRecord,{Created_By_Name:session.fullName||"",Approved_By:session.userId,Approved_By_Name:session.fullName||""});
-    const result={transactionId,receiptNo,bankAccount:bankId,allocated:totalAllocated,unallocated:remaining,receipt:enrichedReceipt,allocationRows:writtenAllocations};
+    const recordedBankName=String(bankRec.Bank_Name||bankRec.Account_Name||"");
+    const enrichedReceipt=Object.assign({},receiptRecord,{Created_By_Name:session.fullName||"",Approved_By:session.userId,Approved_By_Name:session.fullName||"",Bank_Name:recordedBankName});
+    const result={transactionId,receiptNo,bankAccount:bankId,bankName:recordedBankName,allocated:totalAllocated,unallocated:remaining,receipt:enrichedReceipt,allocationRows:writtenAllocations};
     writeOperation_(ledger,opId,"recordConfirmedPayment",transactionId,"DONE",result);
     clearFundBalanceCache_(session.societyCode);
     bumpDashboardCacheVersion_(session.societyCode);
@@ -5061,6 +5063,26 @@ function enrichReceiptCreatorNames_(ss, societyCode, rows) {
       }
     } catch (e) {}
   }
+  let bankNameMap = null;
+  const needsBankLookup = rows.some(r => r && !String(r.Bank_Name || "").trim() && String(r.Bank_Account || "").trim());
+  if (needsBankLookup && ss) {
+    bankNameMap = {};
+    try {
+      const bankSh = ss.getSheetByName("Bank Account Master");
+      if (bankSh && bankSh.getLastRow() >= 2) {
+        sheetObjects_(bankSh).forEach(b => {
+          const bName = String(b.Bank_Name || b.Account_Name || "").trim();
+          if (!bName) return;
+          const bId = String(b.BankAccount_ID || "").trim().toUpperCase();
+          const bAccNo = String(b.Account_Number || "").trim().toUpperCase();
+          const bAccName = String(b.Account_Name || "").trim().toUpperCase();
+          if (bId && !bankNameMap[bId]) bankNameMap[bId] = bName;
+          if (bAccNo && !bankNameMap[bAccNo]) bankNameMap[bAccNo] = bName;
+          if (bAccName && !bankNameMap[bAccName]) bankNameMap[bAccName] = bName;
+        });
+      }
+    } catch (e) {}
+  }
   return rows.map(r => {
     if (!r) return r;
     const existingCreator = String(r.Created_By_Name || "").trim();
@@ -5086,10 +5108,15 @@ function enrichReceiptCreatorNames_(ss, societyCode, rows) {
       if (!approverId && r.Created_By) approverId = String(r.Created_By).trim();
     }
 
+    const existingBankName = String(r.Bank_Name || "").trim();
+    const bankKey = String(r.Bank_Account || "").trim().toUpperCase();
+    const resolvedBankName = existingBankName || ((bankNameMap && bankKey && bankNameMap[bankKey]) ? bankNameMap[bankKey] : "");
+
     const patch = {};
     if (!existingCreator && creatorName) patch.Created_By_Name = creatorName;
     if (!String(r.Approved_By || "").trim() && approverId) patch.Approved_By = approverId;
     if (!existingApproverName && approverName) patch.Approved_By_Name = approverName;
+    if (!existingBankName && resolvedBankName) patch.Bank_Name = resolvedBankName;
     return Object.keys(patch).length ? Object.assign({}, r, patch) : r;
   });
 }

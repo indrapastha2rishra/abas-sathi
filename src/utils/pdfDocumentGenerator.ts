@@ -5,6 +5,7 @@
 
 import { jsPDF } from 'jspdf';
 import type {
+  BankAccountMaster,
   BillWiseDetails,
   FundInflowRegister,
   InvoiceRegister,
@@ -17,6 +18,7 @@ import {
   enrichReceiptAllocationRows,
   formatPaymentModeWithRef,
   resolveApprovedByName,
+  resolveBankNameForReceipt,
   resolveStrictOwnerDetails,
 } from './receiptPrintHelpers';
 import { formatDateDisplay } from './dateFormat';
@@ -781,6 +783,7 @@ export function generateReceiptPdfFile(params: {
   invoices?: InvoiceRegister[];
   owners?: OwnerMaster[];
   ownerships?: OwnershipHistory[];
+  bankAccounts?: BankAccountMaster[];
   creatorName?: string;
   approvedByName?: string;
   verificationBaseUrl?: string;
@@ -794,6 +797,7 @@ export function generateReceiptPdfFile(params: {
     invoices = [],
     owners = [],
     ownerships = [],
+    bankAccounts = [],
     approvedByName,
     societyName = 'Housing Society',
     societyAddress,
@@ -992,10 +996,11 @@ export function generateReceiptPdfFile(params: {
   doc.setFontSize(7.2);
   doc.setTextColor(16, 98, 66);
   doc.text('Valid Electronic Payment Voucher', margin, footerBaseY);
-  if (receipt.Bank_Account) {
+  const resolvedBankName = resolveBankNameForReceipt(receipt as any, bankAccounts);
+  if (resolvedBankName) {
     doc.setFontSize(6.6);
     doc.setTextColor(100, 105, 102);
-    doc.text(`Bank: ${sanitizePdfText(receipt.Bank_Account)}`, margin, footerBaseY + 3.6);
+    doc.text(`Bank: ${sanitizePdfText(resolvedBankName)}`, margin, footerBaseY + 3.6);
   }
 
   const resolvedReceiptApprover =
@@ -1006,9 +1011,9 @@ export function generateReceiptPdfFile(params: {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.8);
     doc.setTextColor(41, 53, 45);
-    doc.text(resolvedReceiptApprover, pageW - margin, footerBaseY - 3.3, {
-      align: 'right',
-      maxWidth: 68,
+    doc.text(resolvedReceiptApprover, pageW - margin - 23, footerBaseY - 3.3, {
+      align: 'center',
+      maxWidth: 46,
     });
   }
 

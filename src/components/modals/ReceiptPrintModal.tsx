@@ -26,6 +26,7 @@ import {
   enrichReceiptAllocationRows,
   formatPaymentModeWithRef,
   resolveApprovedByName,
+  resolveBankNameForReceipt,
   resolveStrictOwnerDetails,
 } from '../../utils/receiptPrintHelpers';
 
@@ -47,8 +48,10 @@ export const ReceiptPrintModal: React.FC = () => {
     setPreviewReceipt,
     billAllocations,
     invoices,
+    receipts,
     owners,
     ownerships,
+    bankAccounts,
     users,
     currentUser,
     auditLogs,
@@ -57,6 +60,7 @@ export const ReceiptPrintModal: React.FC = () => {
     residentProperty,
     societySettings,
     fetchPropertyBillingHistory,
+    ensureBankAccountsLoaded,
   } = useApp();
   const [showWhatsAppModal, setShowWhatsAppModal] = useState(false);
   const sheetRef = useRef<HTMLDivElement | null>(null);
@@ -164,9 +168,40 @@ export const ReceiptPrintModal: React.FC = () => {
     [allocations, mergedInvoices]
   );
 
+  const effectivePreviewReceipt = useMemo(() => {
+    if (!previewReceipt) return null;
+    const txnId = String(previewReceipt.Transaction_ID || '').trim().toUpperCase();
+    const recNo = String(previewReceipt.Receipt_Number || '').trim().toUpperCase();
+    const matchedInState = receipts.find(
+      (r) =>
+        (txnId && String(r.Transaction_ID || '').trim().toUpperCase() === txnId) ||
+        (recNo && String(r.Receipt_Number || '').trim().toUpperCase() === recNo)
+    );
+    return matchedInState ? { ...previewReceipt, ...matchedInState } : previewReceipt;
+  }, [previewReceipt, receipts]);
+
+  useEffect(() => {
+    if (!isVisible || activeRole === 'Resident' || !effectivePreviewReceipt?.Bank_Account) return;
+    if ((effectivePreviewReceipt as any).Bank_Name) return;
+    if (bankAccounts.length === 0) {
+      void ensureBankAccountsLoaded();
+    }
+  }, [
+    isVisible,
+    activeRole,
+    effectivePreviewReceipt,
+    bankAccounts.length,
+    ensureBankAccountsLoaded,
+  ]);
+
   const approvedByName = useMemo(
-    () => resolveApprovedByName(previewReceipt, { users, currentUser, auditLogs }),
-    [previewReceipt, users, currentUser, auditLogs]
+    () => resolveApprovedByName(effectivePreviewReceipt, { users, currentUser, auditLogs }),
+    [effectivePreviewReceipt, users, currentUser, auditLogs]
+  );
+
+  const bankNameDisplay = useMemo(
+    () => resolveBankNameForReceipt(effectivePreviewReceipt as any, bankAccounts) || '—',
+    [effectivePreviewReceipt, bankAccounts]
   );
 
   if (!isVisible || !previewReceipt) return null;
@@ -184,11 +219,12 @@ export const ReceiptPrintModal: React.FC = () => {
 
   const handleDownloadPdf = () => {
     const pdf = generateReceiptPdfFile({
-      receipt: previewReceipt,
+      receipt: effectivePreviewReceipt || previewReceipt,
       allocations,
       invoices: mergedInvoices,
       owners,
       ownerships,
+      bankAccounts,
       societyName,
       societyAddress,
       societyRegistrationNo,
@@ -395,14 +431,18 @@ export const ReceiptPrintModal: React.FC = () => {
                   <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                   Valid Electronic Payment Voucher
                 </p>
-                {activeRole !== 'Resident' && <p className="text-[10px]">Bank: {previewReceipt.Bank_Account || '—'}</p>}
+                {activeRole !== 'Resident' && (
+                  <p data-testid="receipt-bank-name" className="text-[10px]">
+                    Bank: {bankNameDisplay}
+                  </p>
+                )}
               </div>
 
               <div className={`text-right min-w-[150px] shrink-0 ${approvedByName ? 'pt-1' : 'pt-4'}`}>
                 {approvedByName && (
                   <p
                     data-testid="receipt-approved-by"
-                    className="text-[10px] font-semibold text-[#29352D] mb-0.5 leading-tight"
+                    className="w-40 ml-auto text-center text-[10px] font-semibold text-[#29352D] mb-0.5 leading-tight"
                   >
                     {approvedByName}
                   </p>
@@ -436,11 +476,12 @@ export const ReceiptPrintModal: React.FC = () => {
             })}
             createPdf={() =>
               generateReceiptPdfFile({
-                receipt: previewReceipt,
+                receipt: effectivePreviewReceipt || previewReceipt,
                 allocations,
                 invoices: mergedInvoices,
                 owners,
                 ownerships,
+                bankAccounts,
                 societyName,
                 societyAddress,
                 societyRegistrationNo,

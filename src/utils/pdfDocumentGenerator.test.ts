@@ -319,7 +319,7 @@ test('generateReceiptPdfFile omits (Ref: ...) and Society Registration No. line 
   assert.ok(text.includes('via Cash.'));
 });
 
-test('generateReceiptPdfFile prints approver name above Honorary Treasurer without "Approved by:" label', () => {
+test('generateReceiptPdfFile prints approver name above Honorary Treasurer without "Approved by:" label and resolves Bank_Name', () => {
   const result = generateReceiptPdfFile({
     receipt: {
       Transaction_ID: 'TXN-APR-1',
@@ -330,16 +330,25 @@ test('generateReceiptPdfFile prints approver name above Honorary Treasurer witho
       Received_Amount: 2500,
       Received_Mode: 'NEFT',
       Received_Reference: 'NEFT/7788',
+      Bank_Account: 'BANK-SBI-01',
       Receipt_Status: 'Confirmed',
       Approved_By: 'USR-ADM1',
       Approved_By_Name: 'Pradip Kumar Das',
     },
+    bankAccounts: [
+      {
+        BankAccount_ID: 'BANK-SBI-01',
+        Bank_Name: 'State Bank of India',
+      } as any,
+    ],
     societyName: 'Greenwood Residency',
   });
   const text = decodePdfText(result.bytes);
   assert.ok(text.includes('Pradip Kumar Das'));
   assert.ok(!text.includes('Approved by:'));
   assert.ok(text.includes('Honorary Treasurer'));
+  assert.ok(text.includes('Bank: State Bank of India'));
+  assert.ok(!text.includes('BANK-SBI-01'));
 });
 
 test('generateMonthlyStatementPdfFile produces a valid side-by-side binary PDF File with 2-line Receipts using Purpose, Payments, and Signatures', () => {

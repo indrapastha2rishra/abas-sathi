@@ -242,6 +242,7 @@ interface AppContextType {
   periodDataRevision: number;
   fetchModulePeriodPage: <T = any>(params: ModulePeriodPageParams) => Promise<ModulePeriodPageResult<T>>;
   fetchPropertyBillingHistory: (propertyId: string) => Promise<{ invoices: InvoiceRegister[]; receipts: FundInflowRegister[] }>;
+  ensureBankAccountsLoaded: () => Promise<BankAccountMaster[]>;
 
   // Modals & previews
   previewInvoice: InvoiceRegister | null;
@@ -892,11 +893,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       payments_record: ['receipts','invoices','properties','owners','ownershipHistory','bankAccounts','billWiseDetails'],
       payments_receipts: activeRole === 'Resident'
         ? ['financialYears','receipts','invoices','properties','owners','ownershipHistory','billWiseDetails']
-        : ['financialYears','properties','owners','ownershipHistory','billWiseDetails','invoices','receipts'],
+        : ['financialYears','properties','owners','ownershipHistory','billWiseDetails','invoices','receipts','bankAccounts'],
       payments_allocation: activeRole === 'Resident'
         ? ['financialYears','receipts','invoices','billWiseDetails','properties','owners','ownershipHistory']
-        : ['financialYears','properties','owners','ownershipHistory','invoices','receipts','billWiseDetails'],
-      payments_advances: ['receipts','invoices','billWiseDetails','properties','owners','ownershipHistory'], resident_flat: ['properties','owners','ownershipHistory','propertyUtilityDetails','tenants'],
+        : ['financialYears','properties','owners','ownershipHistory','invoices','receipts','billWiseDetails','bankAccounts'],
+      payments_advances: ['receipts','invoices','billWiseDetails','properties','owners','ownershipHistory','bankAccounts'], resident_flat: ['properties','owners','ownershipHistory','propertyUtilityDetails','tenants'],
       resident_bills: ['financialYears','properties','owners','ownershipHistory','receipts','billWiseDetails'], resident_pay: ['invoices','properties','owners','ownershipHistory','receipts','billWiseDetails'], resident_history: ['financialYears','properties','owners','ownershipHistory','receipts','billWiseDetails','invoices'],
       resident_requests: ['activityRequests','properties','ownershipHistory'], requests_all: ['activityRequests','properties'], requests_pending: ['activityRequests','properties'],
       expenses_add: ['expenseCategories','bankAccounts'], expenses_register: ['financialYears','expenseCategories','bankAccounts'],
@@ -1231,7 +1232,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
           // Check if dashboard modules are already warm (<30s); otherwise fetch getRoleDashboardData once and populate all module caches.
           const dashCoreCandidates = activeRole === 'Resident'
             ? ['properties','invoices','receipts','billWiseDetails','activityRequests','notices','gallery','galleryPhotos']
-            : ['properties','owners','ownershipHistory','tenants','rates','financialYears','invoices','receipts','billWiseDetails','expenses','activityRequests','notices','gallery','galleryPhotos','preventiveMaintenance'];
+            : ['properties','owners','ownershipHistory','tenants','rates','financialYears','invoices','receipts','billWiseDetails','expenses','activityRequests','notices','gallery','galleryPhotos','preventiveMaintenance',...(['Admin', 'Accountant'].includes(activeRole) ? ['bankAccounts'] : [])];
           const dashCoreModules = rolePermissions.length > 0
             ? dashCoreCandidates.filter((mod) => permittedRequested.includes(mod))
             : dashCoreCandidates;
@@ -1328,7 +1329,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
                 : rolePermissions;
             const prefetchCandidates = activeRole === 'Resident'
               ? ['propertyUtilityDetails', 'galleryPhotos', 'financialYears']
-              : ['owners', 'ownershipHistory', 'rates', 'expenseCategories', 'financialYears', 'galleryPhotos'];
+              : ['owners', 'ownershipHistory', 'rates', 'expenseCategories', 'financialYears', 'galleryPhotos', ...(['Admin', 'Accountant'].includes(activeRole) ? ['bankAccounts'] : [])];
             const calcModulesToVerify =
               dashLoadedOk && activeRole !== 'Resident'
                 ? Array.from(reportCalculationKeys).filter((mod) => canLoadModule(mod, effectivePerms))
@@ -1683,6 +1684,48 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       return await task;
     } finally {
       inFlightPropertyHistoryReads.current.delete(cacheKey);
+    }
+  };
+
+  const ensureBankAccountsLoaded = async (): Promise<BankAccountMaster[]> => {
+    if (bankAccounts.length > 0) return bankAccounts;
+    if (!['Admin', 'Accountant'].includes(activeRole)) return bankAccounts;
+    const baseUrl = googleConfig.appsScriptWebAppUrl.trim();
+    let saved: any = {};
+    try { saved = JSON.parse(localStorage.getItem('abasSathiSession') || '{}'); } catch {}
+    if (!saved.token || !baseUrl) return bankAccounts;
+    const sessionRole = normalizeAuthRole(saved.user?.role) || saved.user?.role || activeRole;
+    const scopeKey = buildScopeKey(saved.societyCode, saved.user?.userId, sessionRole, isResidentMode, currentPreviewScope);
+    const cacheKey = `${scopeKey}:bankAccounts`;
+    const cached = moduleDataCache.current.get(cacheKey);
+    if (cached && Array.isArray(cached.data) && cached.data.length > 0 && Date.now() - cached.at < readCacheTtlMs) {
+      setBankAccounts(cached.data as BankAccountMaster[]);
+      return cached.data as BankAccountMaster[];
+    }
+    try {
+      const first: any = await apiCall('getModuleData', {
+        module: 'bankAccounts',
+        page: 1,
+        limit: 200,
+      });
+      const rows: any[] = Array.isArray(first?.data) ? [...first.data] : [];
+      const totalPages = Math.min(20, Math.max(1, Number(first?.pagination?.totalPages || 1)));
+      for (let p = 2; p <= totalPages; p += 1) {
+        const next: any = await apiCall('getModuleData', {
+          module: 'bankAccounts',
+          page: p,
+          limit: 200,
+        });
+        if (Array.isArray(next?.data)) rows.push(...next.data);
+      }
+      const normalized = normalizeModuleRows(rows) as BankAccountMaster[];
+      const now = Date.now();
+      moduleDataCache.current.set(cacheKey, { at: now, data: normalized });
+      writeScopedSnapshotModules(scopeKey, { bankAccounts: normalized }, now);
+      setBankAccounts(normalized);
+      return normalized;
+    } catch {
+      return bankAccounts;
     }
   };
 
@@ -2159,12 +2202,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     const result: any = await apiCall('confirmPayment', { transactionId: receipt.Transaction_ID, allocations });
     const allocated = toInvoiceAmount(result.data?.allocated || 0), unallocated = toInvoiceAmount(result.data?.unallocated || 0);
     const allocMap = new Map(allocations.map(x => [x.invoiceId, x.amount]));
+    const confirmedBankId = String(result.data?.bankAccount || receipt.Bank_Account || '');
+    const matchedBank = bankAccounts.find(
+      (b) => String(b.BankAccount_ID || '').trim().toUpperCase() === confirmedBankId.trim().toUpperCase()
+    );
     const confirmedReceipt: FundInflowRegister = {
       ...receipt,
       Receipt_Status: 'Confirmed',
       Unallocated_Amount: unallocated,
       Receipt_Number: result.data?.receiptNo || receipt.Receipt_Number || '',
-      Bank_Account: result.data?.bankAccount || receipt.Bank_Account,
+      Bank_Account: confirmedBankId,
+      ...(result.data?.bankName || matchedBank?.Bank_Name
+        ? { Bank_Name: String(result.data?.bankName || matchedBank?.Bank_Name) }
+        : {}),
       Approved_By: result.data?.approvedBy || receipt.Approved_By || currentUser.UserID,
       Approved_By_Name: result.data?.approvedByName || receipt.Approved_By_Name || currentUser.Full_Name,
     };
@@ -2221,11 +2271,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     const data = result?.data || {};
     const rawReceipt = data.receipt || {};
     const normalizedReceipt = (normalizeModuleRows([rawReceipt])[0] || rawReceipt) as FundInflowRegister;
+    const recordedBankId = String(data.bankAccount || normalizedReceipt.Bank_Account || params.bankAccount);
+    const recordedBank = bankAccounts.find(
+      (b) => String(b.BankAccount_ID || '').trim().toUpperCase() === recordedBankId.trim().toUpperCase()
+    );
     const confirmedReceipt: FundInflowRegister = {
       ...normalizedReceipt,
       Transaction_ID: String(data.transactionId || normalizedReceipt.Transaction_ID || ''),
       Receipt_Number: String(data.receiptNo || normalizedReceipt.Receipt_Number || ''),
-      Bank_Account: String(data.bankAccount || normalizedReceipt.Bank_Account || params.bankAccount),
+      Bank_Account: recordedBankId,
+      ...((normalizedReceipt as any).Bank_Name || data.bankName || recordedBank?.Bank_Name
+        ? { Bank_Name: String((normalizedReceipt as any).Bank_Name || data.bankName || recordedBank?.Bank_Name) }
+        : {}),
       Receipt_Status: 'Confirmed',
       Unallocated_Amount: toInvoiceAmount(data.unallocated ?? normalizedReceipt.Unallocated_Amount ?? 0),
       Created_By_Name: normalizedReceipt.Created_By_Name || currentUser.Full_Name,
@@ -2436,6 +2493,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         periodDataRevision,
         fetchModulePeriodPage,
         fetchPropertyBillingHistory,
+        ensureBankAccountsLoaded,
         previewInvoice,
         setPreviewInvoice,
         previewReceipt,

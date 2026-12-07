@@ -2915,6 +2915,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                 invoices,
                 owners,
                 ownerships,
+                bankAccounts,
                 creatorName: whatsappReceipt.rec.Created_By_Name || (whatsappReceipt.rec.Created_By === currentUser.UserID ? currentUser.Full_Name : undefined),
                 societyName: societySettings.societyName || translations.en.appName,
                 societyAddress: societySettings.societyAddress,

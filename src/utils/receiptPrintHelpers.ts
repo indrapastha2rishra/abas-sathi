@@ -5,6 +5,7 @@
 
 import QRCode from 'qrcode';
 import type {
+  BankAccountMaster,
   BillWiseDetails,
   FundInflowRegister,
   InvoiceRegister,
@@ -271,6 +272,47 @@ export function resolveApprovedByName(
   }
 
   return fallback;
+}
+
+export function resolveBankNameForReceipt(
+  receipt:
+    | {
+        Bank_Name?: unknown;
+        Bank_Account?: unknown;
+      }
+    | null
+    | undefined,
+  bankAccounts: BankAccountMaster[] = []
+): string {
+  if (!receipt) return '';
+  const directBankName = cleanStr(receipt.Bank_Name);
+  if (directBankName) return directBankName;
+
+  const rawBankAccount = cleanStr(receipt.Bank_Account);
+  if (!rawBankAccount) return '';
+
+  const targetId = normId(rawBankAccount);
+  const compactNorm = (v: unknown) => normId(v).replace(/[^A-Z0-9]/g, '');
+  const targetCompact = compactNorm(rawBankAccount);
+  const list = bankAccounts || [];
+
+  const matched =
+    list.find((b) => normId(b.BankAccount_ID) === targetId) ||
+    list.find((b) => normId(b.Account_Number) === targetId) ||
+    list.find((b) => normId(b.Account_Name) === targetId) ||
+    list.find((b) => normId(b.Bank_Name) === targetId) ||
+    (targetCompact
+      ? list.find(
+          (b) =>
+            compactNorm(b.BankAccount_ID) === targetCompact ||
+            compactNorm(b.Account_Number) === targetCompact
+        )
+      : undefined);
+
+  const matchedBankName = cleanStr(matched?.Bank_Name) || cleanStr(matched?.Account_Name);
+  if (matchedBankName) return matchedBankName;
+
+  return rawBankAccount;
 }
 
 export interface ReceiptVerificationFields {
