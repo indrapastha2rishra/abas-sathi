@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { tx, translateRole } from '../../utils/i18n';
 import { LayoutDashboard, Building2, Receipt, CreditCard, Wrench, TrendingDown, BarChart3, Settings, Home, FileText, Clock, Image, ShieldCheck, BookOpen, ChevronDown, ChevronRight } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface Props { isOpen:boolean; onClose:()=>void; }
 type NavItem={id:string;label:string;module:string;action?:'Can_View'|'Can_Create'|'Can_Edit'|'Can_Approve';icon?:any;adminOnlyActual?:boolean};
@@ -83,6 +84,15 @@ export const Sidebar:React.FC<Props> = ({isOpen,onClose}) => {
           })}
           {['Account Heads','Financial Year Management','Bank Accounts','Properties & Residents','Expenses'].some(m=>hasPermission(m,'Can_View'))&&<button onClick={()=>nav('settings_master')} className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold ${activeTab==='settings_master'?'bg-[#536B4D] text-white':'text-[#29352D] hover:bg-[#F7F4EC]'}`}><BookOpen size={16}/>{t.navMasterData}</button>}
         </>}
+        <div className="md:hidden">
+          <PWAInstallButton
+            variant="menu"
+            language={language}
+            onAfterAction={() => {
+              if (window.innerWidth < 768) onClose();
+            }}
+          />
+        </div>
         <div className="rounded-xl bg-[#F7F4EC] p-3 text-xs border border-[#E8E1D4] space-y-1"><p className="font-bold text-[#536B4D]">{tx(language,'Developer: Sanju Kr. Mallik','নির্মাতা: সঞ্জু কু. মল্লিক')}</p><p className="text-[11px] text-[#29352D]/70">{tx(language,'Version: 6.0.0','সংস্করণ: 6.0.0')}</p><p className="text-[10px] text-[#C97958] font-medium">{tx(language,'FY 2026-2027 (Active)','অর্থবছর 2026-2027 (সক্রিয়)')}</p>{activeRole!==actualRole&&<p className="text-[10px] font-semibold text-blue-700 flex items-center gap-1"><ShieldCheck size={12}/>{`${translateRole(activeRole, language)} ${tx(language,'Preview Mode','প্রিভিউ মোড')}`}</p>}</div>
       </div>
     </aside>

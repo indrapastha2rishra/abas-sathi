@@ -636,6 +636,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     let saved: any = {};
     try { saved = JSON.parse(localStorage.getItem('abasSathiSession') || '{}'); } catch {}
     if (!saved.token) throw new Error('Your login session has expired. Please sign in again.');
+    const readActions = new Set(['getModuleData','getMyPermissions','getDashboardData','getRoleDashboardData','getDashboardSummary','getReports','getFundBalanceSummary','getYearEndClosingPreview','listReportSnapshots','getElectricityPreviousReadings']);
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      if (!readActions.has(action)) {
+        throw new BackendRequestError(
+          'You are currently offline. Financial transactions and database updates are disabled until you reconnect.',
+          undefined,
+          true,
+          'OFFLINE'
+        );
+      }
+      throw new BackendRequestError(
+        'You are currently offline. Please reconnect to access the latest apartment data.',
+        undefined,
+        true,
+        'OFFLINE'
+      );
+    }
+
     const suppliedId = typeof payload.requestId === 'string' ? payload.requestId : '';
     const requestPayload = { ...payload }; delete requestPayload.requestId;
     const fingerprint = action + '|' + JSON.stringify(requestPayload);
@@ -665,7 +683,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       'approveExpense','markExpensePaid','cancelExpense',
       'postOpeningBalances','finalizeYearEndClosing'
     ]);
-    const readActions = new Set(['getModuleData','getMyPermissions','getDashboardData','getRoleDashboardData','getDashboardSummary','getReports','getFundBalanceSummary','getYearEndClosingPreview','listReportSnapshots','getElectricityPreviousReadings']);
     const heavyReadActions = new Set(['getDashboardSummary','getRoleDashboardData','getDashboardData','getReports','getFundBalanceSummary','getYearEndClosingPreview']);
     const requestTimeoutMs = action === 'uploadPrivateFile' ? 60000 : heavyReadActions.has(action) ? 45000 : 30000;
     try {

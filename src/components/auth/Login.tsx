@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { authRequest, backendUrl, BackendRequestError } from '../../utils/authClient';
 import { formatFriendlyLoginError, isStrongPassword, normalizeAuthRole } from '../../utils/authValidation';
+import { PWAInstallButton } from '../common/PWAInstallButton';
 
 type Props = { onLogin: (session: any) => void };
 type Mode = 'login' | 'forgot' | 'reset';
@@ -501,6 +502,9 @@ export const Login: React.FC<Props> = ({ onLogin }) => {
                 : 'Your password is verified by the society backend. Contact your Society Admin if your account needs approval.'}</span>
             </div>
           )}
+          <div className="mt-4 flex flex-col items-center">
+            <PWAInstallButton variant="login" language={language} />
+          </div>
         </div>
         <p className="mt-5 text-center text-xs text-slate-400">ABAS SATHI · Secure Society Access</p>
       </section>

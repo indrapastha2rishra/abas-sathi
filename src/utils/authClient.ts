@@ -49,6 +49,15 @@ export async function authRequest<T = any>(
   payload: Record<string, unknown>,
   options: AuthRequestOptions = {}
 ): Promise<T> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new BackendRequestError(
+      'You are currently offline. Please reconnect to access the latest apartment data.',
+      undefined,
+      true,
+      'OFFLINE'
+    );
+  }
+
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timeoutMs = Math.max(1000, Number(options.timeoutMs) || 25000);
   const timeout = controller

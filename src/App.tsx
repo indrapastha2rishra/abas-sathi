@@ -15,6 +15,7 @@ import { ADMIN_PREVIEW_ROLES } from './utils/rolePreviewHelpers';
 import { Header } from './components/common/Header';
 import { Sidebar } from './components/common/Sidebar';
 import { MobileBottomNav } from './components/common/MobileBottomNav';
+import { OfflineBanner } from './components/common/OfflineBanner';
 import { AdminDashboard } from './components/dashboard/AdminDashboard';
 import { ResidentDashboard } from './components/dashboard/ResidentDashboard';
 import { PropertiesView } from './components/properties/PropertiesView';
@@ -202,6 +203,7 @@ const MainLayout: React.FC = () => {
     <div className="min-h-screen bg-[#F7F4EC] text-[#29352D] flex flex-col">
       {/* Top Header */}
       <Header onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
+      <OfflineBanner language={language} />
 
       <div className="flex flex-1">
         {/* Navigation Sidebar */}
@@ -427,25 +429,35 @@ export default function App() {
   );
   const isReceiptVerification = new URLSearchParams(verificationSearch).get('verifyReceipt') === '1';
 
-  if (isReceiptVerification) {
-    return (
-      <ReceiptVerificationView
-        search={verificationSearch}
-        onBackToApp={() => {
-          if (typeof window !== 'undefined') {
-            window.history.replaceState({}, '', window.location.pathname || '/');
-          }
-          setVerificationSearch('');
-        }}
-      />
-    );
-  }
-
   const gateLang: Language = (() => {
     try { return localStorage.getItem('abasSathiLanguage') === 'bn' ? 'bn' : 'en'; } catch { return 'en'; }
   })();
 
-  if (!session) return <Login onLogin={(newSession) => { setSession(newSession); setSessionCheck('verified'); }} />;
+  if (isReceiptVerification) {
+    return (
+      <>
+        <OfflineBanner language={gateLang} />
+        <ReceiptVerificationView
+          search={verificationSearch}
+          onBackToApp={() => {
+            if (typeof window !== 'undefined') {
+              window.history.replaceState({}, '', window.location.pathname || '/');
+            }
+            setVerificationSearch('');
+          }}
+        />
+      </>
+    );
+  }
+
+  if (!session) {
+    return (
+      <>
+        <OfflineBanner language={gateLang} />
+        <Login onLogin={(newSession) => { setSession(newSession); setSessionCheck('verified'); }} />
+      </>
+    );
+  }
 
   return (
     <AppProvider

@@ -22,6 +22,7 @@ import {
   CheckCircle2,
   AlertCircle,
 } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface Props {
   onToggleSidebar: () => void;
@@ -142,6 +143,9 @@ export const Header: React.FC<Props> = ({ onToggleSidebar }) => {
             <Languages className="h-4 w-4 text-[#536B4D]" />
             <span className="font-bold">{language === 'en' ? 'বাংলা' : 'English'}</span>
           </button>
+
+          {/* PWA Install App Button */}
+          <PWAInstallButton variant="header" language={language} />
 
           {actualRole === 'Admin' && (
             <div className="flex items-center gap-1.5 rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-2.5 py-1.5">
