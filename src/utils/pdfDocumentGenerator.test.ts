@@ -422,3 +422,89 @@ test('generateInvoicePdfFile handles negative round-off Discount_Amount cleanly'
   assert.ok(text.includes('+Rs. 0.25'));
 });
 
+test('generateInvoicePdfFile renders full Outstanding Bills Invoice Numbers on a single line without wrapping trailing digits', () => {
+  const result = generateInvoicePdfFile({
+    invoice: {
+      InvoiceID: 'INV-17',
+      Invoice_Number: 'SO001/MNT/2026-27/0141',
+      Flat_Number: '101',
+      Owner_Name: 'Kartick Das',
+      Purpose: 'Maintenance',
+      Billing_Date: '2026-11-30',
+      Bill_Period_From: '2026-11-01',
+      Bill_Period_To: '2026-11-30',
+      Due_Date: '2026-12-10',
+      Area_SqFt: 494,
+      Unit_Of_Measure: 'Sq.Ft.',
+      Rate_Per_SqFt_Unit: 0.5,
+      Charge_Amount: 247,
+      Net_Charge_Amount: 247,
+      Paid_Amount: 0,
+      Outstanding_Amount: 247,
+      Invoice_Status: 'Unpaid',
+    },
+    societyName: 'Indra Prastha-II',
+    outstandingBillsAsOn: {
+      rows: [
+        {
+          invoiceId: 'INV-1',
+          invoiceNumber: 'SO001/MNT/2025-26/0061',
+          billingDate: '2025-07-31',
+          billingPeriodFrom: '2025-07-01',
+          billingPeriodTo: '2025-07-31',
+          purpose: 'Maintenance',
+          invoiceAmount: 247,
+          paidAmount: 11,
+          outstandingAmount: 236,
+        },
+        {
+          invoiceId: 'INV-2',
+          invoiceNumber: 'SO001/MNT/2025-26/0081',
+          billingDate: '2025-08-31',
+          billingPeriodFrom: '2025-08-01',
+          billingPeriodTo: '2025-08-31',
+          purpose: 'Maintenance',
+          invoiceAmount: 247,
+          paidAmount: 0,
+          outstandingAmount: 247,
+        },
+        {
+          invoiceId: 'INV-17',
+          invoiceNumber: 'SO001/MNT/2026-27/0141',
+          billingDate: '2026-11-30',
+          billingPeriodFrom: '2026-11-01',
+          billingPeriodTo: '2026-11-30',
+          purpose: 'Maintenance',
+          invoiceAmount: 247,
+          paidAmount: 0,
+          outstandingAmount: 247,
+        },
+        {
+          invoiceId: 'INV-18',
+          invoiceNumber: 'SO001/MAINT/2026-27/00001',
+          billingDate: '2026-12-31',
+          billingPeriodFrom: '2026-12-01',
+          billingPeriodTo: '2026-12-31',
+          purpose: 'Special Maintenance',
+          invoiceAmount: 500,
+          paidAmount: 0,
+          outstandingAmount: 500,
+        },
+      ],
+      totalOutstanding: 1230,
+    },
+  });
+
+  const text = decodePdfText(result.bytes);
+  assert.ok(text.includes('(SO001/MNT/2025-26/0061) Tj'));
+  assert.ok(text.includes('(SO001/MNT/2025-26/0081) Tj'));
+  assert.ok(text.includes('(SO001/MAINT/2026-27/00001) Tj'));
+  // Header + Outstanding Bills table should both contain the full unbroken string
+  const matches0141 = text.match(/\(SO001\/MNT\/2026-27\/0141\) Tj/g) || [];
+  assert.equal(matches0141.length, 2);
+  assert.ok(!text.includes('(SO001/MNT/2025-26/006) Tj'));
+  assert.ok(!text.includes('(SO001/MNT/2025-26/008) Tj'));
+  assert.ok(!text.includes('(SO001/MNT/2026-27/014) Tj'));
+});
+
+

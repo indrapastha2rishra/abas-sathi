@@ -52,6 +52,27 @@ function sanitizePdfText(value: unknown, fallback = '-'): string {
   return cleaned || fallback;
 }
 
+function drawSingleLinePdfText(
+  doc: jsPDF,
+  text: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  baseFontSize: number,
+  minFontSize = 4.6
+): void {
+  let fontSize = baseFontSize;
+  doc.setFontSize(fontSize);
+  while (fontSize > minFontSize && doc.getTextWidth(text) > maxWidth) {
+    fontSize = Math.round((fontSize - 0.2) * 10) / 10;
+    doc.setFontSize(fontSize);
+  }
+  doc.text(text, x, y);
+  if (fontSize !== baseFontSize) {
+    doc.setFontSize(baseFontSize);
+  }
+}
+
 function fmtPdfINR(amount: unknown): string {
   const num = roundMoney(toInvoiceAmount(amount));
   const sign = num < 0 ? '-' : '';
@@ -611,8 +632,8 @@ export function generateInvoicePdfFile(params: {
   const oRows = outstandingBillsAsOn?.rows ?? [];
   if (oRows.length > 0) {
     const colInvX = margin + 2;
-    const colDateX = margin + 30;
-    const colPeriodX = margin + 50;
+    const colDateX = margin + 37;
+    const colPeriodX = margin + 54;
     const colPurposeX = margin + 88;
     const colAmtR = margin + 137;
     const colPaidR = margin + 159;
@@ -648,12 +669,33 @@ export function generateInvoicePdfFile(params: {
       doc.setTextColor(41, 53, 45);
       doc.setDrawColor(232, 225, 212);
       doc.rect(margin, y, contentW, 4.4, 'S');
-      doc.text(sanitizePdfText(row.invoiceNumber), colInvX, y + 3.1, { maxWidth: 27 });
+      drawSingleLinePdfText(
+        doc,
+        sanitizePdfText(row.invoiceNumber),
+        colInvX,
+        y + 3.1,
+        colDateX - colInvX - 1.5,
+        6.6
+      );
       doc.setFont('helvetica', 'normal');
       doc.text(sanitizePdfText(formatDateDisplay(row.billingDate, '-')), colDateX, y + 3.1);
       const rowPeriod = `${formatDateDisplay(row.billingPeriodFrom, '-')} to ${formatDateDisplay(row.billingPeriodTo, '-')}`;
-      doc.text(sanitizePdfText(rowPeriod), colPeriodX, y + 3.1, { maxWidth: 37 });
-      doc.text(sanitizePdfText(row.purpose, '-'), colPurposeX, y + 3.1, { maxWidth: 28 });
+      drawSingleLinePdfText(
+        doc,
+        sanitizePdfText(rowPeriod),
+        colPeriodX,
+        y + 3.1,
+        colPurposeX - colPeriodX - 1.5,
+        6.6
+      );
+      drawSingleLinePdfText(
+        doc,
+        sanitizePdfText(row.purpose, '-'),
+        colPurposeX,
+        y + 3.1,
+        colAmtR - 19 - colPurposeX,
+        6.6
+      );
       doc.text(fmtPdfINR(row.invoiceAmount), colAmtR, y + 3.1, { align: 'right' });
       doc.setTextColor(4, 120, 87);
       doc.text(fmtPdfINR(row.paidAmount), colPaidR, y + 3.1, { align: 'right' });
@@ -907,9 +949,9 @@ export function generateReceiptPdfFile(params: {
       doc.setTextColor(41, 53, 45);
       doc.setDrawColor(232, 225, 212);
       doc.rect(margin, y, contentW, 4.8, 'S');
-      doc.text(sanitizePdfText(row.invoiceNumber, 'N/A'), cInvX, y + 3.3, { maxWidth: 30 });
-      doc.text(sanitizePdfText(row.billingPeriod, 'N/A'), cPerX, y + 3.3, { maxWidth: 48 });
-      doc.text(sanitizePdfText(row.purpose, 'N/A'), cPurX, y + 3.3, { maxWidth: 30 });
+      drawSingleLinePdfText(doc, sanitizePdfText(row.invoiceNumber, 'N/A'), cInvX, y + 3.3, 30.5, 6.6);
+      drawSingleLinePdfText(doc, sanitizePdfText(row.billingPeriod, 'N/A'), cPerX, y + 3.3, 48.5, 6.6);
+      drawSingleLinePdfText(doc, sanitizePdfText(row.purpose, 'N/A'), cPurX, y + 3.3, 30, 6.6);
       doc.text(fmtPdfINR(row.outstandingBefore), cAmtR, y + 3.3, { align: 'right' });
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(16, 98, 66);

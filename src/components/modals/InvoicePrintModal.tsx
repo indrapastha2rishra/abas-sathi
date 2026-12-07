@@ -11,6 +11,7 @@ import {
   computeInvoicePaidAsOnDate,
   computeLastPaymentDetailsAsOnBillingDate,
   computeOutstandingBillsAsOnBillingDate,
+  resolveInvoiceCalculationMethod,
 } from '../../utils/invoicePrintHelpers';
 import type { FundInflowRegister, InvoiceRegister } from '../../types/database';
 import { Download, MessageCircle, Printer, X } from 'lucide-react';
@@ -282,9 +283,8 @@ export const InvoicePrintModal: React.FC = () => {
     areaItems.push({ label: basisLabel, value: `${previewInvoice.Area_SqFt} ${previewInvoice.Unit_Of_Measure || 'Sq.Ft.'}` });
   }
 
-  const calculationMethodDisplay = String(
-    previewInvoice.Calculation_Method || matchedRate?.Calculation_Method || ''
-  ).trim() || '—';
+  const calculationMethodDisplay =
+    resolveInvoiceCalculationMethod(previewInvoice, effectiveInvoices, matchedRate) || '—';
   const invoiceDescriptionDisplay = String(previewInvoice.Invoice_Description || '').trim() || '—';
 
   const handlePrint = () => {

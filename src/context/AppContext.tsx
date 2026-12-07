@@ -118,6 +118,7 @@ const normalizeModuleRows = (rows: any[]) => (Array.isArray(rows) ? rows : []).m
     let normalized = keyOfHeader(key);
     const rawHeader = String(key).trim().toLowerCase().replace(/\s+/g, '_');
     if (/^super_built[- _]up(_area)?$/.test(rawHeader)) normalized = 'Super_Built_up_Area';
+    if (/^calc(?:ulation)?[- _]?method$/i.test(rawHeader)) normalized = 'Calculation_Method';
     const aliases: Record<string, string> = {
       Flat_No: 'Flat_No', Flat_No_: 'Flat_No', Floor_No: 'Floor_No',
       Block_Tower: 'Block_Tower', Property_Type: 'Property_Type',
@@ -171,11 +172,8 @@ const normalizeModuleRows = (rows: any[]) => (Array.isArray(rows) ? rows : []).m
   if (out.Area_Basis !== undefined && String(out.Area_Basis).trim() !== '') {
     out.Area_Basis = normalizeAreaBasis(out.Area_Basis);
   }
-  if (
-    out.Calculation_Method !== undefined ||
-    (out.RateID !== undefined && out.Area_Basis !== undefined)
-  ) {
-    out.Calculation_Method = normalizeCalculationMethod(out.Calculation_Method, out.Area_Basis);
+  if (out.Calculation_Method !== undefined && out.Calculation_Method !== null) {
+    out.Calculation_Method = String(out.Calculation_Method).trim();
   }
   return out;
 });
@@ -824,7 +822,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
           }) as RateMaster[]);
           break;
         case 'ratePropertyMapping': setRatePropertyMappings(normalizedRows as RatePropertyMapping[]); break;
-        case 'invoices': setInvoices(normalizedRows as InvoiceRegister[]); break;
+        case 'invoices': {
+          const nextInvoices = normalizedRows as InvoiceRegister[];
+          setInvoices(nextInvoices);
+          setPreviewInvoice((curr) => {
+            if (!curr) return curr;
+            const currId = String(curr.InvoiceID || '').trim().toUpperCase();
+            const currNo = String(curr.Invoice_Number || '').trim().toUpperCase();
+            const updated = nextInvoices.find(
+              (inv) =>
+                (currId && String(inv.InvoiceID || '').trim().toUpperCase() === currId) ||
+                (currNo && String(inv.Invoice_Number || '').trim().toUpperCase() === currNo)
+            );
+            return updated ? { ...curr, ...updated } : curr;
+          });
+          break;
+        }
         case 'receipts': setReceipts(normalizedRows as FundInflowRegister[]); break;
         case 'billWiseDetails': setBillAllocations(normalizedRows as BillWiseDetails[]); break;
         case 'expenses': setExpenses(normalizedRows as ExpenseRegister[]); break;

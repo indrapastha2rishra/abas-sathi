@@ -354,3 +354,29 @@ export function computeOutstandingBillsAsOnBillingDate(
   const totalOutstanding = roundMoney(rows.reduce((sum, r) => sum + r.outstandingAmount, 0));
   return { rows, totalOutstanding };
 }
+
+/**
+ * Resolves the display Calculation Method primarily from the Invoice_Register row
+ * (`Calculation_Method` column), falling back to a matched register entry and
+ * finally to Rate Master only if the invoice row itself is blank.
+ */
+export function resolveInvoiceCalculationMethod(
+  invoice: Partial<InvoiceRegister> | null | undefined,
+  registerInvoices: Array<Partial<InvoiceRegister>> = [],
+  fallbackRate?: { Calculation_Method?: unknown } | null
+): string {
+  const direct = String(invoice?.Calculation_Method ?? '').trim();
+  if (direct) return direct;
+
+  const targetId = String(invoice?.InvoiceID ?? '').trim().toUpperCase();
+  const targetNo = String(invoice?.Invoice_Number ?? '').trim().toUpperCase();
+  const matchedRegister = (registerInvoices || []).find(
+    (row) =>
+      (targetId && String(row?.InvoiceID ?? '').trim().toUpperCase() === targetId) ||
+      (targetNo && String(row?.Invoice_Number ?? '').trim().toUpperCase() === targetNo)
+  );
+  const fromRegister = String(matchedRegister?.Calculation_Method ?? '').trim();
+  if (fromRegister) return fromRegister;
+
+  return String(fallbackRate?.Calculation_Method ?? '').trim();
+}

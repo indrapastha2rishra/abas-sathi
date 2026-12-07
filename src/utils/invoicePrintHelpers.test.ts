@@ -4,6 +4,7 @@ import {
   computeInvoicePaidAsOnDate,
   computeLastPaymentDetailsAsOnBillingDate,
   computeOutstandingBillsAsOnBillingDate,
+  resolveInvoiceCalculationMethod,
 } from './invoicePrintHelpers';
 import type { BillWiseDetails, FundInflowRegister, InvoiceRegister } from '../types/database';
 
@@ -267,4 +268,35 @@ test('Scenario 9: Outstanding Bills as on Billing Date excludes future, cancelle
   );
   assert.equal(fullOs.rows.length, 0);
   assert.equal(fullOs.totalOutstanding, 0);
+});
+
+test('resolveInvoiceCalculationMethod links exact Calculation_Method from Invoice_Register before rate fallback', () => {
+  const customInv = makeInv({
+    InvoiceID: 'INV-CUSTOM',
+    Calculation_Method: 'Carpet Area × ₹2.50 / Sq.Ft.' as any,
+  });
+  assert.equal(
+    resolveInvoiceCalculationMethod(customInv, [], { Calculation_Method: 'Fixed Amount' }),
+    'Carpet Area × ₹2.50 / Sq.Ft.'
+  );
+
+  const blankDirectInv = makeInv({
+    InvoiceID: 'INV-SYNC',
+    Invoice_Number: 'INV/2026/010',
+    Calculation_Method: '' as any,
+  });
+  const registerCopy = makeInv({
+    InvoiceID: 'INV-SYNC',
+    Invoice_Number: 'INV/2026/010',
+    Calculation_Method: 'Quantity × Rate',
+  });
+  assert.equal(
+    resolveInvoiceCalculationMethod(blankDirectInv, [registerCopy], { Calculation_Method: 'Fixed Amount' }),
+    'Quantity × Rate'
+  );
+
+  assert.equal(
+    resolveInvoiceCalculationMethod(blankDirectInv, [], { Calculation_Method: 'Fixed Amount' }),
+    'Fixed Amount'
+  );
 });
