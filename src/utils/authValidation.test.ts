@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  formatFriendlyForgotPasswordError,
   isStrongPassword,
   isAllowedAuthRole,
   isActiveAuthenticatedProfile,
+  isValidEmailAddress,
   normalizeAuthRole,
 } from './authValidation';
 
@@ -50,3 +52,24 @@ test('authenticated profile must be active and have a supported role and user id
     Account_Status: 'Active', Role: 'Resident', UserID: '',
   }), false);
 });
+
+test('email validator rejects malformed addresses and accepts valid emails', () => {
+  assert.equal(isValidEmailAddress('resident@example.com'), true);
+  assert.equal(isValidEmailAddress('  admin+so001@society.org.in  '), true);
+  assert.equal(isValidEmailAddress(''), false);
+  assert.equal(isValidEmailAddress('not-an-email'), false);
+  assert.equal(isValidEmailAddress('user@missingtld'), false);
+  assert.equal(isValidEmailAddress('user name@example.com'), false);
+});
+
+test('forgot-password error formatter surfaces network, cooldown, expiry, and replay states without account enumeration', () => {
+  assert.match(formatFriendlyForgotPasswordError({ code: 'OFFLINE' }, 'en', 'request'), /offline/i);
+  assert.match(formatFriendlyForgotPasswordError({ code: 'TIMEOUT' }, 'en', 'request'), /too long to respond/i);
+  assert.match(formatFriendlyForgotPasswordError({ code: 'NETWORK_ERROR' }, 'en', 'request'), /internet connection/i);
+  assert.match(formatFriendlyForgotPasswordError({ code: 'RATE_LIMITED' }, 'en', 'request'), /cooldown/i);
+  assert.match(formatFriendlyForgotPasswordError({ code: 'EMAIL_QUOTA_EXCEEDED' }, 'en', 'request'), /quota/i);
+  assert.match(formatFriendlyForgotPasswordError({ code: 'OTP_EXPIRED' }, 'en', 'verify'), /expired/i);
+  assert.match(formatFriendlyForgotPasswordError({ code: 'OTP_ALREADY_USED' }, 'en', 'verify'), /already been used/i);
+  assert.match(formatFriendlyForgotPasswordError({ code: 'INVALID_OTP' }, 'en', 'verify'), /Invalid verification code/i);
+});
+

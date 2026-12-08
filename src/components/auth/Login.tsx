@@ -4,7 +4,13 @@ import {
   Eye, EyeOff, Zap, UserRound, Trash2, Mail, KeyRound, CheckCircle2
 } from 'lucide-react';
 import { authRequest, backendUrl, BackendRequestError } from '../../utils/authClient';
-import { formatFriendlyLoginError, isStrongPassword, normalizeAuthRole } from '../../utils/authValidation';
+import {
+  formatFriendlyForgotPasswordError,
+  formatFriendlyLoginError,
+  isStrongPassword,
+  isValidEmailAddress,
+  normalizeAuthRole
+} from '../../utils/authValidation';
 import { PWAInstallButton } from '../common/PWAInstallButton';
 
 type Props = { onLogin: (session: any) => void };
@@ -218,7 +224,11 @@ export const Login: React.FC<Props> = ({ onLogin }) => {
 
   const requestOtp = async (event?: React.FormEvent) => {
     event?.preventDefault();
-    if (submitLock.current || loading || resendSeconds > 0) return;
+    if (submitLock.current || loading) return;
+    if (resendSeconds > 0) {
+      setError(formatFriendlyForgotPasswordError({ code: 'RATE_LIMITED' }, language, 'request'));
+      return;
+    }
     const code = societyCode.trim().toUpperCase();
     const id = loginId.trim();
     const mail = email.trim();
@@ -226,6 +236,11 @@ export const Login: React.FC<Props> = ({ onLogin }) => {
       setError(bn ? 'সোসাইটি কোড, লগইন আইডি ও নিবন্ধিত ইমেল লিখুন।' : 'Enter Society Code, Login ID and registered email.');
       return;
     }
+    if (!isValidEmailAddress(mail)) {
+      setError(bn ? 'সঠিক ইমেল ঠিকানা লিখুন।' : 'Enter a valid email address.');
+      return;
+    }
+
     submitLock.current = true;
     setError('');
     setNotice('');
@@ -236,16 +251,14 @@ export const Login: React.FC<Props> = ({ onLogin }) => {
         societyCode: code,
         loginId: id,
         email: mail,
-      });
-      setNotice(response.message || (bn
-        ? 'যদি তথ্য মিলে যায়, নিবন্ধিত ইমেলে যাচাইকরণ কোড পাঠানো হয়েছে।'
-        : 'If the details match an active account, a verification code has been sent.'));
+      }, { timeoutMs: 20000 });
+      setNotice(bn
+        ? 'যদি এই ইমেল ঠিকানার সাথে কোনো অ্যাকাউন্ট যুক্ত থাকে, তবে শীঘ্রই একটি যাচাইকরণ কোড পাঠানো হবে। অনুগ্রহ করে ইনবক্স এবং স্প্যাম ফোল্ডার পরীক্ষা করুন।'
+        : (response?.message || 'If an account exists for this email address, a verification code will be sent shortly. Please check your Inbox and Spam folder.'));
       setMode('reset');
       setResendSeconds(60);
     } catch (caught: any) {
-      setError(bn
-        ? 'কোডের অনুরোধ সম্পন্ন হয়নি। কিছুক্ষণ পরে আবার চেষ্টা করুন।'
-        : 'The verification-code request could not be completed. Please try again later.');
+      setError(formatFriendlyForgotPasswordError(caught, language, 'request'));
     } finally {
       submitLock.current = false;
       setLoading(false);
@@ -281,8 +294,10 @@ export const Login: React.FC<Props> = ({ onLogin }) => {
         loginId: loginId.trim(),
         otp,
         newPassword,
-      });
-      setNotice(response.message || (bn ? 'পাসওয়ার্ড পরিবর্তন হয়েছে। লগইন করুন।' : 'Password reset successfully. Please sign in.'));
+      }, { timeoutMs: 20000 });
+      setNotice(bn
+        ? 'পাসওয়ার্ড পরিবর্তন হয়েছে। নতুন পাসওয়ার্ড দিয়ে লগইন করুন।'
+        : (response?.message || 'Password reset successfully. Please sign in with your new password.'));
       setPassword('');
       setNewPassword('');
       setConfirmPassword('');
@@ -290,10 +305,7 @@ export const Login: React.FC<Props> = ({ onLogin }) => {
       setMode('login');
       setResendSeconds(0);
     } catch (caught: any) {
-      const message = String(caught?.message || '');
-      setError(bn
-        ? (/expired|invalid|incorrect/i.test(message) ? 'OTP ভুল অথবা মেয়াদ শেষ। নতুন OTP নিন।' : 'পাসওয়ার্ড পরিবর্তন করা যায়নি। আবার চেষ্টা করুন।')
-        : (/expired|invalid|incorrect/i.test(message) ? 'The code is invalid or has expired. Request a new code.' : 'Password reset could not be completed. Please try again.'));
+      setError(formatFriendlyForgotPasswordError(caught, language, 'verify'));
     } finally {
       submitLock.current = false;
       setLoading(false);
@@ -450,22 +462,30 @@ export const Login: React.FC<Props> = ({ onLogin }) => {
           )}
 
           {mode === 'forgot' && (
-            <form onSubmit={requestOtp} className="space-y-4">
+            <form onSubmit={requestOtp} className="space-y-4" noValidate>
               {field(bn ? 'সোসাইটি কোড' : 'Society Code', societyCode, updateSocietyCode, 'e.g. SO001', <Building2 size={18} />, 'text', 'organization')}
               {field(bn ? 'লগইন আইডি' : 'Login ID', loginId, updateLoginId, bn ? 'আপনার লগইন আইডি' : 'Your Login ID', <UserRound size={18} />, 'text', 'username')}
               {field(bn ? 'নিবন্ধিত ইমেল' : 'Registered Email', email, setEmail, 'name@example.com', <Mail size={18} />, 'email', 'email')}
               {error && <div role="alert" aria-live="assertive" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700">{error}</div>}
-              <button disabled={loading} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#536B4D] py-3 font-bold text-white disabled:opacity-60">
-                {loading ? <><LoaderCircle size={18} className="animate-spin" />{bn ? 'পাঠানো হচ্ছে...' : 'Sending...'}</> : <>{bn ? 'যাচাইকরণ কোড পাঠান' : 'Send Verification Code'}</>}
+              <button
+                type="submit"
+                disabled={loading || resendSeconds > 0}
+                className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#536B4D] py-3 font-bold text-white transition hover:bg-[#40543B] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {loading
+                  ? <><LoaderCircle size={18} className="animate-spin" />{bn ? 'পাঠানো হচ্ছে...' : 'Sending...'}</>
+                  : resendSeconds > 0
+                    ? (bn ? `পুনরায় পাঠান (${resendSeconds}s)` : `Resend Email (${resendSeconds}s)`)
+                    : <>{bn ? 'যাচাইকরণ কোড পাঠান' : 'Send Verification Code'}</>}
               </button>
-              <button type="button" onClick={() => { setMode('login'); setError(''); setNotice(''); }} className="flex min-h-10 w-full items-center justify-center gap-2 text-sm text-slate-600">
+              <button type="button" onClick={() => { setMode('login'); setError(''); setNotice(''); }} className="flex min-h-10 w-full items-center justify-center gap-2 text-sm text-slate-600 hover:text-[#29352D]">
                 <ArrowLeft size={15} /> {bn ? 'লগইনে ফিরে যান' : 'Back to Login'}
               </button>
             </form>
           )}
 
           {mode === 'reset' && (
-            <form onSubmit={reset} className="space-y-4">
+            <form onSubmit={reset} className="space-y-4" noValidate>
               {field(bn ? '৬ সংখ্যার OTP' : '6-digit verification code', otp, value => setOtp(value.replace(/\D/g, '').slice(0, 6)), '000000', <KeyRound size={18} />, 'text', 'one-time-code', 'numeric')}
               <label className="block">
                 <span className="mb-1.5 block text-sm font-semibold text-[#29352D]">{bn ? 'নতুন পাসওয়ার্ড' : 'New Password'}</span>
@@ -480,15 +500,17 @@ export const Login: React.FC<Props> = ({ onLogin }) => {
               {field(bn ? 'পাসওয়ার্ড নিশ্চিত করুন' : 'Confirm New Password', confirmPassword, setConfirmPassword, bn ? 'আবার পাসওয়ার্ড লিখুন' : 'Re-enter new password', <LockKeyhole size={18} />, 'password', 'new-password')}
               <p className="text-xs leading-5 text-slate-500">{bn ? 'কমপক্ষে ১২ অক্ষর, বড় হাতের ও ছোট হাতের অক্ষর, সংখ্যা এবং বিশেষ চিহ্ন ব্যবহার করুন।' : 'Use 12–128 characters, including uppercase, lowercase, a number and a symbol.'}</p>
               {error && <div role="alert" aria-live="assertive" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700">{error}</div>}
-              <button disabled={loading} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#536B4D] py-3 font-bold text-white disabled:opacity-60">
+              <button type="submit" disabled={loading} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#536B4D] py-3 font-bold text-white transition hover:bg-[#40543B] disabled:cursor-not-allowed disabled:opacity-60">
                 {loading ? <><LoaderCircle size={18} className="animate-spin" />{bn ? 'যাচাই হচ্ছে...' : 'Verifying...'}</> : (bn ? 'পাসওয়ার্ড পরিবর্তন করুন' : 'Reset Password')}
               </button>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <button type="button" onClick={() => { setMode('login'); setError(''); }} className="min-h-10 text-sm text-slate-600">{bn ? 'লগইনে ফিরে যান' : 'Back to Login'}</button>
-                <button type="button" onClick={() => requestOtp()} disabled={loading || resendSeconds > 0} className="min-h-10 text-sm font-semibold text-[#536B4D] disabled:text-slate-400">
+                <button type="button" onClick={() => { setMode('login'); setError(''); setNotice(''); }} className="inline-flex min-h-10 items-center gap-1.5 text-sm text-slate-600 hover:text-[#29352D]">
+                  <ArrowLeft size={14} /> {bn ? 'লগইনে ফিরে যান' : 'Back to Login'}
+                </button>
+                <button type="button" onClick={() => requestOtp()} disabled={loading || resendSeconds > 0} className="min-h-10 text-sm font-semibold text-[#536B4D] hover:underline disabled:cursor-not-allowed disabled:text-slate-400 disabled:no-underline">
                   {resendSeconds > 0
-                    ? (bn ? `${resendSeconds} সেকেন্ড পরে আবার পাঠান` : `Resend in ${resendSeconds}s`)
-                    : (bn ? 'আবার OTP পাঠান' : 'Resend OTP')}
+                    ? (bn ? `পুনরায় ইমেল পাঠান (${resendSeconds}s)` : `Resend Email (${resendSeconds}s)`)
+                    : (bn ? 'পুনরায় ইমেল পাঠান' : 'Resend Email')}
                 </button>
               </div>
             </form>

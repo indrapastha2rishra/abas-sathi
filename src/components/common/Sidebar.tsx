@@ -2,7 +2,8 @@
 import React, { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { tx, translateRole } from '../../utils/i18n';
-import { LayoutDashboard, Building2, Receipt, CreditCard, Wrench, TrendingDown, BarChart3, Settings, Home, FileText, Clock, Image, ShieldCheck, BookOpen, ChevronDown, ChevronRight } from 'lucide-react';
+import { LayoutDashboard, Building2, Receipt, CreditCard, Wrench, TrendingDown, BarChart3, Settings, Home, FileText, Clock, Image, ShieldCheck, BookOpen, ChevronDown, ChevronRight, LogOut } from 'lucide-react';
+import { performSignOut } from '../../utils/authClient';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface Props { isOpen:boolean; onClose:()=>void; }
@@ -84,6 +85,21 @@ export const Sidebar:React.FC<Props> = ({isOpen,onClose}) => {
           })}
           {['Account Heads','Financial Year Management','Bank Accounts','Properties & Residents','Expenses'].some(m=>hasPermission(m,'Can_View'))&&<button onClick={()=>nav('settings_master')} className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold ${activeTab==='settings_master'?'bg-[#536B4D] text-white':'text-[#29352D] hover:bg-[#F7F4EC]'}`}><BookOpen size={16}/>{t.navMasterData}</button>}
         </>}
+        <div className="pt-2 border-t border-[#E8E1D4]">
+          <button
+            type="button"
+            data-testid="nav-sign-out"
+            onClick={() => {
+              if (window.innerWidth < 768) onClose();
+              performSignOut();
+            }}
+            className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+            title={t.headerSignOut}
+          >
+            <LogOut size={16} className="shrink-0" />
+            <span>{t.headerSignOut}</span>
+          </button>
+        </div>
         <div className="md:hidden">
           <PWAInstallButton
             variant="menu"

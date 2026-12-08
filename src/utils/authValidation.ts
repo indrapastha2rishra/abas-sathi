@@ -109,3 +109,99 @@ export function formatFriendlyLoginError(error: unknown, language: LoginLanguage
     : 'Sign-in could not be completed. Please verify your details and try again, or contact your society administrator if the issue persists.';
 }
 
+export function isValidEmailAddress(email: string): boolean {
+  const trimmed = String(email || '').trim();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
+}
+
+export function formatFriendlyForgotPasswordError(
+  error: unknown,
+  language: LoginLanguage = 'en',
+  phase: 'request' | 'verify' = 'request'
+): string {
+  const bn = language === 'bn';
+  const code = String((error as any)?.code || '').trim().toUpperCase();
+  const message = String((error as any)?.message || '');
+  const lower = message.toLowerCase();
+  const retryable = Boolean((error as any)?.retryable);
+
+  if (code === 'OFFLINE') {
+    return bn
+      ? 'আপনি বর্তমানে অফলাইনে আছেন। ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।'
+      : 'You are currently offline. Please check your internet connection and try again.';
+  }
+
+  if (code === 'TIMEOUT') {
+    return bn
+      ? 'সার্ভার থেকে উত্তর আসতে বেশি সময় লাগছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।'
+      : 'The password reset service took too long to respond. Please try again shortly.';
+  }
+
+  if (code === 'NETWORK_ERROR' || code === 'CONNECTION_CLOSED') {
+    return bn
+      ? 'সার্ভারের সঙ্গে সংযোগ করা যায়নি। ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।'
+      : 'Could not reach the password reset service. Please check your internet connection and try again.';
+  }
+
+  if (code === 'RATE_LIMITED' || /please wait before requesting|too many/.test(lower)) {
+    return bn
+      ? 'অনুগ্রহ করে ৬০ সেকেন্ড অপেক্ষা করে আবার অনুরোধ করুন।'
+      : 'Please wait for the cooldown timer before requesting another verification email.';
+  }
+
+  if (code === 'EMAIL_QUOTA_EXCEEDED' || /quota/.test(lower)) {
+    return bn
+      ? 'দৈনিক ইমেল কোটা শেষ হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন অথবা সোসাইটি অ্যাডমিনের সঙ্গে যোগাযোগ করুন।'
+      : 'Daily email quota reached. Please try again later or contact your Society Admin.';
+  }
+
+  if (code === 'MAIL_DELIVERY_FAILED' || /unable to send verification email/.test(lower)) {
+    return bn
+      ? 'এই মুহূর্তে যাচাইকরণ ইমেল পাঠানো যায়নি। কিছুক্ষণ পরে আবার চেষ্টা করুন।'
+      : 'Unable to send verification email right now. Please try again shortly.';
+  }
+
+  if (phase === 'verify') {
+    if (code === 'OTP_ALREADY_USED' || /already been used/.test(lower)) {
+      return bn
+        ? 'এই যাচাইকরণ কোডটি ইতিমধ্যে ব্যবহৃত হয়েছে। নতুন কোড অনুরোধ করুন।'
+        : 'This verification code has already been used. Please request a new code.';
+    }
+    if (code === 'OTP_EXPIRED' || /expired/.test(lower)) {
+      return bn
+        ? 'যাচাইকরণ কোডের মেয়াদ শেষ হয়ে গেছে। নতুন কোড অনুরোধ করুন।'
+        : 'This verification code has expired. Please request a new code.';
+    }
+    if (code === 'INVALID_OTP' || /incorrect|invalid/.test(lower)) {
+      return bn
+        ? 'যাচাইকরণ কোডটি সঠিক নয়। ইমেলের কোডটি পরীক্ষা করুন অথবা নতুন কোড নিন।'
+        : 'Invalid verification code. Please check the code from your email or request a new one.';
+    }
+    if (/too many incorrect attempts/.test(lower)) {
+      return bn
+        ? 'অনেকবার ভুল কোড দেওয়া হয়েছে। অনুগ্রহ করে নতুন কোড অনুরোধ করুন।'
+        : 'Too many incorrect attempts. Please request a new verification code.';
+    }
+    return bn
+      ? 'পাসওয়ার্ড পরিবর্তন করা যায়নি। অনুগ্রহ করে নতুন কোড নিয়ে আবার চেষ্টা করুন।'
+      : 'Password reset could not be completed. Please request a new code and try again.';
+  }
+
+  if (/valid email/.test(lower)) {
+    return bn
+      ? 'সঠিক ইমেল ঠিকানা লিখুন।'
+      : 'Enter a valid email address.';
+  }
+
+  if (code === 'INVALID_RESPONSE' || code === 'SERVER_ERROR' || retryable) {
+    return bn
+      ? 'পাসওয়ার্ড পুনরুদ্ধার পরিষেবা সাময়িকভাবে অনুপলব্ধ। কিছুক্ষণ পরে আবার চেষ্টা করুন।'
+      : 'Password reset service is temporarily unavailable. Please try again later.';
+  }
+
+  return bn
+    ? 'অনুরোধ সম্পন্ন করা যায়নি। কিছুক্ষণ পরে আবার চেষ্টা করুন।'
+    : 'Unable to process your password reset request right now. Please try again later.';
+}
+
+

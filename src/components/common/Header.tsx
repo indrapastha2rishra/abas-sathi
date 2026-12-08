@@ -6,9 +6,8 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import type { UserRole } from '../../types/database';
-import { backendUrl } from '../../utils/authClient';
+import { performSignOut } from '../../utils/authClient';
 import { tx, translateRole } from '../../utils/i18n';
-import { clearAllUserDataCaches } from '../../utils/localDataCache';
 import { ADMIN_PREVIEW_ROLES } from '../../utils/rolePreviewHelpers';
 import {
   Menu,
@@ -51,20 +50,7 @@ export const Header: React.FC<Props> = ({ onToggleSidebar }) => {
     name: societySettings.societyName || '',
     address: societySettings.societyAddress || '',
   };
-  const signOut = () => {
-    const session = (() => { try { return JSON.parse(localStorage.getItem('abasSathiSession') || '{}'); } catch { return {}; } })();
-    // Start server-side token revocation before navigating away. keepalive allows
-    // the small logout request to finish after the current page is unloaded.
-    if (session.token) {
-      void fetch(backendUrl(), {
-        method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'logout', token: session.token }), keepalive: true,
-      }).catch(() => undefined);
-    }
-    clearAllUserDataCaches();
-    localStorage.removeItem('abasSathiSession');
-    window.location.replace(window.location.pathname);
-  };
+  const signOut = performSignOut;
 
   const pendingRequestsCount = activityRequests.filter((r) => r.Request_Status === 'Pending').length;
   const pendingReceiptsCount = receipts.filter((r) => r.Receipt_Status === 'Pending Verification').length;

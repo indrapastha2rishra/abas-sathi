@@ -297,3 +297,114 @@ test('buildRecordPaymentPreviewDraft rejects non-cash payment without reference 
   });
   assert.equal(overAllocated.ok, false);
 });
+
+test('buildRecordPaymentPreviewDraft validates independent PropertyID & Ownership_ID pairs and rejects cross-property mismatches', () => {
+  const prop1 = { PropertyID: 'PROP-001', Flat_No: 'B-001' } as PropertyMaster;
+  const own1 = { Ownership_ID: 'OWN-001', PropertyID: 'PROP-001', OwnerID: 'OWNR-001' } as OwnershipHistory;
+  const owner1 = { OwnerID: 'OWNR-001', Owner_Name: 'Rohan Das' } as OwnerMaster;
+
+  const prop2 = { PropertyID: 'PROP-002', Flat_No: 'B-002' } as PropertyMaster;
+  const own5 = { Ownership_ID: 'OWN-005', PropertyID: 'PROP-002', OwnerID: 'OWNR-005' } as OwnershipHistory;
+  const owner5 = { OwnerID: 'OWNR-005', Owner_Name: 'Priya Sen' } as OwnerMaster;
+
+  const bank = { BankAccount_ID: 'BANK-1', Bank_Name: 'SBI' } as BankAccountMaster;
+
+  // Test 1: PROP-001 + OWN-001
+  const res1 = buildRecordPaymentPreviewDraft({
+    requestId: 'REC-PROP001-OWN001',
+    dateOfReceived: '2026-06-10',
+    property: prop1,
+    ownership: own1,
+    requestedOwnershipId: 'OWN-001',
+    owner: owner1,
+    receivedAmount: 2500,
+    mode: 'NEFT',
+    reference: 'NEFT-P1-O1',
+    bankAccount: bank,
+    activeBankAccountsCount: 1,
+    remarks: '',
+    fileReferenceLabel: '',
+    selectedInvoices: [],
+    allocationAmountsByInvoiceId: {},
+    previouslyPaidByInvoice: new Map(),
+  });
+  assert.equal(res1.ok, true);
+  if (res1.ok) {
+    assert.equal(res1.draft.propertyId, 'PROP-001');
+    assert.equal(res1.draft.ownershipId, 'OWN-001');
+  }
+
+  // Test 2: PROP-002 + OWN-005
+  const res2 = buildRecordPaymentPreviewDraft({
+    requestId: 'REC-PROP002-OWN005',
+    dateOfReceived: '2026-06-11',
+    property: prop2,
+    ownership: own5,
+    requestedOwnershipId: 'OWN-005',
+    owner: owner5,
+    receivedAmount: 3100,
+    mode: 'UPI',
+    reference: 'UPI-P2-O5',
+    bankAccount: bank,
+    activeBankAccountsCount: 1,
+    remarks: '',
+    fileReferenceLabel: '',
+    selectedInvoices: [],
+    allocationAmountsByInvoiceId: {},
+    previouslyPaidByInvoice: new Map(),
+  });
+  assert.equal(res2.ok, true);
+  if (res2.ok) {
+    assert.equal(res2.draft.propertyId, 'PROP-002');
+    assert.equal(res2.draft.ownershipId, 'OWN-005');
+  }
+
+  // Test 3a: Mismatched Ownership_ID belonging to another PropertyID (PROP-001 + OWN-005)
+  const mismatch = buildRecordPaymentPreviewDraft({
+    requestId: 'REC-MISMATCH-1',
+    dateOfReceived: '2026-06-12',
+    property: prop1,
+    ownership: own5,
+    requestedOwnershipId: 'OWN-005',
+    owner: owner5,
+    receivedAmount: 1000,
+    mode: 'Cash',
+    reference: '',
+    bankAccount: bank,
+    activeBankAccountsCount: 1,
+    remarks: '',
+    fileReferenceLabel: '',
+    selectedInvoices: [],
+    allocationAmountsByInvoiceId: {},
+    previouslyPaidByInvoice: new Map(),
+  });
+  assert.equal(mismatch.ok, false);
+  if (!mismatch.ok) {
+    assert.match(mismatch.error, /OWN-005 does not belong to PropertyID PROP-001/);
+  }
+
+  // Test 3b: Non-existent Ownership_ID
+  const invalidOwn = buildRecordPaymentPreviewDraft({
+    requestId: 'REC-INVALID-OWN',
+    dateOfReceived: '2026-06-12',
+    property: prop1,
+    ownership: undefined,
+    requestedOwnershipId: 'OWN-999',
+    owner: undefined,
+    receivedAmount: 1000,
+    mode: 'Cash',
+    reference: '',
+    bankAccount: bank,
+    activeBankAccountsCount: 1,
+    remarks: '',
+    fileReferenceLabel: '',
+    selectedInvoices: [],
+    allocationAmountsByInvoiceId: {},
+    previouslyPaidByInvoice: new Map(),
+  });
+  assert.equal(invalidOwn.ok, false);
+  if (!invalidOwn.ok) {
+    assert.match(invalidOwn.error, /OWN-999 does not exist in Ownership History/);
+  }
+});
+

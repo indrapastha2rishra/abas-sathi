@@ -147,6 +147,7 @@ export interface BuildPreviewParams {
   dateOfReceived: string;
   property: PropertyMaster | undefined;
   ownership: OwnershipHistory | undefined;
+  requestedOwnershipId?: string;
   owner: OwnerMaster | undefined;
   receivedAmount: number;
   mode: PaymentMode;
@@ -162,10 +163,31 @@ export interface BuildPreviewParams {
 
 export function buildRecordPaymentPreviewDraft(params: BuildPreviewParams): RecordPaymentPreviewValidation {
   if (!params.property?.PropertyID) {
-    return { ok: false, error: 'Please select a Flat / Property.' };
+    return { ok: false, error: 'Selected PropertyID does not exist in Property Master.' };
+  }
+  const requestedOwnId = String(params.requestedOwnershipId ?? '').trim();
+  if (params.requestedOwnershipId !== undefined && !requestedOwnId) {
+    return { ok: false, error: 'Please select a valid Ownership_ID from Ownership History.' };
   }
   if (!params.ownership?.Ownership_ID || !params.ownership?.OwnerID) {
-    return { ok: false, error: 'Active Ownership History record for this flat is missing.' };
+    return {
+      ok: false,
+      error: requestedOwnId
+        ? `Ownership_ID ${requestedOwnId} does not exist in Ownership History.`
+        : 'Ownership History record for this flat is missing.',
+    };
+  }
+  if (requestedOwnId && normId(params.ownership.Ownership_ID) !== normId(requestedOwnId)) {
+    return {
+      ok: false,
+      error: `Selected Ownership_ID (${requestedOwnId}) does not match Ownership History record (${params.ownership.Ownership_ID}).`,
+    };
+  }
+  if (normId(params.ownership.PropertyID) !== normId(params.property.PropertyID)) {
+    return {
+      ok: false,
+      error: `Ownership_ID ${params.ownership.Ownership_ID} does not belong to PropertyID ${params.property.PropertyID}.`,
+    };
   }
   if (!isValidIsoDateString(params.dateOfReceived)) {
     return { ok: false, error: 'Please enter a valid Date of Received.' };

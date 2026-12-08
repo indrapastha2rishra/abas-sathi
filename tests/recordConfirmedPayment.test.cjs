@@ -463,7 +463,7 @@ test('nextReceiptNumber_ generates RCT-FY-number format such as RCT-2026-27-0000
   assert.equal(settleOut.data.receiptNo, 'RCT-2026-27-000049');
 });
 
-test('uploadPrivateFile_ stores Payment Proof in Society_SO001/03_Payment_Receipts and enforces 1 MB limit', () => {
+test('uploadPrivateFile_ stores Payment Proof in Society_Documents/[SocietyID]/03_Payment_Receipts/, enforces 0.5 MB limit, and isolates societies', () => {
   const { context, sheets } = createSandbox();
 
   const foldersById = new Map();
@@ -487,6 +487,11 @@ test('uploadPrivateFile_ stores Payment Proof in Society_SO001/03_Payment_Receip
       },
       getFoldersByName: (targetName) => {
         const matches = childFolders.filter((f) => f.getName() === targetName);
+        let idx = 0;
+        return { hasNext: () => idx < matches.length, next: () => matches[idx++] };
+      },
+      getFilesByName: (targetName) => {
+        const matches = childFiles.filter((f) => f.getName() === targetName);
         let idx = 0;
         return { hasNext: () => idx < matches.length, next: () => matches[idx++] };
       },
@@ -525,7 +530,6 @@ test('uploadPrivateFile_ stores Payment Proof in Society_SO001/03_Payment_Receip
   }
 
   const rootFolder = makeMockFolder('AbasSathi_Root');
-  const societyFolder = rootFolder.createFolder('Society_SO001');
 
   context.DriveApp = {
     Access: { PRIVATE: 'PRIVATE' },
@@ -534,10 +538,186 @@ test('uploadPrivateFile_ stores Payment Proof in Society_SO001/03_Payment_Receip
     getFileById: (id) => filesById.get(id),
     getRootFolder: () => rootFolder,
   };
-  context.createPrivateSocietyFolder_ = () => societyFolder;
+  context.societyDriveInfo_ = () => ({ Drive_Folder_ID: rootFolder.getId(), Society_Status: 'Active' });
   context.Utilities.newBlob = (bytes, mime, name) => ({ bytes, mime, name });
   context.Utilities.base64Decode = (b64) => Array.from(Buffer.from(b64, 'base64'));
   context.Utilities.base64Encode = (bytes) => Buffer.from(bytes).toString('base64');
+  context.Utilities.formatDate = (dt) => new Date(dt).toISOString().slice(0, 10);
+  context.Session = { getScriptTimeZone: () => 'Asia/Kolkata' };
+
+  const sessionSO001 = {
+    userId: 'ADM-001',
+    fullName: 'Society Admin',
+    role: 'Admin',
+    societyCode: 'SO001',
+    databaseId: 'DB-TEST',
+  };
+  const sessionSO002 = {
+    userId: 'ADM-002',
+    fullName: 'Society Two Admin',
+    role: 'Admin',
+    societyCode: 'SO002',
+    databaseId: 'DB-TEST',
+  };
+
+  // Rejects > 0.5 MB (512 KB) payment proof
+  const overHalfMbB64 = Buffer.alloc(512 * 1024 + 512, 7).toString('base64');
+  assert.throws(
+    () =>
+      context.uploadPrivateFile_(sessionSO001, {
+        requestId: 'REQ-UPLOAD-OVER-512KB',
+        fileName: 'oversized_receipt.jpg',
+        mimeType: 'image/jpeg',
+        base64: overHalfMbB64,
+        category: 'Payment Proof',
+        propertyId: 'PROP-101',
+        ownerId: 'OWNR-101',
+        relatedModule: 'receipts',
+        relatedRecordId: 'TXN-OLD-1',
+        proofFlow: 'record_payment',
+        receiptNumber: 'RCT-2026-27-000049',
+      }),
+    /must not exceed 0\.5 MB/
+  );
+
+  // Accepts <= 512 KB Record Payment proof -> Society_Documents/SO001/03_Payment_Receipts/RP_SO001_<ReceiptNo>_<UID>.jpg
+  const validPayload = Buffer.alloc(420 * 1024, 9).toString('base64');
+  const recordUploadRes = JSON.parse(
+    context
+      .uploadPrivateFile_(sessionSO001, {
+        requestId: 'REQ-UPLOAD-VALID-RP',
+        fileName: 'compressed_receipt.jpg',
+        mimeType: 'image/jpeg',
+        base64: validPayload,
+        category: 'Payment Proof',
+        propertyId: 'PROP-101',
+        ownerId: 'OWNR-101',
+        relatedModule: 'receipts',
+        relatedRecordId: 'TXN-OLD-1',
+        proofFlow: 'record_payment',
+        receiptNumber: 'RCT-2026-27-000049',
+      })
+      .getContent()
+  );
+
+  assert.equal(recordUploadRes.status, 'success');
+  assert.equal(recordUploadRes.data.linked, true);
+  assert.match(recordUploadRes.data.fileName, /^RP_SO001_RCT-2026-27-000049_[A-F0-9]+\.jpg$/);
+
+  // Accepts <= 512 KB Society Payment WEBP proof -> Society_Documents/SO001/03_Payment_Receipts/SP_SO001_<Date>_<UID>.webp
+  const webpPayload = Buffer.alloc(210 * 1024, 5).toString('base64');
+  const societyUploadRes = JSON.parse(
+    context
+      .uploadPrivateFile_(sessionSO001, {
+        requestId: 'REQ-UPLOAD-VALID-SP',
+        fileName: 'resident_upi.webp',
+        mimeType: 'image/webp',
+        base64: webpPayload,
+        category: 'Payment Proof',
+        propertyId: 'PROP-101',
+        ownerId: 'OWNR-101',
+        relatedModule: 'receipts',
+        relatedRecordId: 'TXN-PENDING-2',
+        proofFlow: 'society_payment',
+        paymentDate: '2026-04-12',
+      })
+      .getContent()
+  );
+  assert.equal(societyUploadRes.status, 'success');
+  assert.match(societyUploadRes.data.fileName, /^SP_SO001_2026-04-12_[A-F0-9]+\.webp$/);
+
+  // Verify Society_Documents -> SO001 -> 03_Payment_Receipts folder structure (no duplicate folders)
+  const societyDocsRoot = rootFolder._childFolders.find((f) => f.getName() === 'Society_Documents');
+  assert.ok(societyDocsRoot, 'Expected Society_Documents parent folder');
+  const so001Folder = societyDocsRoot._childFolders.find((f) => f.getName() === 'SO001');
+  assert.ok(so001Folder, 'Expected dynamic SO001 folder under Society_Documents');
+  const receiptsSubfolder1 = so001Folder._childFolders.find((f) => f.getName() === '03_Payment_Receipts');
+  assert.ok(receiptsSubfolder1, 'Expected 03_Payment_Receipts subfolder under SO001');
+  assert.equal(so001Folder._childFolders.filter((f) => f.getName() === '03_Payment_Receipts').length, 1);
+  assert.equal(receiptsSubfolder1._childFiles.length, 2);
+
+  // Verify SO002 saves strictly under Society_Documents/SO002/03_Payment_Receipts/
+  const so002Res = JSON.parse(
+    context
+      .uploadPrivateFile_(sessionSO002, {
+        requestId: 'REQ-UPLOAD-SO002',
+        fileName: 'proof.pdf',
+        mimeType: 'application/pdf',
+        base64: webpPayload,
+        category: 'Payment Proof',
+        propertyId: 'PROP-101',
+        ownerId: 'OWNR-101',
+        proofFlow: 'society_payment',
+        paymentDate: '2026-04-13',
+      })
+      .getContent()
+  );
+  assert.equal(so002Res.status, 'success');
+  assert.match(so002Res.data.fileName, /^SP_SO002_2026-04-13_[A-F0-9]+\.pdf$/);
+  const so002Folder = societyDocsRoot._childFolders.find((f) => f.getName() === 'SO002');
+  assert.ok(so002Folder, 'Expected dynamic SO002 folder under Society_Documents');
+  const receiptsSubfolder2 = so002Folder._childFolders.find((f) => f.getName() === '03_Payment_Receipts');
+  assert.ok(receiptsSubfolder2, 'Expected 03_Payment_Receipts subfolder under SO002');
+  assert.equal(receiptsSubfolder2._childFiles.length, 1);
+  assert.equal(receiptsSubfolder1._childFiles.length, 2, 'SO002 upload must never land inside SO001');
+
+  // Verify File_Reference updated on Fund Inflow Register
+  const inflowRows = sheets.get('Fund Inflow Register')._rows;
+  assert.equal(inflowRows[1][14], recordUploadRes.data.fileId);
+
+  // Verify authorized getPrivateFile_ resolves Society_Documents/SO001/03_Payment_Receipts
+  const fetched = JSON.parse(
+    context.getPrivateFile_(sessionSO001, { fileId: recordUploadRes.data.fileId, propertyId: 'PROP-101' }).getContent()
+  );
+  assert.equal(fetched.status, 'success');
+  assert.equal(fetched.data.mimeType, 'image/jpeg');
+
+  // Verify SO001 cannot read SO002 file even via getPrivateFile_
+  assert.throws(
+    () => context.getPrivateFile_(sessionSO001, { fileId: so002Res.data.fileId }),
+    /does not belong|not registered/
+  );
+});
+
+test('Record Society Payment Test 1 & 2: Fund Inflow Register maps PropertyID and Ownership_ID accurately by header name (including reordered columns)', () => {
+  const { context, sheets } = createSandbox();
+
+  // Add PROP-001 / OWN-001 and PROP-002 / OWN-005 into Property Master, Owner Master, Ownership History
+  const propSh = sheets.get('Property Master');
+  propSh.appendRow(['PROP-001', 'B-001', 'Active']);
+  propSh.appendRow(['PROP-002', 'B-002', 'Active']);
+
+  const ownerSh = sheets.get('Owner Master');
+  ownerSh.appendRow(['OWNR-001', 'Rohan Das', 'Active']);
+  ownerSh.appendRow(['OWNR-005', 'Priya Sen', 'Active']);
+
+  const ownSh = sheets.get('Ownership History');
+  ownSh.appendRow(['OWN-001', 'PROP-001', 'OWNR-001', '2025-04-01', 'Current']);
+  ownSh.appendRow(['OWN-005', 'PROP-002', 'OWNR-005', '2025-04-01', 'Current']);
+
+  // Reorder Fund Inflow Register columns so Ownership_ID appears BEFORE PropertyID to prove header-based mapping
+  const reorderedHeaders = [
+    'Transaction_ID',
+    'Receipt_Number',
+    'Date_Of_Received',
+    'Ownership_ID',
+    'PropertyID',
+    'OwnerID',
+    'Flat No.',
+    'Owner Name',
+    'Received_Amount',
+    'Received_Mode',
+    'Received_Reference',
+    'Bank_Account',
+    'Unallocated_Amount',
+    'Remarks',
+    'File_Reference',
+    'Created_By',
+    'Created_At',
+    'Receipt_Status',
+  ];
+  const reorderedInflowSheet = createMockSheet('Fund Inflow Register', reorderedHeaders, []);
+  sheets.set('Fund Inflow Register', reorderedInflowSheet);
 
   const session = {
     userId: 'ADM-001',
@@ -547,61 +727,143 @@ test('uploadPrivateFile_ stores Payment Proof in Society_SO001/03_Payment_Receip
     databaseId: 'DB-TEST',
   };
 
-  // Rejects > 1 MB payment proof
-  const over1MbB64 = Buffer.alloc(1 * 1024 * 1024 + 512, 7).toString('base64');
-  assert.throws(
-    () =>
-      context.uploadPrivateFile_(session, {
-        requestId: 'REQ-UPLOAD-OVER-1MB',
-        fileName: 'oversized_receipt.jpg',
-        mimeType: 'image/jpeg',
-        base64: over1MbB64,
-        category: 'Payment Proof',
-        propertyId: 'PROP-101',
-        ownerId: 'OWNR-101',
-        relatedModule: 'receipts',
-        relatedRecordId: 'TXN-OLD-1',
-      }),
-    /must not exceed 1 MB/
-  );
-
-  // Accepts <= 1 MB payment proof and stores it in 03_Payment_Receipts under Society_SO001
-  const validPayload = Buffer.alloc(650 * 1024, 9).toString('base64');
-  const uploadRes = JSON.parse(
+  // Test 1: PROP-001 + OWN-001
+  const out1 = JSON.parse(
     context
-      .uploadPrivateFile_(session, {
-        requestId: 'REQ-UPLOAD-VALID-1MB',
-        fileName: 'compressed_receipt.jpg',
-        mimeType: 'image/jpeg',
-        base64: validPayload,
-        category: 'Payment Proof',
-        propertyId: 'PROP-101',
-        ownerId: 'OWNR-101',
-        relatedModule: 'receipts',
-        relatedRecordId: 'TXN-OLD-1',
+      .recordConfirmedPayment_(session, {
+        requestId: 'REQ-MAP-PROP001-OWN001',
+        propertyId: 'PROP-001',
+        ownershipId: 'OWN-001',
+        ownerId: 'OWNR-001',
+        dateOfReceived: '2026-06-10',
+        amount: 2500,
+        mode: 'NEFT',
+        reference: 'NEFT-P1-O1',
+        bankAccount: 'BANK-1',
+        remarks: 'Test 1 payment',
+        allocations: [],
       })
       .getContent()
   );
+  assert.equal(out1.status, 'success');
+  assert.equal(out1.data.receipt.PropertyID, 'PROP-001');
+  assert.equal(out1.data.receipt.Ownership_ID, 'OWN-001');
 
-  assert.equal(uploadRes.status, 'success');
-  assert.equal(uploadRes.data.linked, true);
+  const rowsAfter1 = reorderedInflowSheet._rows;
+  assert.equal(rowsAfter1.length, 2);
+  const saved1 = Object.fromEntries(reorderedHeaders.map((h, i) => [h, rowsAfter1[1][i]]));
+  assert.equal(saved1.PropertyID, 'PROP-001');
+  assert.equal(saved1.Ownership_ID, 'OWN-001');
+  assert.equal(saved1.OwnerID, 'OWNR-001');
 
-  const receiptsSubfolder = societyFolder._childFolders.find((f) => f.getName() === '03_Payment_Receipts');
-  assert.ok(receiptsSubfolder, 'Expected 03_Payment_Receipts subfolder under Society_SO001');
-  assert.equal(societyFolder._childFiles.length, 0, 'Payment Proof should not be stored directly in root society folder');
-  assert.equal(receiptsSubfolder._childFiles.length, 1);
-
-  const storedFile = filesById.get(uploadRes.data.fileId);
-  assert.equal(storedFile._parentFolderName, '03_Payment_Receipts');
-
-  // Verify File_Reference updated on Fund Inflow Register
-  const inflowRows = sheets.get('Fund Inflow Register')._rows;
-  assert.equal(inflowRows[1][14], uploadRes.data.fileId);
-
-  // Verify authorized getPrivateFile_ can still resolve Society_SO001 through 03_Payment_Receipts parent traversal
-  const fetched = JSON.parse(
-    context.getPrivateFile_(session, { fileId: uploadRes.data.fileId, propertyId: 'PROP-101' }).getContent()
+  // Test 2: PROP-002 + OWN-005
+  const out2 = JSON.parse(
+    context
+      .recordConfirmedPayment_(session, {
+        requestId: 'REQ-MAP-PROP002-OWN005',
+        propertyId: 'PROP-002',
+        ownershipId: 'OWN-005',
+        ownerId: 'OWNR-005',
+        dateOfReceived: '2026-06-11',
+        amount: 3100,
+        mode: 'UPI',
+        reference: 'UPI-P2-O5',
+        bankAccount: 'BANK-1',
+        remarks: 'Test 2 payment',
+        allocations: [],
+      })
+      .getContent()
   );
-  assert.equal(fetched.status, 'success');
-  assert.equal(fetched.data.mimeType, 'image/jpeg');
+  assert.equal(out2.status, 'success');
+  assert.equal(out2.data.receipt.PropertyID, 'PROP-002');
+  assert.equal(out2.data.receipt.Ownership_ID, 'OWN-005');
+
+  const rowsAfter2 = reorderedInflowSheet._rows;
+  assert.equal(rowsAfter2.length, 3);
+  const saved2 = Object.fromEntries(reorderedHeaders.map((h, i) => [h, rowsAfter2[2][i]]));
+  assert.equal(saved2.PropertyID, 'PROP-002');
+  assert.equal(saved2.Ownership_ID, 'OWN-005');
+  assert.equal(saved2.OwnerID, 'OWNR-005');
 });
+
+test('Record Society Payment Test 3: Rejects non-existent PropertyID, non-existent Ownership_ID, or Ownership_ID from another PropertyID without writing rows', () => {
+  const { context, sheets } = createSandbox();
+
+  const propSh = sheets.get('Property Master');
+  propSh.appendRow(['PROP-001', 'B-001', 'Active']);
+  propSh.appendRow(['PROP-002', 'B-002', 'Active']);
+
+  const ownerSh = sheets.get('Owner Master');
+  ownerSh.appendRow(['OWNR-001', 'Rohan Das', 'Active']);
+  ownerSh.appendRow(['OWNR-005', 'Priya Sen', 'Active']);
+
+  const ownSh = sheets.get('Ownership History');
+  ownSh.appendRow(['OWN-001', 'PROP-001', 'OWNR-001', '2025-04-01', 'Current']);
+  ownSh.appendRow(['OWN-005', 'PROP-002', 'OWNR-005', '2025-04-01', 'Current']);
+
+  const inflowRowsBefore = sheets.get('Fund Inflow Register')._rows.length;
+  const billRowsBefore = sheets.get('Bill Wise Details')._rows.length;
+
+  const session = {
+    userId: 'ADM-001',
+    fullName: 'Society Admin',
+    role: 'Admin',
+    societyCode: 'SO001',
+    databaseId: 'DB-TEST',
+  };
+
+  // Mismatched Ownership_ID (OWN-005 belongs to PROP-002, NOT PROP-001)
+  assert.throws(
+    () =>
+      context.recordConfirmedPayment_(session, {
+        requestId: 'REQ-INVALID-MISMATCH-1',
+        propertyId: 'PROP-001',
+        ownershipId: 'OWN-005',
+        dateOfReceived: '2026-06-12',
+        amount: 1500,
+        mode: 'Cash',
+        reference: '',
+        bankAccount: 'BANK-1',
+        allocations: [],
+      }),
+    /Ownership_ID OWN-005 does not belong to PropertyID PROP-001/
+  );
+
+  // Non-existent Ownership_ID
+  assert.throws(
+    () =>
+      context.recordConfirmedPayment_(session, {
+        requestId: 'REQ-INVALID-OWN-999',
+        propertyId: 'PROP-001',
+        ownershipId: 'OWN-999',
+        dateOfReceived: '2026-06-12',
+        amount: 1500,
+        mode: 'Cash',
+        reference: '',
+        bankAccount: 'BANK-1',
+        allocations: [],
+      }),
+    /Invalid Ownership_ID: OWN-999 was not found in Ownership History/
+  );
+
+  // Non-existent PropertyID
+  assert.throws(
+    () =>
+      context.recordConfirmedPayment_(session, {
+        requestId: 'REQ-INVALID-PROP-999',
+        propertyId: 'PROP-999',
+        ownershipId: 'OWN-001',
+        dateOfReceived: '2026-06-12',
+        amount: 1500,
+        mode: 'Cash',
+        reference: '',
+        bankAccount: 'BANK-1',
+        allocations: [],
+      }),
+    /Invalid PropertyID: PROP-999 was not found in Property Master/
+  );
+
+  assert.equal(sheets.get('Fund Inflow Register')._rows.length, inflowRowsBefore);
+  assert.equal(sheets.get('Bill Wise Details')._rows.length, billRowsBefore);
+});
+

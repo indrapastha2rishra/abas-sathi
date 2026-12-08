@@ -84,13 +84,26 @@ import {
 } from '../../utils/i18n';
 import {
   compressAttachmentWithinLimit,
+  formatFileSizeKb,
   formatFileSizeLabel,
   MAX_PAYMENT_PROOF_BYTES,
+  OVERSIZE_PAYMENT_PROOF_ERROR,
+  resolveAttachmentTypeLabel,
 } from '../../utils/fileCompression';
 
 interface Props {
   initialSubTab?: 'pay_now' | 'receipts' | 'allocation' | 'advances' | 'record';
 }
+
+type ProofAttachmentMeta = {
+  originalName: string;
+  originalSize: number;
+  compressedSize: number;
+  fileType: string;
+  phase: 'ready' | 'uploading' | 'uploaded' | 'error';
+  progress: number;
+  message: string;
+};
 
 const toAmt = toInvoiceAmount;
 
@@ -429,7 +442,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
   const [payMode, setPayMode] = useState<PaymentMode>('UPI');
   const [payRef, setPayRef] = useState('');
   const [proofFile, setProofFile] = useState<File | null>(null);
-  const [proofOriginalSize, setProofOriginalSize] = useState<number | null>(null);
+  const [proofMeta, setProofMeta] = useState<ProofAttachmentMeta | null>(null);
   const [compressingProof, setCompressingProof] = useState(false);
   const [proofError, setProofError] = useState('');
   const [residentRemarks, setResidentRemarks] = useState('');
@@ -459,6 +472,20 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   };
   const [recordPropertyId, setRecordPropertyId] = useState<string>(() => properties[0]?.PropertyID || '');
+  const resolveDefaultOwnershipIdForProperty = (propId: string): string => {
+    const targetProp = String(propId || '').trim().toUpperCase();
+    if (!targetProp) return '';
+    const match =
+      ownerships.find(
+        (o) =>
+          String(o.PropertyID || '').trim().toUpperCase() === targetProp &&
+          ['current', 'active'].includes(String(o.Ownership_Status || '').trim().toLowerCase())
+      ) || ownerships.find((o) => String(o.PropertyID || '').trim().toUpperCase() === targetProp);
+    return match ? String(match.Ownership_ID || '').trim() : '';
+  };
+  const [recordOwnershipId, setRecordOwnershipId] = useState<string>(() =>
+    resolveDefaultOwnershipIdForProperty(properties[0]?.PropertyID || '')
+  );
   const [recordDateOfReceived, setRecordDateOfReceived] = useState<string>(todayLocalIso);
   const [recordInvoiceIds, setRecordInvoiceIds] = useState<string[]>([]);
   const [recordAllocationMap, setRecordAllocationMap] = useState<Record<string, number>>({});
@@ -468,7 +495,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
   const [recordBankAccount, setRecordBankAccount] = useState<string>('');
   const [recordRemarks, setRecordRemarks] = useState('');
   const [recordProofFile, setRecordProofFile] = useState<File | null>(null);
-  const [recordProofOriginalSize, setRecordProofOriginalSize] = useState<number | null>(null);
+  const [recordProofMeta, setRecordProofMeta] = useState<ProofAttachmentMeta | null>(null);
   const [compressingRecordProof, setCompressingRecordProof] = useState(false);
   const [recordProofError, setRecordProofError] = useState('');
   const [recordPreviewDraft, setRecordPreviewDraft] = useState<RecordPaymentPreviewDraft | null>(null);
@@ -491,9 +518,18 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
 
   useEffect(() => {
     if (!recordPropertyId && properties.length > 0) {
-      setRecordPropertyId(properties[0].PropertyID);
+      const firstPropId = properties[0].PropertyID;
+      setRecordPropertyId(firstPropId);
+      setRecordOwnershipId(resolveDefaultOwnershipIdForProperty(firstPropId));
     }
   }, [properties, recordPropertyId]);
+
+  useEffect(() => {
+    if (recordPropertyId && !recordOwnershipId && ownerships.length > 0) {
+      const defOwn = resolveDefaultOwnershipIdForProperty(recordPropertyId);
+      if (defOwn) setRecordOwnershipId(defOwn);
+    }
+  }, [ownerships, recordPropertyId, recordOwnershipId]);
 
   useEffect(() => {
     if (!recordBankAccount && activeBankAccounts.length > 0) {
@@ -518,22 +554,41 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
   );
 
   const selectedRecordProperty = useMemo(
-    () => properties.find((p) => String(p.PropertyID || '') === String(recordPropertyId || '')),
+    () =>
+      properties.find(
+        (p) => String(p.PropertyID || '').trim().toUpperCase() === String(recordPropertyId || '').trim().toUpperCase()
+      ),
     [properties, recordPropertyId]
   );
+
+  const recordPropertyOwnerships = useMemo(() => {
+    const targetProp = String(recordPropertyId || '').trim().toUpperCase();
+    return ownerships
+      .filter((o) => String(o.PropertyID || '').trim().toUpperCase() === targetProp)
+      .slice()
+      .sort((a, b) => {
+        const aCur = ['current', 'active'].includes(String(a.Ownership_Status || '').trim().toLowerCase()) ? 0 : 1;
+        const bCur = ['current', 'active'].includes(String(b.Ownership_Status || '').trim().toLowerCase()) ? 0 : 1;
+        return aCur - bCur;
+      });
+  }, [ownerships, recordPropertyId]);
 
   const selectedRecordOwnership = useMemo(
     () =>
       ownerships.find(
         (o) =>
-          String(o.PropertyID || '') === String(recordPropertyId || '') &&
-          String(o.Ownership_Status || '').trim().toLowerCase() === 'current'
-      ) || ownerships.find((o) => String(o.PropertyID || '') === String(recordPropertyId || '')),
-    [ownerships, recordPropertyId]
+          String(o.Ownership_ID || '').trim().toUpperCase() === String(recordOwnershipId || '').trim().toUpperCase()
+      ),
+    [ownerships, recordOwnershipId]
   );
 
   const selectedRecordOwner = useMemo(
-    () => owners.find((o) => String(o.OwnerID || '') === String(selectedRecordOwnership?.OwnerID || '')),
+    () =>
+      owners.find(
+        (o) =>
+          String(o.OwnerID || '').trim().toUpperCase() ===
+          String(selectedRecordOwnership?.OwnerID || '').trim().toUpperCase()
+      ),
     [owners, selectedRecordOwnership?.OwnerID]
   );
 
@@ -621,27 +676,30 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
 
   const handleRecordProofFileSelect = async (file: File | null) => {
     setRecordProofError('');
+    setRecordProofMeta(null);
     if (!file) {
       setRecordProofFile(null);
-      setRecordProofOriginalSize(null);
       return;
     }
+    const origName = file.name;
+    const origType = resolveAttachmentTypeLabel(file);
     setCompressingRecordProof(true);
     try {
       const result = await compressAttachmentWithinLimit(file, MAX_PAYMENT_PROOF_BYTES);
       setRecordProofFile(result.file);
-      setRecordProofOriginalSize(result.originalSize);
+      setRecordProofMeta({
+        originalName: origName,
+        originalSize: result.originalSize,
+        compressedSize: result.compressedSize,
+        fileType: origType,
+        phase: 'ready',
+        progress: 0,
+        message: '',
+      });
     } catch (err: any) {
       setRecordProofFile(null);
-      setRecordProofOriginalSize(null);
-      setRecordProofError(
-        err?.message ||
-          tx(
-            language,
-            'Could not compress the selected attachment within 1 MB. Please choose a smaller PDF or image.',
-            'নির্বাচিত ফাইলটি ১ এমবি-র মধ্যে সংকুচিত করা যায়নি। অনুগ্রহ করে ছোট PDF বা ছবি বেছে নিন।'
-          )
-      );
+      setRecordProofMeta(null);
+      setRecordProofError(err?.message || OVERSIZE_PAYMENT_PROOF_ERROR);
     } finally {
       setCompressingRecordProof(false);
     }
@@ -649,27 +707,30 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
 
   const handleResidentProofFileSelect = async (file: File | null) => {
     setProofError('');
+    setProofMeta(null);
     if (!file) {
       setProofFile(null);
-      setProofOriginalSize(null);
       return;
     }
+    const origName = file.name;
+    const origType = resolveAttachmentTypeLabel(file);
     setCompressingProof(true);
     try {
       const result = await compressAttachmentWithinLimit(file, MAX_PAYMENT_PROOF_BYTES);
       setProofFile(result.file);
-      setProofOriginalSize(result.originalSize);
+      setProofMeta({
+        originalName: origName,
+        originalSize: result.originalSize,
+        compressedSize: result.compressedSize,
+        fileType: origType,
+        phase: 'ready',
+        progress: 0,
+        message: '',
+      });
     } catch (err: any) {
       setProofFile(null);
-      setProofOriginalSize(null);
-      setProofError(
-        err?.message ||
-          tx(
-            language,
-            'Could not compress the selected attachment within 1 MB. Please choose a smaller PDF or image.',
-            'নির্বাচিত ফাইলটি ১ এমবি-র মধ্যে সংকুচিত করা যায়নি। অনুগ্রহ করে ছোট PDF বা ছবি বেছে নিন।'
-          )
-      );
+      setProofMeta(null);
+      setProofError(err?.message || OVERSIZE_PAYMENT_PROOF_ERROR);
     } finally {
       setCompressingProof(false);
     }
@@ -686,6 +747,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
       dateOfReceived: recordDateOfReceived,
       property: selectedRecordProperty,
       ownership: selectedRecordOwnership,
+      requestedOwnershipId: recordOwnershipId,
       owner: selectedRecordOwner,
       receivedAmount: toAmt(recordAmount),
       mode: recordMode,
@@ -733,6 +795,10 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
       let attachmentMsg = '';
       let finalReceipt = saved.receipt;
       if (recordProofFile && saved.transactionId) {
+        const sizeKbLabel = formatFileSizeKb(recordProofFile.size);
+        setRecordProofMeta((prev) =>
+          prev ? { ...prev, phase: 'uploading', progress: 15, message: '' } : prev
+        );
         try {
           const uploadRes: any = await uploadPrivateFile(
             recordProofFile,
@@ -740,24 +806,40 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
             recordPreviewDraft.propertyId,
             recordPreviewDraft.ownerId,
             'receipts',
-            saved.transactionId
+            saved.transactionId,
+            {
+              proofFlow: 'record_payment',
+              receiptNumber: saved.receiptNo,
+              paymentDate: recordPreviewDraft.dateOfReceived,
+              onProgress: (pct) => {
+                setRecordProofMeta((prev) =>
+                  prev ? { ...prev, phase: 'uploading', progress: pct } : prev
+                );
+              },
+            }
           );
           const uploadedFileId = String(uploadRes?.fileId || uploadRes?.data?.fileId || '').trim();
           if (uploadedFileId) {
             finalReceipt = { ...finalReceipt, File_Reference: uploadedFileId };
           }
-          attachmentMsg = tx(
-            language,
-            ` Payment proof uploaded to 03_Payment_Receipts (${formatFileSizeLabel(recordProofFile.size)}).`,
-            ` পেমেন্ট প্রমাণপত্র 03_Payment_Receipts ফোল্ডারে আপলোড হয়েছে (${formatFileSizeLabel(recordProofFile.size)})।`
+          const exactSuccess = `Supporting document uploaded successfully. File size: ${sizeKbLabel}.`;
+          attachmentMsg = ` ${exactSuccess}`;
+          setRecordProofMeta((prev) =>
+            prev ? { ...prev, phase: 'uploaded', progress: 100, message: exactSuccess } : prev
           );
         } catch (uploadErr: any) {
+          const failMsg = uploadErr?.message || 'retry from register';
           attachmentMsg = tx(
             language,
-            ` Payment saved, but proof upload failed: ${uploadErr?.message || 'retry from register'}.`,
-            ` পেমেন্ট সংরক্ষিত হয়েছে, তবে প্রমাণপত্র আপলোড ব্যর্থ হয়েছে: ${uploadErr?.message || 'রেজিস্টার থেকে চেষ্টা করুন'}।`
+            ` Payment saved, but proof upload failed: ${failMsg}.`,
+            ` পেমেন্ট সংরক্ষিত হয়েছে, তবে প্রমাণপত্র আপলোড ব্যর্থ হয়েছে: ${failMsg}।`
+          );
+          setRecordProofMeta((prev) =>
+            prev ? { ...prev, phase: 'error', progress: 0, message: `Upload failed: ${failMsg}` } : prev
           );
         }
+      } else {
+        setRecordProofMeta(null);
       }
 
       forceNextFetchRef.current = true;
@@ -778,7 +860,6 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
       setRecordAllocationMap({});
       setRecordAmount('');
       setRecordProofFile(null);
-      setRecordProofOriginalSize(null);
       setRecordProofError('');
       setRecordDateOfReceived(todayLocalIso());
     } catch (error: any) {
@@ -820,20 +901,46 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
       });
       let attachmentMessage = '';
       if (proofFile) {
+        const sizeKbLabel = formatFileSizeKb(proofFile.size);
+        setProofMeta((prev) =>
+          prev ? { ...prev, phase: 'uploading', progress: 15, message: '' } : prev
+        );
         try {
-          await uploadPrivateFile(proofFile, 'Payment Proof', residentProperty?.PropertyID, undefined, 'receipts', receipt.Transaction_ID);
-          attachmentMessage = tx(
-            language,
-            ` Payment proof uploaded to 03_Payment_Receipts (${formatFileSizeLabel(proofFile.size)}).`,
-            ` পেমেন্ট প্রমাণপত্র 03_Payment_Receipts ফোল্ডারে আপলোড হয়েছে (${formatFileSizeLabel(proofFile.size)})।`
+          await uploadPrivateFile(
+            proofFile,
+            'Payment Proof',
+            residentProperty?.PropertyID,
+            undefined,
+            'receipts',
+            receipt.Transaction_ID,
+            {
+              proofFlow: 'society_payment',
+              paymentDate: String(receipt.Date_Of_Received || todayLocalIso()),
+              onProgress: (pct) => {
+                setProofMeta((prev) =>
+                  prev ? { ...prev, phase: 'uploading', progress: pct } : prev
+                );
+              },
+            }
           );
-        } catch (uploadError:any) {
+          const exactSuccess = `Supporting document uploaded successfully. File size: ${sizeKbLabel}.`;
+          attachmentMessage = ` ${exactSuccess}`;
+          setProofMeta((prev) =>
+            prev ? { ...prev, phase: 'uploaded', progress: 100, message: exactSuccess } : prev
+          );
+        } catch (uploadError: any) {
+          const failMsg = uploadError?.message || 'Please contact the Society Admin.';
           attachmentMessage = tx(
             language,
-            ` Payment was saved, but proof upload failed: ${uploadError?.message || 'Please contact the Society Admin.'}`,
-            ` পেমেন্ট সংরক্ষিত হয়েছে, তবে প্রমাণপত্র আপলোড ব্যর্থ হয়েছে: ${uploadError?.message || 'অনুগ্রহ করে সোসাইটি অ্যাডমিনের সাথে যোগাযোগ করুন।'}`
+            ` Payment was saved, but proof upload failed: ${failMsg}`,
+            ` পেমেন্ট সংরক্ষিত হয়েছে, তবে প্রমাণপত্র আপলোড ব্যর্থ হয়েছে: ${failMsg}`
+          );
+          setProofMeta((prev) =>
+            prev ? { ...prev, phase: 'error', progress: 0, message: `Upload failed: ${failMsg}` } : prev
           );
         }
+      } else {
+        setProofMeta(null);
       }
       setResidentSubmitSuccess(
         tx(
@@ -843,11 +950,9 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
         )
       );
       setProofFile(null);
-      setProofOriginalSize(null);
       setProofError('');
       setPayRef('');
       setResidentRemarks('');
-      window.setTimeout(() => setResidentSubmitSuccess(''), 7000);
     } catch (error:any) {
       setResidentSubmitError(
         error?.message ||
@@ -1115,7 +1220,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
           )}
 
           <form onSubmit={handleAdminRecordPayment} className="space-y-4 text-xs">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div>
                 <label className="block font-semibold text-[#29352D] mb-1">
                   {tx(language, 'Select Flat / Property:', 'ফ্ল্যাট / সম্পত্তি নির্বাচন করুন:')}
@@ -1124,7 +1229,9 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                   data-testid="record-property-select"
                   value={recordPropertyId}
                   onChange={(e) => {
-                    setRecordPropertyId(e.target.value);
+                    const nextPropId = e.target.value;
+                    setRecordPropertyId(nextPropId);
+                    setRecordOwnershipId(resolveDefaultOwnershipIdForProperty(nextPropId));
                     setRecordInvoiceIds([]);
                     setRecordAllocationMap({});
                     setRecordAmount('');
@@ -1135,12 +1242,45 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                 >
                   {properties.map((p) => (
                     <option key={p.PropertyID} value={p.PropertyID}>
-                      {tx(language, 'Flat', 'ফ্ল্যাট')} {p.Flat_No} ({p.Block_Tower || p.PropertyID})
+                      {tx(language, 'Flat', 'ফ্ল্যাট')} {p.Flat_No} ({p.PropertyID})
                     </option>
                   ))}
                 </select>
                 <p className="text-[10px] text-gray-500 mt-1">
-                  {tx(language, 'Owner', 'মালিক')}: {selectedRecordOwner?.Owner_Name || '—'} | {tx(language, 'Ownership', 'মালিকানা')}: {selectedRecordOwnership?.Ownership_ID || '—'}
+                  {tx(language, 'PropertyID', 'PropertyID')}: <strong className="font-mono">{selectedRecordProperty?.PropertyID || '—'}</strong>
+                </p>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#29352D] mb-1">
+                  {tx(language, 'Ownership ID:', 'মালিকানা আইডি (Ownership_ID):')}
+                </label>
+                <select
+                  data-testid="record-ownership-select"
+                  value={recordOwnershipId}
+                  onChange={(e) => {
+                    setRecordOwnershipId(e.target.value);
+                    setRecordPreviewDraft(null);
+                  }}
+                  className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2.5 font-medium text-[#29352D]"
+                  required
+                >
+                  {recordPropertyOwnerships.length === 0 && (
+                    <option value="">{tx(language, 'No Ownership Found', 'কোনো মালিকানা পাওয়া যায়নি')}</option>
+                  )}
+                  {recordPropertyOwnerships.map((o) => {
+                    const ownerRec = owners.find(
+                      (ow) => String(ow.OwnerID || '').trim().toUpperCase() === String(o.OwnerID || '').trim().toUpperCase()
+                    );
+                    return (
+                      <option key={o.Ownership_ID} value={o.Ownership_ID}>
+                        {o.Ownership_ID} · {ownerRec?.Owner_Name || o.OwnerID} ({o.Ownership_Status || 'Current'})
+                      </option>
+                    );
+                  })}
+                </select>
+                <p className="text-[10px] text-gray-500 mt-1">
+                  {tx(language, 'Owner', 'মালিক')}: {selectedRecordOwner?.Owner_Name || '—'} | <strong className="font-mono">{selectedRecordOwnership?.Ownership_ID || '—'}</strong>
                 </p>
               </div>
 
@@ -1372,10 +1512,10 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                     )}
                     <span className="truncate" data-testid="record-proof-label">
                       {compressingRecordProof
-                        ? tx(language, 'Optimizing attachment within 1 MB...', 'ফাইলটি ১ এমবি-র মধ্যে সংকুচিত হচ্ছে...')
+                        ? tx(language, 'Optimizing attachment within 0.5 MB (512 KB)...', 'ফাইলটি ০.৫ এমবি (৫১২ কেবি)-র মধ্যে সংকুচিত হচ্ছে...')
                         : recordProofFile
                         ? `${recordProofFile.name} · ${formatFileSizeLabel(recordProofFile.size)}`
-                        : tx(language, 'Attach receipt image or PDF (auto-reduced <= 1 MB)...', 'রসিদের ছবি বা PDF সংযুক্ত করুন (স্বয়ংক্রিয়ভাবে <= ১ এমবি)...')}
+                        : tx(language, 'Attach JPG, JPEG, PNG, WEBP or PDF (auto-reduced <= 0.5 MB)...', 'JPG, JPEG, PNG, WEBP বা PDF সংযুক্ত করুন (সর্বোচ্চ ০.৫ এমবি)...')}
                     </span>
                   </span>
                   {recordProofFile && !compressingRecordProof && (
@@ -1384,7 +1524,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                       onClick={(ev) => {
                         ev.preventDefault();
                         setRecordProofFile(null);
-                        setRecordProofOriginalSize(null);
+                        setRecordProofMeta(null);
                         setRecordProofError('');
                       }}
                       className="text-red-700 font-bold hover:underline shrink-0"
@@ -1395,7 +1535,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                   <input
                     data-testid="record-proof-input"
                     type="file"
-                    accept="image/*,.pdf"
+                    accept=".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf"
                     disabled={compressingRecordProof}
                     onChange={(e) => {
                       const picked = e.target.files?.[0] || null;
@@ -1409,25 +1549,49 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                   <p className="text-[10px] text-red-700 font-semibold mt-1" data-testid="record-proof-error">
                     {recordProofError}
                   </p>
+                ) : recordProofMeta ? (
+                  <div className="mt-1.5 rounded-lg border border-[#E8E1D4] bg-[#F7F4EC]/70 p-2 space-y-1 text-[10px]" data-testid="record-proof-hint">
+                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[#29352D]">
+                      <span className="truncate font-semibold" title={recordProofMeta.originalName}>
+                        {recordProofMeta.originalName} ({recordProofMeta.fileType})
+                      </span>
+                      <span className="font-mono">
+                        {formatFileSizeLabel(recordProofMeta.originalSize)} → <strong>{formatFileSizeLabel(recordProofMeta.compressedSize)}</strong>
+                      </span>
+                    </div>
+                    {recordProofMeta.phase === 'uploading' && (
+                      <div className="space-y-1">
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E8E1D4]">
+                          <div className="h-full bg-[#536B4D] transition-all duration-200" style={{ width: `${recordProofMeta.progress}%` }} />
+                        </div>
+                        <p className="text-[#536B4D] font-semibold">
+                          Uploading to 03_Payment_Receipts... {recordProofMeta.progress}%
+                        </p>
+                      </div>
+                    )}
+                    {recordProofMeta.phase === 'uploaded' && (
+                      <p className="text-emerald-700 font-semibold">{recordProofMeta.message}</p>
+                    )}
+                    {recordProofMeta.phase === 'error' && (
+                      <p className="text-red-700 font-semibold">{recordProofMeta.message}</p>
+                    )}
+                    {recordProofMeta.phase === 'ready' && (
+                      <p className="text-gray-500">
+                        {tx(
+                          language,
+                          'Ready to upload to Society_Documents / 03_Payment_Receipts (max 0.5 MB / 512 KB).',
+                          'সোসাইটি ডকুমেন্টস / 03_Payment_Receipts ফোল্ডারে আপলোডের জন্য প্রস্তুত (সর্বোচ্চ ০.৫ এমবি)।'
+                        )}
+                      </p>
+                    )}
+                  </div>
                 ) : (
                   <p className="text-[10px] text-gray-500 mt-1" data-testid="record-proof-hint">
-                    {recordProofFile && recordProofOriginalSize !== null
-                      ? recordProofFile.size < recordProofOriginalSize
-                        ? tx(
-                            language,
-                            `${formatFileSizeLabel(recordProofFile.size)} (reduced from ${formatFileSizeLabel(recordProofOriginalSize)}) · Saved in 03_Payment_Receipts`,
-                            `${formatFileSizeLabel(recordProofFile.size)} (${formatFileSizeLabel(recordProofOriginalSize)} থেকে সংকুচিত) · 03_Payment_Receipts ফোল্ডারে সংরক্ষিত হবে`
-                          )
-                        : tx(
-                            language,
-                            `${formatFileSizeLabel(recordProofFile.size)} · Saved in 03_Payment_Receipts`,
-                            `${formatFileSizeLabel(recordProofFile.size)} · 03_Payment_Receipts ফোল্ডারে সংরক্ষিত হবে`
-                          )
-                      : tx(
-                          language,
-                          'Auto-compressed to max 1 MB · Saved privately in Society folder / 03_Payment_Receipts.',
-                          'সর্বোচ্চ ১ এমবি-তে স্বয়ংক্রিয় সংকোচন · সোসাইটি ফোল্ডারের 03_Payment_Receipts-এ সংরক্ষিত হবে।'
-                        )}
+                    {tx(
+                      language,
+                      'Auto-compressed to max 0.5 MB (512 KB) · Saved privately in Society_Documents / 03_Payment_Receipts.',
+                      'সর্বোচ্চ ০.৫ এমবি (৫১২ কেবি)-তে স্বয়ংক্রিয় সংকোচন · Society_Documents / 03_Payment_Receipts-এ সংরক্ষিত হবে।'
+                    )}
                   </p>
                 )}
               </div>
@@ -1666,8 +1830,9 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                   </label>
                   <div className="flex items-center gap-2">
                     <input
+                      data-testid="society-proof-input"
                       type="file"
-                      accept="image/*,.pdf"
+                      accept=".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf"
                       disabled={compressingProof}
                       onChange={(e) => {
                         const picked = e.target.files?.[0] || null;
@@ -1676,24 +1841,70 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                       }}
                       className="flex-1 rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D]"
                     />
+                    {proofFile && !compressingProof && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProofFile(null);
+                          setProofMeta(null);
+                          setProofError('');
+                        }}
+                        className="text-[11px] font-bold text-red-700 hover:underline shrink-0 cursor-pointer"
+                      >
+                        {tx(language, 'Remove', 'সরান')}
+                      </button>
+                    )}
                   </div>
                   {proofError ? (
-                    <p className="text-[10px] text-red-700 font-semibold mt-1">{proofError}</p>
+                    <p className="text-[10px] text-red-700 font-semibold mt-1" data-testid="society-proof-error">{proofError}</p>
+                  ) : compressingProof ? (
+                    <p className="text-[10px] text-[#536B4D] font-semibold mt-1 inline-flex items-center gap-1">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      {tx(language, 'Optimizing attachment within 0.5 MB (512 KB)...', 'ফাইলটি ০.৫ এমবি (৫১২ কেবি)-র মধ্যে সংকুচিত হচ্ছে...')}
+                    </p>
+                  ) : proofMeta ? (
+                    <div className="mt-1.5 rounded-lg border border-[#E8E1D4] bg-[#F7F4EC]/70 p-2 space-y-1 text-[10px]" data-testid="society-proof-meta">
+                      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[#29352D]">
+                        <span className="truncate font-semibold" title={proofMeta.originalName}>
+                          {proofMeta.originalName} ({proofMeta.fileType})
+                        </span>
+                        <span className="font-mono">
+                          {formatFileSizeLabel(proofMeta.originalSize)} → <strong>{formatFileSizeLabel(proofMeta.compressedSize)}</strong>
+                        </span>
+                      </div>
+                      {proofMeta.phase === 'uploading' && (
+                        <div className="space-y-1">
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E8E1D4]">
+                            <div className="h-full bg-[#536B4D] transition-all duration-200" style={{ width: `${proofMeta.progress}%` }} />
+                          </div>
+                          <p className="text-[#536B4D] font-semibold">
+                            Uploading to 03_Payment_Receipts... {proofMeta.progress}%
+                          </p>
+                        </div>
+                      )}
+                      {proofMeta.phase === 'uploaded' && (
+                        <p className="text-emerald-700 font-semibold">{proofMeta.message}</p>
+                      )}
+                      {proofMeta.phase === 'error' && (
+                        <p className="text-red-700 font-semibold">{proofMeta.message}</p>
+                      )}
+                      {proofMeta.phase === 'ready' && (
+                        <p className="text-gray-500">
+                          {tx(
+                            language,
+                            'Ready to upload to Society_Documents / 03_Payment_Receipts (max 0.5 MB / 512 KB).',
+                            'Society_Documents / 03_Payment_Receipts ফোল্ডারে আপলোডের জন্য প্রস্তুত (সর্বোচ্চ ০.৫ এমবি)।'
+                          )}
+                        </p>
+                      )}
+                    </div>
                   ) : (
                     <p className="text-[10px] text-gray-500 mt-1">
-                      {compressingProof
-                        ? tx(language, 'Optimizing attachment within 1 MB...', 'ফাইলটি ১ এমবি-র মধ্যে সংকুচিত হচ্ছে...')
-                        : proofFile
-                        ? `${proofFile.name} · ${formatFileSizeLabel(proofFile.size)}${
-                            proofOriginalSize && proofFile.size < proofOriginalSize
-                              ? ` (reduced from ${formatFileSizeLabel(proofOriginalSize)})`
-                              : ''
-                          } · 03_Payment_Receipts`
-                        : tx(
-                            language,
-                            'Optional · Max 1 MB (auto-compressed) · Stored privately in 03_Payment_Receipts.',
-                            'ঐচ্ছিক · সর্বোচ্চ ১ এমবি (স্বয়ংক্রিয় সংকোচন) · নিরাপদে 03_Payment_Receipts ফোল্ডারে সংরক্ষিত হবে।'
-                          )}
+                      {tx(
+                        language,
+                        'Optional · Max 0.5 MB (512 KB, auto-compressed) · Stored privately in Society_Documents / 03_Payment_Receipts.',
+                        'ঐচ্ছিক · সর্বোচ্চ ০.৫ এমবি (৫১২ কেবি, স্বয়ংক্রিয় সংকোচন) · Society_Documents / 03_Payment_Receipts-এ সংরক্ষিত হবে।'
+                      )}
                     </p>
                   )}
                 </div>

@@ -1,9 +1,30 @@
+import { clearAllUserDataCaches } from './localDataCache';
+
 const DEFAULT_BACKEND_URL = 'https://script.google.com/macros/s/AKfycbzkKY-gpDVkUQhQ3hWunjLNCILa5TymDNx0iOp6s6w02tzZ_Zc3yRDNBqqZY9x7Jw/exec';
 const LEGACY_BACKEND_URLS = [
   'https://script.google.com/macros/s/AKfycbxxlu1phgG2mxJE-atFXlwEqixpVUHHaSUWndNgvDhRTPPU8X7vSORZnvxKvYCZ6Jvj0w/exec',
   'https://script.google.com/macros/s/AKfycbzkKY-gpDVkUQqQ3hWunjLNCILa5TymDNx0iOp6s6w02tzZ_Zc3yRDNBqqZY9x7Jw/exec',
   'https://script.google.com/macros/s/AKfycbzkKY-gpDVkUQhQ3H WunjLNCILa5TymDNx0iOp6s6w02tzZ_Zc3yRDNBqqZY9x7Jw/exec'
 ];
+
+export function performSignOut(): void {
+  const session = (() => {
+    try { return JSON.parse(localStorage.getItem('abasSathiSession') || '{}'); } catch { return {}; }
+  })();
+  // Start server-side token revocation before navigating away. keepalive allows
+  // the small logout request to finish after the current page is unloaded.
+  if (session.token) {
+    void fetch(backendUrl(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'logout', token: session.token }),
+      keepalive: true,
+    }).catch(() => undefined);
+  }
+  clearAllUserDataCaches();
+  localStorage.removeItem('abasSathiSession');
+  window.location.replace(window.location.pathname);
+}
 
 export type AuthRequestOptions = { timeoutMs?: number };
 

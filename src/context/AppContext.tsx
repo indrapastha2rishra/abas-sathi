@@ -119,6 +119,9 @@ const normalizeModuleRows = (rows: any[]) => (Array.isArray(rows) ? rows : []).m
     const rawHeader = String(key).trim().toLowerCase().replace(/\s+/g, '_');
     if (/^super_built[- _]up(_area)?$/.test(rawHeader)) normalized = 'Super_Built_up_Area';
     if (/^calc(?:ulation)?[- _]?method$/i.test(rawHeader)) normalized = 'Calculation_Method';
+    if (/^property[_ ]?id$/i.test(rawHeader)) normalized = 'PropertyID';
+    if (/^ownership[_ ]?id$/i.test(rawHeader)) normalized = 'Ownership_ID';
+    if (/^owner[_ ]?id$/i.test(rawHeader)) normalized = 'OwnerID';
     const aliases: Record<string, string> = {
       Flat_No: 'Flat_No', Flat_No_: 'Flat_No', Floor_No: 'Floor_No',
       Block_Tower: 'Block_Tower', Property_Type: 'Property_Type',
@@ -364,7 +367,20 @@ interface AppContextType {
   updateGoogleConfig: (config: Partial<GoogleBackendConfig>) => void;
   societySettings: SocietySettings;
   updateSocietySettings: (settings: Partial<SocietySettings>) => Promise<SocietySettings>;
-  uploadPrivateFile: (file: File, category: string, propertyId?: string, ownerId?: string, relatedModule?: string, relatedRecordId?: string) => Promise<{fileId:string;fileName:string;mimeType:string}>;
+  uploadPrivateFile: (
+    file: File,
+    category: string,
+    propertyId?: string,
+    ownerId?: string,
+    relatedModule?: string,
+    relatedRecordId?: string,
+    options?: {
+      proofFlow?: 'society_payment' | 'record_payment';
+      receiptNumber?: string;
+      paymentDate?: string;
+      onProgress?: (percent: number, stage: 'preparing' | 'uploading' | 'done') => void;
+    }
+  ) => Promise<{fileId:string;fileName:string;mimeType:string}>;
   createModuleRecord: (module: string, record: Record<string, unknown>) => Promise<any>;
   updateModuleRecord: (module: string, recordId: string, record: Record<string, unknown>) => Promise<any>;
   updateResidentOwnershipRecord: (ownershipId: string, updates: Partial<ResidentOwnershipEditableFields>) => Promise<OwnershipHistory>;
@@ -1914,13 +1930,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     await refreshRolePermissions();
   };
 
-  const uploadPrivateFile = async (file: File, category: string, propertyId?: string, ownerId?: string, relatedModule?: string, relatedRecordId?: string): Promise<{fileId:string;fileName:string;mimeType:string}> => {
+  const uploadPrivateFile: AppContextType['uploadPrivateFile'] = async (
+    file,
+    category,
+    propertyId,
+    ownerId,
+    relatedModule,
+    relatedRecordId,
+    options
+  ) => {
     const isPaymentProof = String(category || '').trim().toLowerCase() === 'payment proof';
-    const maxBytes = isPaymentProof ? 1 * 1024 * 1024 : 5 * 1024 * 1024;
+    const maxBytes = isPaymentProof ? 512 * 1024 : 5 * 1024 * 1024;
     if (file.size > maxBytes) {
-      throw new Error(isPaymentProof ? 'Payment proof file size must not exceed 1 MB.' : 'File size must not exceed 5 MB.');
+      throw new Error(
+        isPaymentProof
+          ? 'File size exceeds the maximum allowed limit of 0.5 MB even after compression. Please select another file.'
+          : 'File size must not exceed 5 MB.'
+      );
     }
-    if (!['application/pdf','image/jpeg','image/png'].includes(file.type)) throw new Error('Only PDF, JPG and PNG files are accepted.');
+    const lowerName = String(file.name || '').trim().toLowerCase();
+    const resolvedMime =
+      file.type && ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(file.type.toLowerCase())
+        ? file.type.toLowerCase()
+        : lowerName.endsWith('.pdf')
+        ? 'application/pdf'
+        : lowerName.endsWith('.png')
+        ? 'image/png'
+        : lowerName.endsWith('.webp')
+        ? 'image/webp'
+        : /\.(jpe?g)$/i.test(lowerName)
+        ? 'image/jpeg'
+        : '';
+    if (!['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(resolvedMime)) {
+      throw new Error('Only PDF, JPG, JPEG, PNG and WEBP files are accepted.');
+    }
+    options?.onProgress?.(20, 'preparing');
     const buffer = await file.arrayBuffer();
     const bytes = new Uint8Array(buffer);
     let binary = '';
@@ -1929,8 +1973,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length)));
     }
     const base64 = btoa(binary);
-    const result: any = await apiCall('uploadPrivateFile', { fileName:file.name, mimeType:file.type, base64, category, propertyId:propertyId || '', ownerId:ownerId || '', relatedModule:relatedModule||'', relatedRecordId:relatedRecordId||'' });
+    options?.onProgress?.(55, 'uploading');
+    const result: any = await apiCall('uploadPrivateFile', {
+      fileName: file.name,
+      mimeType: resolvedMime,
+      base64,
+      category,
+      propertyId: propertyId || '',
+      ownerId: ownerId || '',
+      relatedModule: relatedModule || '',
+      relatedRecordId: relatedRecordId || '',
+      proofFlow: options?.proofFlow || '',
+      receiptNumber: options?.receiptNumber || '',
+      paymentDate: options?.paymentDate || '',
+    });
     if (!result.data?.fileId) throw new Error('Drive upload did not return a file reference.');
+    options?.onProgress?.(100, 'done');
     if (relatedModule === 'ownershipHistory' && relatedRecordId) {
       setOwnerships((prev) =>
         prev.map((o) =>
@@ -2279,6 +2337,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       ...normalizedReceipt,
       Transaction_ID: String(data.transactionId || normalizedReceipt.Transaction_ID || ''),
       Receipt_Number: String(data.receiptNo || normalizedReceipt.Receipt_Number || ''),
+      PropertyID: String(normalizedReceipt.PropertyID || params.propertyId || '').trim(),
+      Ownership_ID: String(normalizedReceipt.Ownership_ID || params.ownershipId || '').trim(),
+      OwnerID: String(normalizedReceipt.OwnerID || params.ownerId || '').trim(),
       Bank_Account: recordedBankId,
       ...((normalizedReceipt as any).Bank_Name || data.bankName || recordedBank?.Bank_Name
         ? { Bank_Name: String((normalizedReceipt as any).Bank_Name || data.bankName || recordedBank?.Bank_Name) }

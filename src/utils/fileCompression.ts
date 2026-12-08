@@ -3,7 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-export const MAX_PAYMENT_PROOF_BYTES = 1 * 1024 * 1024; // 1 MB (1,048,576 bytes)
+export const MAX_PAYMENT_PROOF_BYTES = 512 * 1024; // 0.5 MB (524,288 bytes)
+
+export const OVERSIZE_PAYMENT_PROOF_ERROR =
+  'File size exceeds the maximum allowed limit of 0.5 MB even after compression. Please select another file.';
 
 export interface CompressedAttachmentResult {
   file: File;
@@ -17,6 +20,7 @@ export interface ImageRasterizerSurface {
   height: number;
   draw: (sourceWidth: number, sourceHeight: number) => void;
   toJpegBlob: (quality: number) => Promise<Blob | null>;
+  toBlob?: (mimeType: string, quality?: number) => Promise<Blob | null>;
 }
 
 export interface ImageCompressionDeps {
@@ -35,12 +39,28 @@ export function formatFileSizeLabel(bytes: number): string {
   return `${(safe / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+export function formatFileSizeKb(bytes: number): string {
+  const safe = Math.max(0, Number(bytes) || 0);
+  return `${Math.max(1, Math.round(safe / 1024))} KB`;
+}
+
 export function normalizeJpegFileName(fileName: string): string {
   const clean = String(fileName || 'attachment').trim() || 'attachment';
   if (/\.(jpe?g)$/i.test(clean)) return clean;
   const dotIdx = clean.lastIndexOf('.');
   const base = dotIdx > 0 ? clean.slice(0, dotIdx) : clean;
   return `${base}.jpg`;
+}
+
+export function resolveAttachmentTypeLabel(file: { name?: string; type?: string }): string {
+  const mime = String(file.type || '').trim().toLowerCase();
+  const name = String(file.name || '').trim().toLowerCase();
+  if (mime === 'application/pdf' || name.endsWith('.pdf')) return 'PDF';
+  if (mime === 'image/webp' || name.endsWith('.webp')) return 'WEBP';
+  if (mime === 'image/png' || name.endsWith('.png')) return 'PNG';
+  if (name.endsWith('.jpeg')) return 'JPEG';
+  if (mime === 'image/jpeg' || name.endsWith('.jpg')) return 'JPG';
+  return mime ? mime.toUpperCase() : 'FILE';
 }
 
 export function resolveAttachmentKind(file: { name?: string; type?: string }): 'image' | 'pdf' | 'unsupported' {
@@ -51,8 +71,11 @@ export function resolveAttachmentKind(file: { name?: string; type?: string }): '
     return 'pdf';
   }
   if (
+    mime === 'image/jpeg' ||
+    mime === 'image/png' ||
+    mime === 'image/webp' ||
     mime.startsWith('image/') ||
-    /\.(png|jpe?g|webp|gif|bmp|heic|heif|avif)$/i.test(name)
+    /\.(png|jpe?g|webp)$/i.test(name)
   ) {
     return 'image';
   }
@@ -90,7 +113,6 @@ const defaultImageDeps: ImageCompressionDeps = {
           width: targetWidth,
           height: targetHeight,
           draw: () => {
-            // Paint white background first so transparent PNG screenshots stay crisp in JPEG
             ctx.fillStyle = '#ffffff';
             ctx.fillRect(0, 0, targetWidth, targetHeight);
             ctx.drawImage(drawable, 0, 0, targetWidth, targetHeight);
@@ -98,6 +120,10 @@ const defaultImageDeps: ImageCompressionDeps = {
           toJpegBlob: (quality: number) =>
             new Promise<Blob | null>((resolve) => {
               canvas.toBlob((b) => resolve(b), 'image/jpeg', quality);
+            }),
+          toBlob: (mimeType: string, quality?: number) =>
+            new Promise<Blob | null>((resolve) => {
+              canvas.toBlob((b) => resolve(b), mimeType, quality);
             }),
         };
       },
@@ -142,14 +168,27 @@ const defaultImageDeps: ImageCompressionDeps = {
   },
 };
 
+function resolveOriginalImageFormat(file: { name?: string; type?: string }): 'image/jpeg' | 'image/png' | 'image/webp' {
+  const mime = String(file.type || '').trim().toLowerCase();
+  const name = String(file.name || '').trim().toLowerCase();
+  if (mime === 'image/png' || (!mime && name.endsWith('.png')) || name.endsWith('.png')) {
+    return 'image/png';
+  }
+  if (mime === 'image/webp' || (!mime && name.endsWith('.webp')) || name.endsWith('.webp')) {
+    return 'image/webp';
+  }
+  return 'image/jpeg';
+}
+
 export async function compressImageWithinLimit(
   file: File,
   maxBytes = MAX_PAYMENT_PROOF_BYTES,
   deps: ImageCompressionDeps = defaultImageDeps
 ): Promise<CompressedAttachmentResult> {
   const originalSize = file.size;
-  const mime = String(file.type || '').trim().toLowerCase();
-  const isNativeAllowedMime = mime === 'image/jpeg' || mime === 'image/png';
+  const origMime = resolveOriginalImageFormat(file);
+  const isNativeAllowedMime =
+    origMime === 'image/jpeg' || origMime === 'image/png' || origMime === 'image/webp';
 
   const loaded = await deps.loadImage(file);
   try {
@@ -157,26 +196,90 @@ export async function compressImageWithinLimit(
     const srcH = Math.max(1, loaded.height || 1);
     const jpegName = normalizeJpegFileName(file.name);
 
-    const renderCandidate = async (maxDim: number, quality: number): Promise<Blob | null> => {
+    const renderCandidate = async (
+      maxDim: number,
+      quality: number,
+      targetMime: 'image/jpeg' | 'image/webp' = 'image/jpeg'
+    ): Promise<Blob | null> => {
       const ratio = Math.min(1, maxDim / Math.max(srcW, srcH));
       const targetW = Math.max(1, Math.round(srcW * ratio));
       const targetH = Math.max(1, Math.round(srcH * ratio));
       const surface = loaded.createSurface(targetW, targetH);
       surface.draw(srcW, srcH);
-      return surface.toJpegBlob(quality);
+      if (targetMime === 'image/webp' && typeof surface.toBlob === 'function') {
+        return surface.toBlob('image/webp', quality);
+      }
+      if (targetMime === 'image/jpeg') {
+        return surface.toJpegBlob(quality);
+      }
+      return null;
     };
 
-    // Fast optimization pass when already <= maxBytes and supported MIME: keep whichever is smaller
-    if (originalSize <= maxBytes && isNativeAllowedMime) {
-      const optimized = await renderCandidate(1600, 0.82);
-      if (optimized && optimized.size > 0 && optimized.size < originalSize && optimized.size <= maxBytes) {
-        const outFile = makeFileFromBlob(optimized, jpegName, 'image/jpeg');
+    // When already within maxBytes and dimensions are reasonable, preserve original format/extension unless converting large PNG to smaller JPEG.
+    if (originalSize <= maxBytes && isNativeAllowedMime && Math.max(srcW, srcH) <= 1920) {
+      if (origMime === 'image/webp') {
+        const optimizedWebp = originalSize > 256 * 1024 ? await renderCandidate(1600, 0.82, 'image/webp') : null;
+        if (
+          optimizedWebp &&
+          optimizedWebp.type === 'image/webp' &&
+          optimizedWebp.size > 0 &&
+          optimizedWebp.size < originalSize &&
+          optimizedWebp.size <= maxBytes
+        ) {
+          const outFile = makeFileFromBlob(optimizedWebp, file.name, 'image/webp');
+          return {
+            file: outFile,
+            originalSize,
+            compressedSize: outFile.size,
+            wasCompressed: true,
+          };
+        }
         return {
-          file: outFile,
+          file,
           originalSize,
-          compressedSize: outFile.size,
-          wasCompressed: true,
+          compressedSize: originalSize,
+          wasCompressed: false,
         };
+      }
+
+      if (origMime === 'image/png') {
+        if (originalSize > 256 * 1024) {
+          const optimizedJpeg = await renderCandidate(1600, 0.84, 'image/jpeg');
+          if (
+            optimizedJpeg &&
+            optimizedJpeg.size > 0 &&
+            optimizedJpeg.size < originalSize * 0.75 &&
+            optimizedJpeg.size <= maxBytes
+          ) {
+            const outFile = makeFileFromBlob(optimizedJpeg, jpegName, 'image/jpeg');
+            return {
+              file: outFile,
+              originalSize,
+              compressedSize: outFile.size,
+              wasCompressed: true,
+            };
+          }
+        }
+        return {
+          file,
+          originalSize,
+          compressedSize: originalSize,
+          wasCompressed: false,
+        };
+      }
+
+      // image/jpeg <= maxBytes: optimize slightly if over 256 KB, keeping original filename/extension
+      if (originalSize > 256 * 1024) {
+        const optimizedJpeg = await renderCandidate(1600, 0.84, 'image/jpeg');
+        if (optimizedJpeg && optimizedJpeg.size > 0 && optimizedJpeg.size < originalSize && optimizedJpeg.size <= maxBytes) {
+          const outFile = makeFileFromBlob(optimizedJpeg, jpegName, 'image/jpeg');
+          return {
+            file: outFile,
+            originalSize,
+            compressedSize: outFile.size,
+            wasCompressed: true,
+          };
+        }
       }
       return {
         file,
@@ -187,12 +290,31 @@ export async function compressImageWithinLimit(
     }
 
     const dimensionSteps = [1920, 1600, 1280, 1024, 800, 640, 480];
-    const qualitySteps = [0.82, 0.70, 0.58, 0.45, 0.34, 0.24, 0.16];
-    let smallestBlob: Blob | null = null;
+    const qualitySteps = [0.84, 0.74, 0.64, 0.52, 0.42, 0.32, 0.22, 0.16];
 
+    // Preserve WEBP extension when WEBP re-encoding fits within maxBytes.
+    if (origMime === 'image/webp') {
+      for (const maxDim of dimensionSteps) {
+        for (const quality of qualitySteps) {
+          const candidate = await renderCandidate(maxDim, quality, 'image/webp');
+          if (!candidate || candidate.size <= 0 || candidate.type !== 'image/webp') continue;
+          if (candidate.size <= maxBytes) {
+            const outFile = makeFileFromBlob(candidate, file.name, 'image/webp');
+            return {
+              file: outFile,
+              originalSize,
+              compressedSize: outFile.size,
+              wasCompressed: true,
+            };
+          }
+        }
+      }
+    }
+
+    let smallestBlob: Blob | null = null;
     for (const maxDim of dimensionSteps) {
       for (const quality of qualitySteps) {
-        const candidate = await renderCandidate(maxDim, quality);
+        const candidate = await renderCandidate(maxDim, quality, 'image/jpeg');
         if (!candidate || candidate.size <= 0) continue;
         if (!smallestBlob || candidate.size < smallestBlob.size) {
           smallestBlob = candidate;
@@ -219,9 +341,7 @@ export async function compressImageWithinLimit(
       };
     }
 
-    throw new Error(
-      `Could not reduce "${file.name}" within ${formatFileSizeLabel(maxBytes)}. Please attach a smaller or clearer image.`
-    );
+    throw new Error(OVERSIZE_PAYMENT_PROOF_ERROR);
   } finally {
     loaded.dispose?.();
   }
@@ -241,95 +361,63 @@ export async function compressPdfWithinLimit(
     };
   }
 
-  const [{ jsPDF }, pdfjsLib, workerUrlMod] = await Promise.all([
-    import('jspdf'),
-    import('pdfjs-dist'),
-    import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
-  ]);
-
-  if (pdfjsLib.GlobalWorkerOptions && workerUrlMod?.default) {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrlMod.default;
-  }
-
+  const { PDFDocument } = await import('pdf-lib');
   const rawBytes = new Uint8Array(await file.arrayBuffer());
-  const loadingTask = pdfjsLib.getDocument({ data: rawBytes });
-  const pdfDoc = await loadingTask.promise;
 
+  let pdfDoc: Awaited<ReturnType<typeof PDFDocument.load>>;
   try {
-    const numPages = pdfDoc.numPages;
-    if (!numPages) {
-      throw new Error('The selected PDF file contains no readable pages.');
-    }
+    pdfDoc = await PDFDocument.load(rawBytes, {
+      ignoreEncryption: true,
+      updateMetadata: false,
+    });
+  } catch {
+    throw new Error(OVERSIZE_PAYMENT_PROOF_ERROR);
+  }
 
-    const attempts: Array<{ scale: number; quality: number }> = [
-      { scale: 1.35, quality: 0.75 },
-      { scale: 1.1, quality: 0.62 },
-      { scale: 0.95, quality: 0.50 },
-      { scale: 0.8, quality: 0.38 },
-      { scale: 0.65, quality: 0.28 },
-      { scale: 0.5, quality: 0.20 },
-    ];
+  if (pdfDoc.getPageCount() === 0) {
+    throw new Error('The selected PDF file contains no readable pages.');
+  }
 
-    for (const { scale, quality } of attempts) {
-      let outPdf: InstanceType<typeof jsPDF> | null = null;
+  // Pass 1: lossless object stream compression without converting pages to images or dropping content
+  let bestBytes = await pdfDoc.save({
+    useObjectStreams: true,
+    addDefaultPage: false,
+    objectsPerTick: 100,
+  });
 
-      for (let pageNo = 1; pageNo <= numPages; pageNo += 1) {
-        const page = await pdfDoc.getPage(pageNo);
-        const viewport = page.getViewport({ scale });
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(viewport.width));
-        canvas.height = Math.max(1, Math.round(viewport.height));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          throw new Error('Browser canvas is unavailable to compress the PDF attachment.');
-        }
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-        await page.render({ canvas, canvasContext: ctx, viewport }).promise;
-        const imgDataUrl = canvas.toDataURL('image/jpeg', quality);
-        const ptW = (viewport.width / scale) * 0.75;
-        const ptH = (viewport.height / scale) * 0.75;
-        const orientation = ptW >= ptH ? 'landscape' : 'portrait';
-
-        if (!outPdf) {
-          outPdf = new jsPDF({ orientation, unit: 'pt', format: [ptW, ptH], compress: true });
-        } else {
-          outPdf.addPage([ptW, ptH], orientation);
-        }
-        outPdf.addImage(imgDataUrl, 'JPEG', 0, 0, ptW, ptH, undefined, 'FAST');
-        page.cleanup();
-      }
-
-      if (outPdf) {
-        const outputBytes = new Uint8Array(outPdf.output('arraybuffer'));
-        if (outputBytes.byteLength <= maxBytes) {
-          const outFile = makeFileFromBlob(
-            new Blob([outputBytes], { type: 'application/pdf' }),
-            file.name,
-            'application/pdf'
-          );
-          return {
-            file: outFile,
-            originalSize,
-            compressedSize: outFile.size,
-            wasCompressed: true,
-          };
-        }
-      }
-    }
-
-    throw new Error(
-      `PDF "${file.name}" (${formatFileSizeLabel(originalSize)}) could not be reduced within ${formatFileSizeLabel(maxBytes)}. Please split or scan at lower resolution.`
-    );
-  } finally {
-    try {
-      await pdfDoc.cleanup();
-      await loadingTask.destroy();
-    } catch {
-      // ignore
+  // Pass 2: clear optional document info tags while preserving 100% of page text, stamps, and signatures
+  if (bestBytes.byteLength > maxBytes) {
+    pdfDoc.setTitle('');
+    pdfDoc.setAuthor('');
+    pdfDoc.setSubject('');
+    pdfDoc.setKeywords([]);
+    pdfDoc.setCreator('');
+    pdfDoc.setProducer('');
+    const strippedBytes = await pdfDoc.save({
+      useObjectStreams: true,
+      addDefaultPage: false,
+      objectsPerTick: 100,
+    });
+    if (strippedBytes.byteLength < bestBytes.byteLength) {
+      bestBytes = strippedBytes;
     }
   }
+
+  if (bestBytes.byteLength <= maxBytes) {
+    const outFile = makeFileFromBlob(
+      new Blob([new Uint8Array(bestBytes)], { type: 'application/pdf' }),
+      file.name,
+      'application/pdf'
+    );
+    return {
+      file: outFile,
+      originalSize,
+      compressedSize: outFile.size,
+      wasCompressed: true,
+    };
+  }
+
+  throw new Error(OVERSIZE_PAYMENT_PROOF_ERROR);
 }
 
 export async function compressAttachmentWithinLimit(
@@ -343,5 +431,5 @@ export async function compressAttachmentWithinLimit(
   if (kind === 'pdf') {
     return compressPdfWithinLimit(file, maxBytes);
   }
-  throw new Error('Only PDF, JPG and PNG attachments are supported.');
+  throw new Error('Only PDF, JPG, JPEG, PNG and WEBP attachments are supported.');
 }
