@@ -121,6 +121,9 @@ export function resolveDefaultMonth(referenceDate: Date = new Date()): number {
 }
 
 export function getMonthLabel(month: number, language: 'en' | 'bn' = 'en'): string {
+  if (month === 0) {
+    return language === 'bn' ? 'সকল মাস' : 'All Months';
+  }
   const found = MONTH_OPTIONS.find((m) => m.value === month);
   if (!found) return '';
   return language === 'bn' ? found.bnLabel : found.label;

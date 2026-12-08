@@ -177,6 +177,13 @@ function createHarness() {
       ['RP6', 'Admin', 'Payments', true, true, true, true, true],
       ['RP7', 'Admin', 'Bill Wise Details', true, true, true, true, true],
       ['RP8', 'Admin', 'Fund Inflow', true, true, true, true, true],
+      ['RP9', 'Accountant', 'Payments', true, true, true, false, true],
+      ['RP10', 'Accountant', 'Bill Wise Details', true, true, true, false, true],
+      ['RP11', 'Accountant', 'Fund Inflow', true, true, true, false, true],
+      ['RP12', 'Committee', 'Payments', true, false, false, false, false],
+      ['RP13', 'Committee', 'Bill Wise Details', true, false, false, false, false],
+      ['RP14', 'Committee', 'Fund Inflow', true, false, false, false, false],
+      ['RP15', 'Admin', 'Maintenance & Invoices', true, true, true, true, true],
     ],
   };
 
@@ -264,14 +271,59 @@ function createHarness() {
     '',
     '[]',
   ]);
+  usersSheet.appendRow([
+    'SO001',
+    'acc01',
+    'USR-ACC1',
+    'Society Accountant',
+    'acc@example.com',
+    '9888888888',
+    'Accountant',
+    '',
+    '',
+    '',
+    'Active',
+    salt,
+    hashPassword(salt, 'AccPass#2026A'),
+    '',
+    '[]',
+  ]);
+  usersSheet.appendRow([
+    'SO001',
+    'comm01',
+    'USR-COM1',
+    'Committee Member',
+    'comm@example.com',
+    '9777777777',
+    'Committee',
+    '',
+    '',
+    '',
+    'Active',
+    salt,
+    hashPassword(salt, 'CommPass#2026A'),
+    '',
+    '[]',
+  ]);
 
   const callPost = (body) => JSON.parse(sandbox.doPost({ postData: { contents: JSON.stringify(body) } }).getContent());
   const resLogin = callPost({ action: 'login', societyCode: 'SO001', loginId: 'res101', password: 'ResPass#2026A' });
   const admLogin = callPost({ action: 'login', societyCode: 'SO001', loginId: 'admin01', password: 'AdminPass#2026A' });
+  const accLogin = callPost({ action: 'login', societyCode: 'SO001', loginId: 'acc01', password: 'AccPass#2026A' });
+  const comLogin = callPost({ action: 'login', societyCode: 'SO001', loginId: 'comm01', password: 'CommPass#2026A' });
   assert.equal(resLogin.status, 'success');
   assert.equal(admLogin.status, 'success');
+  assert.equal(accLogin.status, 'success');
+  assert.equal(comLogin.status, 'success');
 
-  return { callPost, resToken: resLogin.token, admToken: admLogin.token, societySs };
+  return {
+    callPost,
+    resToken: resLogin.token,
+    admToken: admLogin.token,
+    accToken: accLogin.token,
+    comToken: comLogin.token,
+    societySs,
+  };
 }
 
 test('Resident scoping preserves legacy blank-PropertyID Bill Wise Details matching scoped receipt/invoice while rejecting cancelled or other ownership rows', () => {
@@ -383,3 +435,220 @@ test('Payment lifecycle links Fund Inflow Register, Invoice_Register, and Bill W
   assert.ok(admReceipts.data.some((r) => r.Transaction_ID === txnId));
   assert.equal(admAllocations.data.filter((a) => a.Transaction_ID === txnId).length, 2);
 });
+
+test('Bank Account details are stripped for Resident and Committee while visible to Admin and Accountant, and paymentMode/receiptNumber filters work', () => {
+  const { callPost, resToken, comToken, admToken, accToken } = createHarness();
+
+  const resDash = callPost({ action: 'getRoleDashboardData', token: resToken });
+  assert.equal(resDash.data.receipts[0].Bank_Account, '');
+  assert.ok(!resDash.data.receipts[0].Bank_Name);
+
+  const resMod = callPost({ action: 'getModuleData', token: resToken, module: 'receipts' });
+  assert.equal(resMod.data[0].Bank_Account, '');
+  assert.ok(!resMod.data[0].Bank_Name);
+
+  const comMod = callPost({ action: 'getModuleData', token: comToken, module: 'receipts' });
+  assert.equal(comMod.status, 'success');
+  assert.equal(comMod.data.length, 2);
+  assert.ok(comMod.data.every((r) => r.Bank_Account === '' && !r.Bank_Name));
+
+  const admMod = callPost({ action: 'getModuleData', token: admToken, module: 'receipts' });
+  assert.equal(admMod.data.length, 2);
+  assert.equal(admMod.data[0].Bank_Account, 'BA-1');
+  assert.equal(admMod.data[0].Bank_Name, 'SBI');
+
+  const accMod = callPost({
+    action: 'getModuleData',
+    token: accToken,
+    module: 'receipts',
+    paymentMode: 'NEFT',
+    receiptNumber: 'RCT-2026-0002',
+  });
+  assert.equal(accMod.status, 'success');
+  assert.equal(accMod.data.length, 1);
+  assert.equal(accMod.data[0].Transaction_ID, 'TXN-102-OTHER');
+  assert.equal(accMod.data[0].Bank_Account, 'BA-1');
+  assert.equal(accMod.data[0].Bank_Name, 'SBI');
+});
+
+test('Multi-payment against same invoice links both Transaction_IDs cleanly without duplicate Transaction_ID or Receipt_Number', () => {
+  const { callPost, admToken } = createHarness();
+
+  const p1 = callPost({
+    action: 'recordConfirmedPayment',
+    token: admToken,
+    requestId: 'op-multi-pay-1001',
+    propertyId: 'PROP-101',
+    ownershipId: 'OSH-001',
+    amount: 400,
+    mode: 'UPI',
+    reference: 'UPI-M-1',
+    bankAccountId: 'BA-1',
+    date: '2026-06-01',
+    allocations: [{ invoiceId: 'INV-101-B', amount: 400 }],
+  });
+  assert.equal(p1.status, 'success', p1.message);
+
+  const p2 = callPost({
+    action: 'recordConfirmedPayment',
+    token: admToken,
+    requestId: 'op-multi-pay-1002',
+    propertyId: 'PROP-101',
+    ownershipId: 'OSH-001',
+    amount: 600,
+    mode: 'NEFT',
+    reference: 'NEFT-M-2',
+    bankAccountId: 'BA-1',
+    date: '2026-06-05',
+    allocations: [{ invoiceId: 'INV-101-B', amount: 600 }],
+  });
+  assert.equal(p2.status, 'success', p2.message);
+  assert.notEqual(p1.data.transactionId, p2.data.transactionId);
+  assert.notEqual(p1.data.receiptNo, p2.data.receiptNo);
+
+  const invRes = callPost({ action: 'getModuleData', token: admToken, module: 'invoices' });
+  const invB = invRes.data.find((i) => i.InvoiceID === 'INV-101-B');
+  assert.equal(Number(invB.Paid_Amount), 1000);
+  assert.equal(Number(invB.Outstanding_Amount), 0);
+  assert.equal(invB.Invoice_Status, 'Paid');
+
+  const allocRes = callPost({ action: 'getModuleData', token: admToken, module: 'billWiseDetails' });
+  const invBAllocs = allocRes.data.filter((a) => a.InvoiceID === 'INV-101-B' && (a.Transaction_ID === p1.data.transactionId || a.Transaction_ID === p2.data.transactionId));
+  assert.equal(invBAllocs.length, 2);
+});
+
+test('Resident blank Ownership_ID fallback allows matching PropertyID + verified OwnerID while blocking blank or other OwnerID, and staff sort=desc returns newest first across all FYs', () => {
+  const { callPost, resToken, admToken, societySs } = createHarness();
+  const recSh = societySs.getSheetByName('Fund Inflow Register');
+  const allocSh = societySs.getSheetByName('Bill Wise Details');
+
+  // Legacy receipt with blank Ownership_ID belonging to current verified owner (OWNR-1) -> MUST BE VISIBLE
+  recSh.appendRow([
+    'TXN-LEGACY-BLANK-OID-VALID',
+    'RCT-2025-0099',
+    '2025-11-15',
+    'PROP-101',
+    '',
+    'OWNR-1',
+    '101',
+    'Kartick Das',
+    1200,
+    'NEFT',
+    'NEFT-LEG-1',
+    'BA-1',
+    200,
+    'Legacy owner-verified receipt',
+    '',
+    'USR-ADM1',
+    '2025-11-15',
+    'Confirmed',
+  ]);
+  allocSh.appendRow([
+    'ALC-LEG-VALID',
+    'TXN-LEGACY-BLANK-OID-VALID',
+    'INV-101-A',
+    'PROP-101',
+    '',
+    'OWNR-1',
+    'INV-2026-0001',
+    2000,
+    0,
+    2000,
+    1000,
+    1000,
+    '2025-11-15',
+    'Active',
+    'USR-ADM1',
+    '2025-11-15',
+  ]);
+
+  // Legacy receipt on same PropertyID with blank Ownership_ID and PREVIOUS owner (OWNR-2) -> MUST BE BLOCKED
+  recSh.appendRow([
+    'TXN-LEGACY-BLANK-OID-PREV-OWNER',
+    'RCT-2021-0001',
+    '2021-06-10',
+    'PROP-101',
+    '',
+    'OWNR-2',
+    '101',
+    'Mintu Kar',
+    1800,
+    'Cash',
+    'CASH-OLD',
+    'BA-1',
+    0,
+    'Previous owner blank Ownership_ID',
+    '',
+    'USR-ADM1',
+    '2021-06-10',
+    'Confirmed',
+  ]);
+
+  // Legacy receipt on same PropertyID with blank Ownership_ID AND blank OwnerID -> MUST BE BLOCKED
+  recSh.appendRow([
+    'TXN-LEGACY-BLANK-OID-BLANK-OWNER',
+    'RCT-2021-0002',
+    '2021-06-11',
+    'PROP-101',
+    '',
+    '',
+    '101',
+    'Unknown',
+    900,
+    'Cash',
+    'CASH-UNK',
+    'BA-1',
+    0,
+    'Unowned legacy row',
+    '',
+    'USR-ADM1',
+    '2021-06-11',
+    'Confirmed',
+  ]);
+
+  // Pending Verification receipt for current owner -> MUST BE VISIBLE
+  recSh.appendRow([
+    'TXN-PENDING-101',
+    '',
+    '2026-12-01',
+    'PROP-101',
+    'OSH-001',
+    'OWNR-1',
+    '101',
+    'Kartick Das',
+    750,
+    'UPI',
+    'UPI-PEND-750',
+    'BA-1',
+    750,
+    'Awaiting verification',
+    '',
+    'USR-RES1',
+    '2026-12-01',
+    'Pending Verification',
+  ]);
+
+  const resReceipts = callPost({ action: 'getModuleData', token: resToken, module: 'receipts', refresh: true });
+  assert.equal(resReceipts.status, 'success');
+  const resTxns = resReceipts.data.map((r) => r.Transaction_ID);
+  assert.ok(resTxns.includes('TXN-LEGACY-101'));
+  assert.ok(resTxns.includes('TXN-LEGACY-BLANK-OID-VALID'));
+  assert.ok(resTxns.includes('TXN-PENDING-101'));
+  assert.ok(!resTxns.includes('TXN-LEGACY-BLANK-OID-PREV-OWNER'));
+  assert.ok(!resTxns.includes('TXN-LEGACY-BLANK-OID-BLANK-OWNER'));
+  assert.ok(!resTxns.includes('TXN-102-OTHER'));
+
+  const resAlloc = callPost({ action: 'getModuleData', token: resToken, module: 'billWiseDetails', refresh: true });
+  assert.equal(resAlloc.status, 'success');
+  assert.ok(resAlloc.data.some((a) => a.Allocation_ID === 'ALC-LEG-VALID'));
+  assert.ok(!resAlloc.data.some((a) => a.Allocation_ID === 'ALC-OLD-OWNERSHIP'));
+
+  // Staff with no FY/month filter + sort=desc sees ALL receipts across years, newest row first
+  const staffAll = callPost({ action: 'getModuleData', token: admToken, module: 'receipts', sort: 'desc', page: 1, limit: 50 });
+  assert.equal(staffAll.status, 'success');
+  assert.equal(staffAll.data[0].Transaction_ID, 'TXN-PENDING-101');
+  assert.ok(staffAll.data.some((r) => r.Transaction_ID === 'TXN-LEGACY-BLANK-OID-VALID'));
+  assert.ok(staffAll.data.some((r) => r.Transaction_ID === 'TXN-102-OTHER'));
+});
+
+

@@ -516,4 +516,92 @@ test('generateInvoicePdfFile renders full Outstanding Bills Invoice Numbers on a
   assert.ok(!text.includes('(SO001/MNT/2026-27/014) Tj'));
 });
 
+test('generateReceiptPdfFile prints Transaction ID, Total Allocated Amount, hides Bank for Resident/Committee, and blocks non-Confirmed receipts', () => {
+  const result = generateReceiptPdfFile({
+    receipt: {
+      Transaction_ID: 'TXN-901',
+      Receipt_Number: 'RCT-2026-0901',
+      Date_Of_Received: '2026-11-22',
+      Flat_No: '301',
+      Owner_Name: 'Ananya Roy',
+      Received_Amount: 3000,
+      Received_Mode: 'NEFT',
+      Received_Reference: 'NEFT-901',
+      Bank_Account: 'BANK-SBI-01',
+      Receipt_Status: 'Confirmed',
+    },
+    allocations: [
+      {
+        Allocation_ID: 'AL-901A',
+        Transaction_ID: 'TXN-901',
+        InvoiceID: 'INV-901A',
+        Invoice_Number: 'INV-2026-0901',
+        PropertyID: 'PROP-301',
+        Ownership_ID: 'OSH-301',
+        OwnerID: 'OWN-301',
+        Allocation_Date: '2026-11-22',
+        Invoice_Amount: 2000,
+        Previously_Paid: 0,
+        Outstanding_Before: 2000,
+        Allocated_Amount: 2000,
+        Outstanding_After: 0,
+        Remarks: '',
+        Created_By: 'USR-1',
+        Created_At: '2026-11-22',
+      },
+    ],
+    bankAccounts: [
+      {
+        BankAccount_ID: 'BANK-SBI-01',
+        Bank_Name: 'State Bank of India',
+      } as any,
+    ],
+    includeBankDetails: false,
+    societyName: 'Greenwood Residency',
+  });
+
+  const text = decodePdfText(result.bytes);
+  assert.ok(text.includes('Transaction ID: TXN-901'));
+  assert.ok(text.includes('Total Allocated Amount'));
+  assert.ok(text.includes('2,000.00'));
+  assert.ok(text.includes('Unallocated Advance Balance'));
+  assert.ok(text.includes('Rs. 1,000.00'));
+  assert.ok(!text.includes('Bank: State Bank of India'));
+
+  for (const blockedStatus of ['Pending Verification', 'Draft', 'Cancelled', 'Rejected'] as const) {
+    assert.throws(() =>
+      generateReceiptPdfFile({
+        receipt: {
+          Transaction_ID: 'TXN-BLK',
+          Receipt_Number: 'RCT-2026-0999',
+          Date_Of_Received: '2026-11-22',
+          Flat_No: '301',
+          Owner_Name: 'Ananya Roy',
+          Received_Amount: 1000,
+          Received_Mode: 'UPI',
+          Receipt_Status: blockedStatus,
+        },
+        societyName: 'Greenwood Residency',
+      })
+    );
+  }
+
+  assert.throws(() =>
+    generateReceiptPdfFile({
+      receipt: {
+        Transaction_ID: 'TXN-NO-RCT',
+        Receipt_Number: '',
+        Date_Of_Received: '2026-11-22',
+        Flat_No: '301',
+        Owner_Name: 'Ananya Roy',
+        Received_Amount: 1000,
+        Received_Mode: 'UPI',
+        Receipt_Status: 'Confirmed',
+      },
+      societyName: 'Greenwood Residency',
+    })
+  );
+});
+
+
 

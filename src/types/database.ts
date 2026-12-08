@@ -127,7 +127,7 @@ export interface InvoiceRegister {
 }
 
 export type PaymentMode = 'UPI' | 'NEFT' | 'IMPS' | 'Cheque' | 'Cash' | 'Card';
-export type ReceiptStatus = 'Confirmed' | 'Pending Verification' | 'Rejected' | 'Cancelled' | 'Bounced';
+export type ReceiptStatus = 'Confirmed' | 'Pending Verification' | 'Draft' | 'Rejected' | 'Cancelled' | 'Bounced';
 
 export interface FundInflowRegister {
   Transaction_ID: string;
@@ -234,6 +234,7 @@ export interface UserMaster {
   Role: UserRole;
   PropertyID: string | null; // Null for pure admin/accountant, Flat ID for Resident
   Ownership_ID: string | null;
+  OwnerID?: string | null;
   Account_Status: 'Active' | 'Suspended' | 'Pending Verification';
   Last_Login: string;
   Created_By: string;

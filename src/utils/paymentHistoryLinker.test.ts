@@ -395,3 +395,328 @@ test('linkBillAllocationsWithReceipts enriches Bill Wise Details rows with Fund 
   const searchedByReceipt = filterLinkedBillAllocations(linkedAllocs, { search: 'RCT-2026-000001' });
   assert.equal(searchedByReceipt.length, 2);
 });
+
+test('linkPaymentHistoryWithAllocations supports multi-payment on same invoice, Cancelled, Draft, mismatch guards, and deduplication', () => {
+  const partialInv: InvoiceRegister = {
+    ...invoices[0],
+    InvoiceID: 'INV-MULTI',
+    Invoice_Number: 'INV-2026-0999',
+    Net_Charge_Amount: 3000,
+    Paid_Amount: 3000,
+    Outstanding_Amount: 0,
+    Invoice_Status: 'Paid',
+  };
+
+  const scenarioReceipts: FundInflowRegister[] = [
+    {
+      Transaction_ID: 'TXN-M1',
+      Receipt_Number: 'RCT-2026-0101',
+      Date_Of_Received: '2026-07-01',
+      PropertyID: 'PROP-101',
+      Ownership_ID: 'OSH-001',
+      OwnerID: 'OWNR-1',
+      Flat_No: '101',
+      Owner_Name: 'Kartick Das',
+      Received_Amount: 1200,
+      Received_Mode: 'Cash',
+      Received_Reference: 'CASH-1',
+      Bank_Account: '',
+      Unallocated_Amount: 0,
+      Remarks: 'First installment',
+      File_Reference: '',
+      Created_By: 'USR001',
+      Created_At: '2026-07-01',
+      Receipt_Status: 'Confirmed',
+    },
+    {
+      // Duplicate Transaction_ID row should be deduplicated
+      Transaction_ID: 'TXN-M1',
+      Receipt_Number: 'RCT-2026-0101',
+      Date_Of_Received: '2026-07-01',
+      PropertyID: 'PROP-101',
+      Ownership_ID: 'OSH-001',
+      OwnerID: 'OWNR-1',
+      Flat_No: '101',
+      Owner_Name: 'Kartick Das',
+      Received_Amount: 1200,
+      Received_Mode: 'Cash',
+      Received_Reference: 'CASH-1',
+      Bank_Account: '',
+      Unallocated_Amount: 0,
+      Remarks: 'Duplicate row',
+      File_Reference: '',
+      Created_By: 'USR001',
+      Created_At: '2026-07-01',
+      Receipt_Status: 'Confirmed',
+    },
+    {
+      Transaction_ID: 'TXN-M2',
+      Receipt_Number: 'RCT-2026-0102',
+      Date_Of_Received: '2026-07-10',
+      PropertyID: 'PROP-101',
+      Ownership_ID: 'OSH-001',
+      OwnerID: 'OWNR-1',
+      Flat_No: '101',
+      Owner_Name: 'Kartick Das',
+      Received_Amount: 1800,
+      Received_Mode: 'IMPS',
+      Received_Reference: 'IMPS-999',
+      Bank_Account: 'BA-1',
+      Unallocated_Amount: 0,
+      Remarks: 'Final installment',
+      File_Reference: '',
+      Created_By: 'USR001',
+      Created_At: '2026-07-10',
+      Receipt_Status: 'Confirmed',
+    },
+    {
+      Transaction_ID: 'TXN-CANCEL',
+      Receipt_Number: 'RCT-2026-0103',
+      Date_Of_Received: '2026-07-12',
+      PropertyID: 'PROP-101',
+      Ownership_ID: 'OSH-001',
+      OwnerID: 'OWNR-1',
+      Flat_No: '101',
+      Owner_Name: 'Kartick Das',
+      Received_Amount: 2000,
+      Received_Mode: 'Cheque',
+      Received_Reference: 'CHQ-999',
+      Bank_Account: 'BA-1',
+      Unallocated_Amount: 0,
+      Remarks: 'Cancelled by admin',
+      File_Reference: '',
+      Created_By: 'USR001',
+      Created_At: '2026-07-12',
+      Receipt_Status: 'Cancelled',
+    },
+    {
+      Transaction_ID: 'TXN-DRAFT',
+      Receipt_Number: '',
+      Date_Of_Received: '2026-07-14',
+      PropertyID: 'PROP-101',
+      Ownership_ID: 'OSH-001',
+      OwnerID: 'OWNR-1',
+      Flat_No: '101',
+      Owner_Name: 'Kartick Das',
+      Received_Amount: 500,
+      Received_Mode: 'UPI',
+      Received_Reference: 'UPI-DRAFT',
+      Bank_Account: '',
+      Unallocated_Amount: 500,
+      Remarks: 'Draft entry',
+      File_Reference: '',
+      Created_By: 'USR001',
+      Created_At: '2026-07-14',
+      Receipt_Status: 'Draft',
+    },
+    {
+      Transaction_ID: 'TXN-OVER',
+      Receipt_Number: 'RCT-2026-0104',
+      Date_Of_Received: '2026-07-15',
+      PropertyID: 'PROP-101',
+      Ownership_ID: 'OSH-001',
+      OwnerID: 'OWNR-1',
+      Flat_No: '101',
+      Owner_Name: 'Kartick Das',
+      Received_Amount: 1000,
+      Received_Mode: 'UPI',
+      Received_Reference: 'UPI-OVER',
+      Bank_Account: 'BA-1',
+      Unallocated_Amount: 0,
+      Remarks: '',
+      File_Reference: '',
+      Created_By: 'USR001',
+      Created_At: '2026-07-15',
+      Receipt_Status: 'Confirmed',
+    },
+  ];
+
+  const scenarioAllocs: BillWiseDetails[] = [
+    {
+      Allocation_ID: 'ALC-M1',
+      Transaction_ID: 'TXN-M1',
+      InvoiceID: 'INV-MULTI',
+      PropertyID: 'PROP-101',
+      Ownership_ID: 'OSH-001',
+      OwnerID: 'OWNR-1',
+      Invoice_Number: 'INV-2026-0999',
+      Invoice_Amount: 3000,
+      Previously_Paid: 0,
+      Outstanding_Before: 3000,
+      Allocated_Amount: 1200,
+      Outstanding_After: 1800,
+      Allocation_Date: '2026-07-01',
+      Remarks: '',
+      Created_By: 'USR001',
+      Created_At: '2026-07-01',
+    },
+    {
+      Allocation_ID: 'ALC-M2',
+      Transaction_ID: 'TXN-M2',
+      InvoiceID: 'INV-MULTI',
+      PropertyID: 'PROP-101',
+      Ownership_ID: 'OSH-001',
+      OwnerID: 'OWNR-1',
+      Invoice_Number: 'INV-2026-0999',
+      Invoice_Amount: 3000,
+      Previously_Paid: 1200,
+      Outstanding_Before: 1800,
+      Allocated_Amount: 1800,
+      Outstanding_After: 0,
+      Allocation_Date: '2026-07-10',
+      Remarks: '',
+      Created_By: 'USR001',
+      Created_At: '2026-07-10',
+    },
+    {
+      // Mismatched PropertyID / OwnerID must NOT link to TXN-M1
+      Allocation_ID: 'ALC-WRONG-OWNER',
+      Transaction_ID: 'TXN-M1',
+      InvoiceID: 'INV-MULTI',
+      PropertyID: 'PROP-999',
+      Ownership_ID: 'OSH-999',
+      OwnerID: 'OWNR-999',
+      Invoice_Number: 'INV-2026-0999',
+      Invoice_Amount: 3000,
+      Previously_Paid: 0,
+      Outstanding_Before: 3000,
+      Allocated_Amount: 500,
+      Outstanding_After: 2500,
+      Allocation_Date: '2026-07-01',
+      Remarks: '',
+      Created_By: 'USR001',
+      Created_At: '2026-07-01',
+    },
+    {
+      // Allocation on Cancelled receipt must be ignored
+      Allocation_ID: 'ALC-ON-CANCELLED',
+      Transaction_ID: 'TXN-CANCEL',
+      InvoiceID: 'INV-MULTI',
+      PropertyID: 'PROP-101',
+      Ownership_ID: 'OSH-001',
+      OwnerID: 'OWNR-1',
+      Invoice_Number: 'INV-2026-0999',
+      Invoice_Amount: 3000,
+      Previously_Paid: 0,
+      Outstanding_Before: 3000,
+      Allocated_Amount: 2000,
+      Outstanding_After: 1000,
+      Allocation_Date: '2026-07-12',
+      Remarks: '',
+      Created_By: 'USR001',
+      Created_At: '2026-07-12',
+    },
+    {
+      // Over-allocation (> Received_Amount 1000) should clamp & flag mismatch
+      Allocation_ID: 'ALC-OVER',
+      Transaction_ID: 'TXN-OVER',
+      InvoiceID: 'INV-MULTI',
+      PropertyID: 'PROP-101',
+      Ownership_ID: 'OSH-001',
+      OwnerID: 'OWNR-1',
+      Invoice_Number: 'INV-2026-0999',
+      Invoice_Amount: 3000,
+      Previously_Paid: 0,
+      Outstanding_Before: 3000,
+      Allocated_Amount: 1400,
+      Outstanding_After: 1600,
+      Allocation_Date: '2026-07-15',
+      Remarks: '',
+      Created_By: 'USR001',
+      Created_At: '2026-07-15',
+    },
+  ];
+
+  const { entries, summary } = linkPaymentHistoryWithAllocations({
+    receipts: scenarioReceipts,
+    billAllocations: scenarioAllocs,
+    invoices: [partialInv],
+    properties,
+    owners,
+    ownerships,
+  });
+
+  // Duplicate TXN-M1 collapsed -> 5 unique transactions
+  assert.equal(entries.length, 5);
+  const m1 = entries.find((e) => e.transactionId === 'TXN-M1')!;
+  const m2 = entries.find((e) => e.transactionId === 'TXN-M2')!;
+  const cancelled = entries.find((e) => e.transactionId === 'TXN-CANCEL')!;
+  const draft = entries.find((e) => e.transactionId === 'TXN-DRAFT')!;
+  const over = entries.find((e) => e.transactionId === 'TXN-OVER')!;
+
+  // Multi-payment partial then full settlement on same invoice
+  assert.equal(m1.allocatedAmount, 1200);
+  assert.equal(m1.linkedAllocations.length, 1); // ALC-WRONG-OWNER excluded
+  assert.equal(m1.linkedAllocations[0].outstandingAfter, 1800);
+  assert.equal(m2.allocatedAmount, 1800);
+  assert.equal(m2.linkedAllocations[0].previouslyPaid, 1200);
+  assert.equal(m2.linkedAllocations[0].outstandingAfter, 0);
+
+  // Cancelled & Draft excluded from confirmed totals and allocations
+  assert.equal(cancelled.isRejected, true);
+  assert.equal(cancelled.allocatedAmount, 0);
+  assert.equal(cancelled.unallocatedAmount, 0);
+  assert.equal(draft.isConfirmed, false);
+  assert.equal(draft.isRejected, false);
+  assert.equal(draft.allocatedAmount, 0);
+
+  // Over-allocation clamped to receivedAmount and flagged
+  assert.equal(over.hasAllocationMismatch, true);
+  assert.equal(over.allocatedAmount, 1000);
+  assert.equal(over.unallocatedAmount, 0);
+
+  // Summary excludes Cancelled & Draft from confirmed totals
+  assert.equal(summary.confirmedCount, 3);
+  assert.equal(summary.confirmedReceivedTotal, 4000);
+  assert.equal(summary.allocatedTotal, 4000);
+  assert.equal(summary.unallocatedTotal, 0);
+
+  // Search & new filters (date range, paymentMode, receiptNumber, status, Transaction_ID)
+  assert.equal(filterLinkedPaymentHistory(entries, { fromDate: '2026-07-05', toDate: '2026-07-12' }).length, 2);
+  assert.equal(filterLinkedPaymentHistory(entries, { paymentMode: 'Cash' }).length, 1);
+  assert.equal(filterLinkedPaymentHistory(entries, { receiptNumber: 'RCT-2026-0102' }).length, 1);
+  assert.equal(filterLinkedPaymentHistory(entries, { status: 'Cancelled' }).length, 1);
+  assert.equal(filterLinkedPaymentHistory(entries, { status: 'Draft' }).length, 1);
+  assert.equal(filterLinkedPaymentHistory(entries, { search: 'TXN-M2' }).length, 1);
+});
+
+test('linkPaymentHistoryWithAllocations reports non-PII diagnostics for linked, unmatched, and unallocated records', () => {
+  const res = linkPaymentHistoryWithAllocations({
+    receipts,
+    billAllocations: [
+      ...billAllocations,
+      {
+        Allocation_ID: 'ALC-ORPHAN',
+        Transaction_ID: 'TXN-NON-EXISTENT',
+        InvoiceID: 'INV-1',
+        PropertyID: 'PROP-101',
+        Ownership_ID: 'OSH-001',
+        OwnerID: 'OWNR-1',
+        Invoice_Number: 'INV-2026-001',
+        Invoice_Amount: 1500,
+        Previously_Paid: 0,
+        Outstanding_Before: 1500,
+        Allocated_Amount: 300,
+        Outstanding_After: 1200,
+        Allocation_Date: '2026-05-06',
+        Remarks: '',
+        Created_By: 'USR001',
+        Created_At: '2026-05-06',
+      },
+    ],
+    invoices,
+    properties,
+    owners,
+    ownerships,
+  });
+
+  assert.equal(res.diagnostics.rawReceiptsCount, 3);
+  assert.equal(res.diagnostics.confirmedCount, 1);
+  assert.equal(res.diagnostics.pendingCount, 1);
+  assert.equal(res.diagnostics.rejectedOrCancelledCount, 1);
+  assert.equal(res.diagnostics.unallocatedReceiptsCount, 1);
+  assert.equal(res.diagnostics.unmatchedAllocationsCount, 1);
+  assert.deepEqual(res.diagnostics.unmatchedAllocationTransactionIds, ['TXN-NON-EXISTENT']);
+});
+
+

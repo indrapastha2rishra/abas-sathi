@@ -88,3 +88,11 @@ test('matchesFinancialYearAndMonth filters strictly by FY Start_Date..End_Date a
   assert.equal(matchesFinancialYearAndMonth('15/02/2027', '2026-04-01', '2027-03-31', 2), true);
   assert.equal(matchesFinancialYearAndMonth('15/02/2026', '2026-04-01', '2027-03-31', 2), false);
 });
+
+test('getMonthLabel returns bilingual All Months label for month 0', async () => {
+  const { getMonthLabel } = await import('./registerPeriodFilter');
+  assert.equal(getMonthLabel(0, 'en'), 'All Months');
+  assert.equal(getMonthLabel(0, 'bn'), 'সকল মাস');
+  assert.equal(getMonthLabel(4, 'en'), 'April');
+});
+

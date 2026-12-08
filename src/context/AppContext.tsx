@@ -91,6 +91,7 @@ export interface ModulePeriodPageParams {
   status?: string;
   page?: number;
   limit?: number;
+  sort?: 'asc' | 'desc';
   forceRefresh?: boolean;
 }
 
@@ -909,11 +910,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       payments_record: ['receipts','invoices','properties','owners','ownershipHistory','bankAccounts','billWiseDetails'],
       payments_receipts: activeRole === 'Resident'
         ? ['financialYears','receipts','invoices','properties','owners','ownershipHistory','billWiseDetails']
-        : ['financialYears','properties','owners','ownershipHistory','billWiseDetails','invoices','receipts','bankAccounts'],
+        : ['financialYears','properties','owners','ownershipHistory','billWiseDetails','invoices','receipts',...(['Admin','Accountant'].includes(activeRole) ? ['bankAccounts'] : [])],
       payments_allocation: activeRole === 'Resident'
         ? ['financialYears','receipts','invoices','billWiseDetails','properties','owners','ownershipHistory']
-        : ['financialYears','properties','owners','ownershipHistory','invoices','receipts','billWiseDetails','bankAccounts'],
-      payments_advances: ['receipts','invoices','billWiseDetails','properties','owners','ownershipHistory','bankAccounts'], resident_flat: ['properties','owners','ownershipHistory','propertyUtilityDetails','tenants'],
+        : ['financialYears','properties','owners','ownershipHistory','invoices','receipts','billWiseDetails',...(['Admin','Accountant'].includes(activeRole) ? ['bankAccounts'] : [])],
+      payments_advances: ['receipts','invoices','billWiseDetails','properties','owners','ownershipHistory',...(['Admin','Accountant'].includes(activeRole) ? ['bankAccounts'] : [])], resident_flat: ['properties','owners','ownershipHistory','propertyUtilityDetails','tenants'],
       resident_bills: ['financialYears','properties','owners','ownershipHistory','receipts','billWiseDetails'], resident_pay: ['invoices','properties','owners','ownershipHistory','receipts','billWiseDetails'], resident_history: ['financialYears','properties','owners','ownershipHistory','receipts','billWiseDetails','invoices'],
       resident_requests: ['activityRequests','properties','ownershipHistory'], requests_all: ['activityRequests','properties'], requests_pending: ['activityRequests','properties'],
       expenses_add: ['expenseCategories','bankAccounts'], expenses_register: ['financialYears','expenseCategories','bankAccounts'],
@@ -942,8 +943,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         lower.includes('your account is inactive') ||
         lower.includes('ownership mapping') ||
         lower.includes('assigned propertyid') ||
-        lower.includes('assigned ownership')
+        lower.includes('assigned ownership') ||
+        lower.includes('required sheet is missing') ||
+        lower.includes('missing required column') ||
+        lower.includes('required column(s) missing') ||
+        lower.includes('header row is missing') ||
+        lower.includes('permission denied') ||
+        lower.includes('unexpected response format') ||
+        lower.includes('offline') ||
+        lower.includes('session has expired') ||
+        lower.includes('http ')
       ) {
+        return msg;
+      }
+      if (msg && msg !== '[object Object]') {
         return msg;
       }
       return 'Unable to load data. Please retry.';
@@ -999,19 +1012,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
           financialYears: 'Financial Year Management', accountHeads: 'Account Heads', auditLogs: 'Audit Log',
         };
         const residentPermAliases: Record<string, string[]> = {
-          properties: ['Properties & Residents', 'My Flat', 'Resident Portal'],
-          owners: ['Owner Management', 'My Flat', 'Resident Portal'],
-          ownershipHistory: ['Ownership History', 'My Flat', 'Resident Portal'],
+          properties: ['Properties & Residents', 'My Flat', 'Payment History', 'My Bills', 'Pay Now', 'Resident Portal'],
+          owners: ['Owner Management', 'My Flat', 'Payment History', 'My Bills', 'Resident Portal'],
+          ownershipHistory: ['Ownership History', 'My Flat', 'Payment History', 'My Bills', 'Resident Portal'],
           tenants: ['Tenant Management', 'My Flat', 'Resident Portal'],
           propertyUtilityDetails: ['Properties & Residents', 'My Flat', 'Resident Portal'],
-          invoices: ['Maintenance & Invoices', 'My Bills', 'Pay Now', 'Resident Portal'],
+          invoices: ['Maintenance & Invoices', 'My Bills', 'Pay Now', 'Payment History', 'Resident Portal'],
           receipts: ['Payments', 'Fund Inflow', 'Payment History', 'Pay Now', 'My Bills', 'Resident Portal'],
           billWiseDetails: ['Bill Wise Details', 'Payments', 'My Bills', 'Payment History', 'Pay Now', 'Resident Portal'],
           activityRequests: ['Activity Requests', 'Resident Portal'],
           notices: ['Notices', 'Notices & Gallery', 'Resident Portal'],
           gallery: ['Gallery', 'Notices & Gallery', 'Resident Portal'],
           galleryPhotos: ['Gallery', 'Notices & Gallery', 'Resident Portal'],
-          financialYears: ['Financial Year Management', 'My Bills', 'Maintenance & Invoices', 'Resident Portal'],
+          financialYears: ['Financial Year Management', 'My Bills', 'Payment History', 'Maintenance & Invoices', 'Resident Portal'],
         };
         const reportCalculationKeys = new Set([
           'invoices',
@@ -1110,13 +1123,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
           const moduleStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
           const task = (async () => {
             const firstResult = await fetchModulePage(module, 1);
-            const all: any[] = Array.isArray(firstResult.data) ? [...firstResult.data] : [];
+            if (!Array.isArray(firstResult?.data)) {
+              throw new BackendRequestError(`Unexpected response format for ${module}`, undefined, true);
+            }
+            const all: any[] = [...firstResult.data];
             const pages = Math.min(100, Math.max(1, Number(firstResult.pagination?.totalPages || 1)));
             if (pages > 1) {
               const restPages = Array.from({ length: pages - 1 }, (_, i) => i + 2);
               const restResults = await Promise.all(restPages.map(p => fetchModulePage(module, p)));
               restResults.forEach((res) => {
-                if (Array.isArray(res.data)) all.push(...res.data);
+                if (!Array.isArray(res?.data)) {
+                  throw new BackendRequestError(`Unexpected response format for ${module}`, undefined, true);
+                }
+                all.push(...res.data);
               });
             }
             const normalized = normalizeRows(all);
@@ -1537,6 +1556,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     const toDate = String(params.toDate || '').trim();
     const month = typeof params.month === 'number' ? params.month : 0;
     const status = String(params.status || '').trim();
+    const sort = params.sort === 'desc' || params.sort === 'asc' ? params.sort : '';
     const baseUrl = googleConfig.appsScriptWebAppUrl.trim();
     let saved: any = {};
     try { saved = JSON.parse(localStorage.getItem('abasSathiSession') || '{}'); } catch {}
@@ -1550,9 +1570,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
             : params.module === 'expenses'
               ? expenses
               : billAllocations;
+      const localPropId = residentProperty?.PropertyID || effectiveResidentPropertyId || currentUser.PropertyID;
+      const localOwnId = residentOwnershipId || currentUser.Ownership_ID;
+      const localOwnerIds = Array.from(
+        new Set(
+          [
+            ...ownerships
+              .filter(
+                (o) =>
+                  String(o.PropertyID || '').trim().toUpperCase() === String(localPropId || '').trim().toUpperCase() &&
+                  (!localOwnId || String(o.Ownership_ID || '').trim().toUpperCase() === String(localOwnId || '').trim().toUpperCase())
+              )
+              .map((o) => String(o.OwnerID || '').trim())
+              .filter(Boolean),
+            ...(!isAdminResidentPreview && currentUser.OwnerID ? [String(currentUser.OwnerID).trim()] : []),
+          ].filter(Boolean)
+        )
+      );
       const sourceRows =
         activeRole === 'Resident' && params.module !== 'expenses'
-          ? filterResidentScopedRecords(rawSourceRows as any[], residentProperty?.PropertyID || effectiveResidentPropertyId || currentUser.PropertyID, residentOwnershipId || currentUser.Ownership_ID)
+          ? filterResidentScopedRecords(rawSourceRows as any[], localPropId, localOwnId, {
+              ownerIds: localOwnerIds,
+              allowBlankOwnershipIfOwnerMatches: params.module === 'receipts',
+            })
           : rawSourceRows;
       const dateField =
         params.module === 'invoices'
@@ -1573,22 +1613,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       const filtered = sourceRows.filter((row: any) => {
         if (status && String(row?.[statusField] || '') !== status) return false;
         if (fromDate || toDate || (month >= 1 && month <= 12)) {
-          return matchesFinancialYearAndMonth(row?.[dateField], fromDate, toDate, month);
+          return matchesFinancialYearAndMonth(row?.[dateField] || row?.Created_At, fromDate, toDate, month);
         }
         return true;
       });
-      const total = filtered.length;
+      const ordered = sort === 'desc' ? filtered.slice().reverse() : filtered;
+      const total = ordered.length;
       const totalPages = Math.ceil(total / limit);
       const start = (page - 1) * limit;
       return {
-        data: filtered.slice(start, start + limit) as T[],
+        data: ordered.slice(start, start + limit) as T[],
         pagination: { page, limit, total, totalPages },
       };
     }
 
     const sessionRole = normalizeAuthRole(saved.user?.role) || saved.user?.role || activeRole;
     const scopeKey = buildScopeKey(saved.societyCode, saved.user?.userId, sessionRole, isResidentMode, currentPreviewScope);
-    const cacheKey = `${scopeKey}:period:${params.module}:${fyId}:${fromDate}:${toDate}:${month}:${status}:${page}:${limit}`;
+    const cacheKey = `${scopeKey}:period:${params.module}:${fyId}:${fromDate}:${toDate}:${month}:${status}:${sort}:${page}:${limit}`;
 
     if (!params.forceRefresh) {
       const cached = periodPageCache.current.get(cacheKey);
@@ -1610,8 +1651,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         ...(toDate ? { toDate } : {}),
         ...(month >= 1 && month <= 12 ? { month } : {}),
         ...(status ? { status } : {}),
+        ...(sort ? { sort } : {}),
       });
-      const normalized = normalizeModuleRows(Array.isArray(result.data) ? result.data : []);
+      if (!Array.isArray(result?.data)) {
+        throw new BackendRequestError(`Unexpected response format for ${params.module}`, undefined, true);
+      }
+      const normalized = normalizeModuleRows(result.data);
       const total = Math.max(0, Number(result.pagination?.total ?? normalized.length));
       const totalPages = Math.max(0, Number(result.pagination?.totalPages ?? Math.ceil(total / limit)));
       const pageResult: ModulePeriodPageResult<T> = {

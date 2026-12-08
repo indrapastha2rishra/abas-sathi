@@ -58,6 +58,7 @@ export interface LinkedPaymentHistoryEntry {
   dateOfReceived: string;
   propertyId: string;
   ownershipId: string;
+  ownerId: string;
   flatNo: string;
   ownerName: string;
   receivedMode: string;
@@ -68,6 +69,7 @@ export interface LinkedPaymentHistoryEntry {
   sheetUnallocatedAmount: number | null;
   hasAllocationMismatch: boolean;
   status: string;
+  remarks: string;
   isConfirmed: boolean;
   isPending: boolean;
   isRejected: boolean;
@@ -95,9 +97,26 @@ export interface PaymentHistorySummary {
   linkedAllocationsCount: number;
 }
 
+export interface PaymentHistoryLinkDiagnostics {
+  rawReceiptsCount: number;
+  dedupedReceiptsCount: number;
+  rawAllocationsCount: number;
+  linkedAllocationsCount: number;
+  unmatchedAllocationsCount: number;
+  unmatchedAllocationTransactionIds: string[];
+  unallocatedReceiptsCount: number;
+  confirmedCount: number;
+  pendingCount: number;
+  rejectedOrCancelledCount: number;
+}
+
 export interface PaymentHistoryFilterOptions {
   search?: string;
   status?: string;
+  paymentMode?: string;
+  receiptNumber?: string;
+  fromDate?: string;
+  toDate?: string;
   fyFromDate?: string;
   fyToDate?: string;
   month?: number;
@@ -249,17 +268,57 @@ function toLinkedAllocation(
 export function linkPaymentHistoryWithAllocations(input: PaymentHistoryLinkInput): {
   entries: LinkedPaymentHistoryEntry[];
   summary: PaymentHistorySummary;
+  diagnostics: PaymentHistoryLinkDiagnostics;
 } {
-  const maps = buildLookupMaps(input);
+  const dedupedReceipts: FundInflowRegister[] = [];
+  const seenTxnKeys = new Set<string>();
+  (input.receipts || []).forEach((rec) => {
+    const txnKey = normUpper(rec.Transaction_ID);
+    if (txnKey) {
+      if (seenTxnKeys.has(txnKey)) return;
+      seenTxnKeys.add(txnKey);
+    }
+    dedupedReceipts.push(rec);
+  });
+
+  const maps = buildLookupMaps({ ...input, receipts: dedupedReceipts });
   const allocationsByReceiptTxn = new Map<string, LinkedBillAllocation[]>();
+  const seenAllocKeys = new Set<string>();
+  const unmatchedAllocationTransactionIds: string[] = [];
+  let unmatchedAllocationsCount = 0;
 
   (input.billAllocations || []).forEach((alloc) => {
     if (isExcludedAllocationStatus(alloc as any)) return;
+    const allocIdKey = normUpper(alloc.Allocation_ID);
+    if (allocIdKey) {
+      if (seenAllocKeys.has(allocIdKey)) return;
+      seenAllocKeys.add(allocIdKey);
+    }
     const matchedReceipt = resolveReceiptForAllocation(alloc, maps);
-    if (matchedReceipt && !isConfirmedReceipt(matchedReceipt as any)) {
+    if (!matchedReceipt) {
+      unmatchedAllocationsCount += 1;
+      const rawTxn = String(alloc.Transaction_ID || '').trim();
+      if (rawTxn && !unmatchedAllocationTransactionIds.includes(rawTxn)) {
+        unmatchedAllocationTransactionIds.push(rawTxn);
+      }
       return;
     }
-    const targetTxnKey = normUpper(matchedReceipt?.Transaction_ID || alloc.Transaction_ID);
+    if (!isConfirmedReceipt(matchedReceipt as any)) {
+      return;
+    }
+    const allocPid = normUpper(alloc.PropertyID);
+    const recPid = normUpper(matchedReceipt.PropertyID);
+    if (allocPid && recPid && allocPid !== recPid) {
+      unmatchedAllocationsCount += 1;
+      return;
+    }
+    const allocOwnerId = normUpper(alloc.OwnerID);
+    const recOwnerId = normUpper(matchedReceipt.OwnerID);
+    if (allocOwnerId && recOwnerId && allocOwnerId !== recOwnerId) {
+      unmatchedAllocationsCount += 1;
+      return;
+    }
+    const targetTxnKey = normUpper(matchedReceipt.Transaction_ID || alloc.Transaction_ID);
     if (!targetTxnKey) return;
     const linked = toLinkedAllocation(alloc, matchedReceipt, maps);
     const bucket = allocationsByReceiptTxn.get(targetTxnKey) || [];
@@ -267,7 +326,7 @@ export function linkPaymentHistoryWithAllocations(input: PaymentHistoryLinkInput
     allocationsByReceiptTxn.set(targetTxnKey, bucket);
   });
 
-  const sortedReceipts = [...(input.receipts || [])].sort((a, b) => {
+  const sortedReceipts = [...dedupedReceipts].sort((a, b) => {
     const dateA = toReportDateKey(a.Date_Of_Received) || toReportDateKey(a.Created_At);
     const dateB = toReportDateKey(b.Date_Of_Received) || toReportDateKey(b.Created_At);
     const cmp = dateB.localeCompare(dateA);
@@ -317,14 +376,22 @@ export function linkPaymentHistoryWithAllocations(input: PaymentHistoryLinkInput
 
     if (isConfirmed) {
       if (linkedAllocations.length > 0) {
-        allocatedAmount = allocatedSum;
-        unallocatedAmount = Math.max(0, roundMoney(receivedAmount - allocatedSum));
+        if (allocatedSum > receivedAmount + 0.01) {
+          hasAllocationMismatch = true;
+        }
+        allocatedAmount = Math.min(receivedAmount, allocatedSum);
+        unallocatedAmount = Math.max(0, roundMoney(receivedAmount - allocatedAmount));
         if (sheetUnallocatedAmount !== null && Math.abs(sheetUnallocatedAmount - unallocatedAmount) > 0.01) {
           hasAllocationMismatch = true;
         }
       } else {
         allocatedAmount = 0;
-        unallocatedAmount = sheetUnallocatedAmount !== null ? sheetUnallocatedAmount : receivedAmount;
+        unallocatedAmount = sheetUnallocatedAmount !== null
+          ? Math.min(receivedAmount, sheetUnallocatedAmount)
+          : receivedAmount;
+        if (sheetUnallocatedAmount !== null && Math.abs(sheetUnallocatedAmount - unallocatedAmount) > 0.01) {
+          hasAllocationMismatch = true;
+        }
       }
     } else if (isPending) {
       allocatedAmount = 0;
@@ -338,8 +405,9 @@ export function linkPaymentHistoryWithAllocations(input: PaymentHistoryLinkInput
       dateOfReceived: String(rec.Date_Of_Received || rec.Created_At || '').trim(),
       propertyId,
       ownershipId,
-      flatNo: String(rec.Flat_No || property?.Flat_No || propertyId || '').trim(),
-      ownerName: String(rec.Owner_Name || owner?.Owner_Name || '').trim(),
+      ownerId,
+      flatNo: String((rec as any).Flat_No || (rec as any)['Flat No.'] || property?.Flat_No || propertyId || '').trim(),
+      ownerName: String((rec as any).Owner_Name || (rec as any)['Owner Name'] || owner?.Owner_Name || '').trim(),
       receivedMode: String(rec.Received_Mode || '').trim(),
       receivedReference: String(rec.Received_Reference || '').trim(),
       receivedAmount,
@@ -348,6 +416,7 @@ export function linkPaymentHistoryWithAllocations(input: PaymentHistoryLinkInput
       sheetUnallocatedAmount,
       hasAllocationMismatch,
       status: statusRaw,
+      remarks: String(rec.Remarks || '').trim(),
       isConfirmed,
       isPending,
       isRejected,
@@ -371,7 +440,20 @@ export function linkPaymentHistoryWithAllocations(input: PaymentHistoryLinkInput
     linkedAllocationsCount: entries.reduce((sum, e) => sum + e.linkedAllocations.length, 0),
   };
 
-  return { entries, summary };
+  const diagnostics: PaymentHistoryLinkDiagnostics = {
+    rawReceiptsCount: (input.receipts || []).length,
+    dedupedReceiptsCount: dedupedReceipts.length,
+    rawAllocationsCount: (input.billAllocations || []).length,
+    linkedAllocationsCount: summary.linkedAllocationsCount,
+    unmatchedAllocationsCount,
+    unmatchedAllocationTransactionIds,
+    unallocatedReceiptsCount: confirmedEntries.filter((e) => e.unallocatedAmount > 0).length,
+    confirmedCount: summary.confirmedCount,
+    pendingCount: summary.pendingCount,
+    rejectedOrCancelledCount: summary.rejectedCount,
+  };
+
+  return { entries, summary, diagnostics };
 }
 
 /**
@@ -401,7 +483,11 @@ export function filterLinkedPaymentHistory(
   options: PaymentHistoryFilterOptions = {}
 ): LinkedPaymentHistoryEntry[] {
   const q = normLower(options.search);
+  const receiptNoQ = normLower(options.receiptNumber);
+  const modeFilter = normLower(options.paymentMode);
   const statusFilter = String(options.status || 'All').trim();
+  const fromDateKey = options.fromDate ? toReportDateKey(options.fromDate) : '';
+  const toDateKey = options.toDate ? toReportDateKey(options.toDate) : '';
   const hasPeriodFilter = Boolean(
     options.fyFromDate ||
     options.fyToDate ||
@@ -417,6 +503,21 @@ export function filterLinkedPaymentHistory(
         typeof options.month === 'number' ? options.month : 0
       );
       if (!inPeriod) return false;
+    }
+
+    if (fromDateKey || toDateKey) {
+      const dk = toReportDateKey(entry.dateOfReceived || entry.receipt.Created_At);
+      if (!dk) return false;
+      if (fromDateKey && dk < fromDateKey) return false;
+      if (toDateKey && dk > toDateKey) return false;
+    }
+
+    if (modeFilter && modeFilter !== 'all') {
+      if (normLower(entry.receivedMode) !== modeFilter) return false;
+    }
+
+    if (receiptNoQ) {
+      if (!normLower(entry.receiptNumber).includes(receiptNoQ)) return false;
     }
 
     if (statusFilter && statusFilter !== 'All') {

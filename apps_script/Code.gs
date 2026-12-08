@@ -384,17 +384,34 @@ function getModuleData_(session, body) {
     }
     const sheet = ss.getSheetByName(sheetName) || (key==="invoices"?ss.getSheetByName("Invoice Register"):key==="galleryPhotos"?ss.getSheetByName("Gallery Photos"):null);
     if(!sheet){if(key==="galleryPhotos")return json_({status:"success",module:key,data:[],pagination:{page,limit,total:0,totalPages:0}});throw new Error("Required sheet is missing: "+sheetName);}
+    if ((key === "receipts" || key === "billWiseDetails") && sheet.getLastRow() >= 1) {
+      const sheetHeads = headerMap_(sheet);
+      if (!sheetHeads.length) {
+        throw new Error("Header row is missing in sheet: " + sheetName);
+      }
+      const requiredCols = key === "receipts"
+        ? ["Transaction_ID", "Receipt_Number", "Received_Amount"]
+        : ["Allocation_ID", "Transaction_ID", "Allocated_Amount"];
+      const missingCols = requiredCols.filter(col => headerColumnIndex_(sheetHeads, col) < 0);
+      if (missingCols.length) {
+        throw new Error("Required column(s) missing in " + sheetName + ": " + missingCols.join(", "));
+      }
+    }
     if(viewSession.role==="Resident"){
       if(body.propertyId!=null&&String(body.propertyId).trim()!=="") assertPropertyAccess_(viewSession,body.propertyId);
       if(body.ownershipId!=null&&String(body.ownershipId).trim()!==""&&String(body.ownershipId).trim().toUpperCase()!==String(viewSession.ownershipId||"").trim().toUpperCase()){
         throw new Error("You may access records only for your assigned Ownership_ID.");
       }
     }
-    const targetMonth = body.month != null && body.month !== "" ? Math.floor(Number(body.month)) : 0;
-    const fyId = body.fyId != null ? String(body.fyId).trim() : "";
-    const search = String(body.search || "").trim().toLowerCase();
+    const flt = (body.filters && typeof body.filters === "object") ? body.filters : {};
+    const targetMonth = (body.month ?? flt.month) != null && (body.month ?? flt.month) !== "" ? Math.floor(Number(body.month ?? flt.month)) : 0;
+    const fyId = (body.fyId ?? flt.fyId) != null ? String(body.fyId ?? flt.fyId).trim() : "";
+    const search = String(body.search ?? flt.search ?? "").trim().toLowerCase();
+    const paymentModeFilter = String(body.paymentMode ?? flt.paymentMode ?? "").trim();
+    const receiptNumberFilter = String(body.receiptNumber ?? flt.receiptNumber ?? "").trim().toLowerCase();
     const sortDesc = String(body.sort || "").trim().toLowerCase() === "desc";
-    const hasFilters=Boolean(search||body.status||body.propertyId||body.ownerId||body.fromDate||body.toDate||fyId||(targetMonth>=1&&targetMonth<=12));
+    const allowBankDetails = ["Admin", "Accountant"].includes(viewSession.role);
+    const hasFilters=Boolean(search||body.status||body.propertyId||body.ownerId||body.fromDate||body.toDate||fyId||paymentModeFilter||receiptNumberFilter||(targetMonth>=1&&targetMonth<=12));
     if(viewSession.role!=="Resident"&&!hasFilters&&!MASTER_CACHE_MODULES_[key]){
       const last=sheet.getLastRow(),total=Math.max(0,last-1);
       let data=[];
@@ -410,8 +427,11 @@ function getModuleData_(session, body) {
           if(start<=last) data=sheetObjectsRange_(sheet,start,Math.min(limit,last-start+1));
         }
       }
-      if (key === "receipts") data = enrichReceiptCreatorNames_(ss, session.societyCode, data);
+      if (key === "receipts") data = enrichReceiptCreatorNames_(ss, session.societyCode, data, allowBankDetails);
       if (key === "invoices") data = enrichInvoiceUserNames_(ss, session.societyCode, data);
+      if (key === "receipts" || key === "billWiseDetails") {
+        console.info("ABAS_PAYMENT_HISTORY_DIAG", JSON.stringify({ endpoint: "getModuleData", path: "fast_unfiltered", module: key, role: viewSession.role, rawRows: total, returnedRows: data.length, total: total }));
+      }
       return json_({status:"success",module:key,data,pagination:{page,limit,total,totalPages:Math.ceil(total/limit)}});
     }
 
@@ -439,16 +459,24 @@ function getModuleData_(session, body) {
       const heads = raw[0].map(h => String(h).trim());
       const colOf = (aliases) => {
         for (let i = 0; i < aliases.length; i++) {
-          const idx = heads.indexOf(aliases[i]);
+          const idx = headerColumnIndex_(heads, aliases[i]);
           if (idx >= 0) return idx;
         }
         return -1;
       };
-      const statusCols = key === "billWiseDetails" ? [heads.indexOf("Allocation_Status"), heads.indexOf("Status")].filter(c => c >= 0) : [heads.indexOf(statusField)].filter(c => c >= 0);
+      const statusCols = key === "billWiseDetails"
+        ? [colOf(["Allocation_Status", "Allocation Status"]), colOf(["Status"])].filter(c => c >= 0)
+        : [colOf([statusField, "Status"])].filter(c => c >= 0);
       const propCol = colOf(["PropertyID","Property_ID","Property ID"]);
       const ownerCol = colOf(["OwnerID","Owner_ID","Owner ID"]);
-      const dateCol = heads.indexOf(dateField);
-      const createdCol = heads.indexOf("Created_At");
+      const modeCol = colOf(["Received_Mode","Payment_Mode","Mode"]);
+      const receiptNoCol = colOf(["Receipt_Number","Receipt_No","ReceiptNo"]);
+      const dateCol = key === "receipts"
+        ? colOf([dateField, "Date_of_Received", "Date_Of_Receipt", "Receipt_Date", "Received_Date"])
+        : key === "billWiseDetails"
+        ? colOf([dateField, "AllocationDate", "Allocated_Date"])
+        : colOf([dateField]);
+      const createdCol = colOf(["Created_At", "Created At"]);
       const needDateCheck = Boolean(effectiveFrom || effectiveTo || (targetMonth >= 1 && targetMonth <= 12));
       const wantStatus = (body.status != null && body.status !== "") ? String(body.status) : null;
       const wantProp = (body.propertyId != null && body.propertyId !== "") ? String(body.propertyId) : null;
@@ -474,6 +502,12 @@ function getModuleData_(session, body) {
         if (wantOwner !== null) {
           const oVal = ownerCol >= 0 ? r[ownerCol] : "";
           if (String(oVal || "") !== wantOwner) continue;
+        }
+        if (paymentModeFilter && paymentModeFilter !== "All" && modeCol >= 0) {
+          if (String(r[modeCol] || "").trim().toLowerCase() !== paymentModeFilter.toLowerCase()) continue;
+        }
+        if (receiptNumberFilter && receiptNoCol >= 0) {
+          if (String(r[receiptNoCol] || "").trim().toLowerCase().indexOf(receiptNumberFilter) < 0) continue;
         }
         if (needDateCheck) {
           const rawDate = (key === "billWiseDetails" || key === "receipts")
@@ -506,19 +540,27 @@ function getModuleData_(session, body) {
         o.__row = rIdx + 1;
         return o;
       });
-      if (key === "receipts") pageRows = enrichReceiptCreatorNames_(ss, session.societyCode, pageRows);
+      if (key === "receipts") pageRows = enrichReceiptCreatorNames_(ss, session.societyCode, pageRows, allowBankDetails);
       if (key === "invoices") pageRows = enrichInvoiceUserNames_(ss, session.societyCode, pageRows);
+      if (key === "receipts" || key === "billWiseDetails") {
+        console.info("ABAS_PAYMENT_HISTORY_DIAG", JSON.stringify({ endpoint: "getModuleData", path: "fast_filtered", module: key, role: viewSession.role, rawRows: Math.max(0, raw.length - 1), returnedRows: pageRows.length, total: total }));
+      }
       return json_({status:"success",module:key,data:pageRows,pagination:{page,limit,total,totalPages:Math.ceil(total/limit)}});
     }
 
     let records = viewSession.role==="Resident"
       ? residentModuleRecords_(viewSession,key,ss,sheet)
       : cachedMasterSheetObjects_(ss, session.societyCode, sheet.getName(), bypassCache);
+    const preFilterCount = records.length;
     if (search) records = records.filter(row => Object.keys(row).some(k => String(row[k] == null ? "" : row[k]).toLowerCase().includes(search)));
-    if (body.status != null && body.status !== "") records = records.filter(r => String((key === "billWiseDetails" ? rowField_(r, ["Allocation_Status", "Status"]) : r[statusField]) || "") === String(body.status));
+    if (body.status != null && body.status !== "") records = records.filter(r => String((key === "billWiseDetails" ? rowField_(r, ["Allocation_Status", "Status"]) : rowField_(r, [statusField, "Status"])) || "") === String(body.status));
     if (body.propertyId != null && body.propertyId !== "") records = records.filter(r => String(rowField_(r,["PropertyID","Property_ID","Property ID"]) || "") === String(body.propertyId));
     if (body.ownerId != null && body.ownerId !== "") records = records.filter(r => String(rowField_(r,["OwnerID","Owner_ID","Owner ID"]) || "") === String(body.ownerId));
-    const dateOfRecord_ = r => (key === "billWiseDetails" || key === "receipts") ? (r[dateField] || r.Created_At) : r[dateField];
+    if (paymentModeFilter && paymentModeFilter !== "All") records = records.filter(r => String(rowField_(r,["Received_Mode","Payment_Mode","Mode"]) || "").trim().toLowerCase() === paymentModeFilter.toLowerCase());
+    if (receiptNumberFilter) records = records.filter(r => String(rowField_(r,["Receipt_Number","Receipt_No","ReceiptNo"]) || "").trim().toLowerCase().includes(receiptNumberFilter));
+    const dateOfRecord_ = r => (key === "billWiseDetails" || key === "receipts")
+      ? rowField_(r, [dateField, "Date_of_Received", "Date_Of_Receipt", "Receipt_Date", "Received_Date", "AllocationDate", "Allocated_Date", "Created_At"])
+      : rowField_(r, [dateField]);
     if (effectiveFrom) records = records.filter(r => { const k = fundDateKey_(dateOfRecord_(r)); return k && k >= effectiveFrom; });
     if (effectiveTo) records = records.filter(r => { const k = fundDateKey_(dateOfRecord_(r)); return k && k <= effectiveTo; });
     if (targetMonth >= 1 && targetMonth <= 12) records = records.filter(r => { const k = fundDateKey_(dateOfRecord_(r)); return k && k.length >= 7 && Number(k.slice(5, 7)) === targetMonth; });
@@ -526,8 +568,23 @@ function getModuleData_(session, body) {
     const total = records.length;
     const start = (page - 1) * limit;
     let pageRows = records.slice(start,start+limit);
-    if (key === "receipts") pageRows = enrichReceiptCreatorNames_(ss, session.societyCode, pageRows);
+    if (key === "receipts") pageRows = enrichReceiptCreatorNames_(ss, session.societyCode, pageRows, allowBankDetails);
     if (key === "invoices") pageRows = enrichInvoiceUserNames_(ss, session.societyCode, pageRows);
+    if (key === "receipts" || key === "billWiseDetails") {
+      console.info("ABAS_PAYMENT_HISTORY_DIAG", JSON.stringify({
+        endpoint: "getModuleData",
+        path: viewSession.role === "Resident" ? "resident_scoped" : "master_cached",
+        module: key,
+        role: viewSession.role,
+        sheetRows: Math.max(0, sheet.getLastRow() - 1),
+        scopedPreFilterCount: preFilterCount,
+        postFilterCount: total,
+        returnedRows: pageRows.length,
+        propertyId: viewSession.role === "Resident" ? String(viewSession.propertyId || "") : "",
+        ownershipId: viewSession.role === "Resident" ? String(viewSession.ownershipId || "") : "",
+        ownerId: viewSession.role === "Resident" ? String(viewSession.ownerId || "") : ""
+      }));
+    }
     return json_({status:"success",module:key,data:pageRows,pagination:{page,limit,total,totalPages:Math.ceil(total/limit)}});
   } finally {
     exitRequestContext_();
@@ -1915,19 +1972,19 @@ function bumpDashboardCacheVersion_(societyCode) {
   invalidateSocietyDataCaches_(societyCode);
 }
 const RESIDENT_PERMISSION_ALIASES_ = {
-  properties: ["Properties & Residents", "My Flat", "Resident Portal"],
-  owners: ["Owner Management", "My Flat", "Resident Portal"],
-  ownershipHistory: ["Ownership History", "My Flat", "Resident Portal"],
+  properties: ["Properties & Residents", "My Flat", "Payment History", "My Bills", "Pay Now", "Resident Portal"],
+  owners: ["Owner Management", "My Flat", "Payment History", "My Bills", "Resident Portal"],
+  ownershipHistory: ["Ownership History", "My Flat", "Payment History", "My Bills", "Resident Portal"],
   tenants: ["Tenant Management", "My Flat", "Resident Portal"],
   propertyUtilityDetails: ["Properties & Residents", "My Flat", "Resident Portal"],
-  invoices: ["Maintenance & Invoices", "My Bills", "Pay Now", "Resident Portal"],
-  receipts: ["Payments", "Fund Inflow", "Payment History", "My Bills", "Resident Portal"],
-  billWiseDetails: ["Bill Wise Details", "My Bills", "Payment History", "Resident Portal"],
+  invoices: ["Maintenance & Invoices", "My Bills", "Pay Now", "Payment History", "Resident Portal"],
+  receipts: ["Payments", "Fund Inflow", "Payment History", "Pay Now", "My Bills", "Resident Portal"],
+  billWiseDetails: ["Bill Wise Details", "Payments", "My Bills", "Payment History", "Pay Now", "Resident Portal"],
   activityRequests: ["Activity Requests", "Resident Portal"],
   notices: ["Notices", "Notices & Gallery", "Resident Portal"],
   gallery: ["Gallery", "Notices & Gallery", "Resident Portal"],
   galleryPhotos: ["Gallery", "Notices & Gallery", "Resident Portal"],
-  financialYears: ["Financial Year Management", "My Bills", "Maintenance & Invoices", "Resident Portal"]
+  financialYears: ["Financial Year Management", "My Bills", "Payment History", "Maintenance & Invoices", "Resident Portal"]
 };
 function hasModuleReadPermission_(session, key, effectiveRole) {
   const role = effectiveRole || session.role;
@@ -2025,7 +2082,7 @@ function getDashboardData_(session,body) {
       } else {
         rows=recentLimits[key]?sheetObjectsTail_(sh,recentLimits[key]):sheetObjects_(sh);
       }
-      if (key === "receipts") rows = enrichReceiptCreatorNames_(ss, session.societyCode, rows);
+      if (key === "receipts") rows = enrichReceiptCreatorNames_(ss, session.societyCode, rows, ["Admin", "Accountant"].includes(role));
       if (key === "invoices") rows = enrichInvoiceUserNames_(ss, session.societyCode, rows);
       data[key] = rows;
     });
@@ -2411,10 +2468,32 @@ function isExcludedAllocationRow_(row) {
   return ["CANCELLED", "CANCELED", "REJECTED", "VOID", "REVERSED"].includes(st);
 }
 
-function residentScopedBillAllocations_(ss, propertyId, currentIds, allBillRows) {
+function residentMatchesFinancialRow_(row, key, propertyId, ownershipSet, ownerSet) {
+  const norm = v => String(v == null ? "" : v).trim().toUpperCase();
+  const targetPid = norm(propertyId);
+  if (!targetPid) return false;
+  const rPid = norm(rowField_(row, ["PropertyID", "Property_ID", "Property ID"]));
+  if (rPid !== targetPid) return false;
+  const rOwn = norm(rowField_(row, ["Ownership_ID", "OwnershipID", "Ownership ID"]));
+  const rOwner = norm(rowField_(row, ["OwnerID", "Owner_ID", "Owner ID"]));
+  if (rOwn) {
+    if (!ownershipSet.has(rOwn)) return false;
+    if (ownerSet.size && rOwner && !ownerSet.has(rOwner)) return false;
+    return true;
+  }
+  // Legacy records with blank Ownership_ID are matched ONLY for receipts when PropertyID matches
+  // AND OwnerID is non-empty and matches the authenticated Resident's verified OwnerID.
+  if (key === "receipts") {
+    return ownerSet.size > 0 && rOwner !== "" && ownerSet.has(rOwner);
+  }
+  return false;
+}
+
+function residentScopedBillAllocations_(ss, propertyId, currentIds, allBillRows, currentOwnerIds) {
   const norm = v => String(v == null ? "" : v).trim().toUpperCase();
   const targetPid = norm(propertyId);
   const ownershipSet = new Set((currentIds || []).map(norm).filter(Boolean));
+  const ownerSet = new Set((currentOwnerIds || []).map(norm).filter(Boolean));
 
   const recSheet = ss.getSheetByName("Fund Inflow Register");
   const invSheet = ss.getSheetByName("Invoice_Register") || ss.getSheetByName("Invoice Register");
@@ -2422,8 +2501,7 @@ function residentScopedBillAllocations_(ss, propertyId, currentIds, allBillRows)
   const scopedReceiptNos = new Set();
   if (recSheet) {
     findRowsByHeaderValue_(recSheet, "PropertyID", propertyId).forEach(r => {
-      const rOwn = norm(rowField_(r, ["Ownership_ID", "OwnershipID", "Ownership ID"]));
-      if (!ownershipSet.has(rOwn)) return;
+      if (!residentMatchesFinancialRow_(r, "receipts", propertyId, ownershipSet, ownerSet)) return;
       const txnId = norm(rowField_(r, ["Transaction_ID", "TransactionID", "Txn_ID"]));
       const recNo = norm(rowField_(r, ["Receipt_Number", "Receipt_No", "ReceiptNo"]));
       if (txnId) scopedTxnIds.add(txnId);
@@ -2435,8 +2513,7 @@ function residentScopedBillAllocations_(ss, propertyId, currentIds, allBillRows)
   const scopedInvNums = new Set();
   if (invSheet) {
     findRowsByHeaderValue_(invSheet, "PropertyID", propertyId).forEach(r => {
-      const rOwn = norm(rowField_(r, ["Ownership_ID", "OwnershipID", "Ownership ID"]));
-      if (!ownershipSet.has(rOwn)) return;
+      if (!residentMatchesFinancialRow_(r, "invoices", propertyId, ownershipSet, ownerSet)) return;
       const invId = norm(rowField_(r, ["InvoiceID", "Invoice_ID"]));
       const invNum = norm(rowField_(r, ["Invoice_Number", "Invoice_No"]));
       if (invId) scopedInvIds.add(invId);
@@ -2448,9 +2525,12 @@ function residentScopedBillAllocations_(ss, propertyId, currentIds, allBillRows)
     if (isExcludedAllocationRow_(r)) return false;
     const rPid = norm(rowField_(r, ["PropertyID", "Property_ID", "Property ID"]));
     const rOwn = norm(rowField_(r, ["Ownership_ID", "OwnershipID", "Ownership ID"]));
+    const rOwner = norm(rowField_(r, ["OwnerID", "Owner_ID", "Owner ID"]));
     if (rPid && rPid !== targetPid) return false;
     if (rOwn && !ownershipSet.has(rOwn)) return false;
-    if (rPid === targetPid && ownershipSet.has(rOwn)) return true;
+    if (ownerSet.size && rOwner && !ownerSet.has(rOwner)) return false;
+    if (rPid === targetPid && rOwn && ownershipSet.has(rOwn)) return true;
+    if (rPid === targetPid && !rOwn && ownerSet.size > 0 && rOwner !== "" && ownerSet.has(rOwner)) return true;
     const rTxn = norm(rowField_(r, ["Transaction_ID", "TransactionID", "Txn_ID"]));
     const rInvId = norm(rowField_(r, ["InvoiceID", "Invoice_ID"]));
     const rInvNum = norm(rowField_(r, ["Invoice_Number", "Invoice_No"]));
@@ -2483,8 +2563,10 @@ function residentModuleRecords_(session,key,ss,sheet){
   if(!sheet)return [];
   const currentIds=Array.from(new Set(currentRows.map(r=>String(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"])||"").trim()).filter(Boolean)));
   const currentOwnerIds=Array.from(new Set(currentRows.map(r=>String(rowField_(r,["OwnerID","Owner_ID","Owner ID"])||"").trim()).filter(Boolean)));
+  const ownershipSetUpper=new Set(currentIds.map(norm).filter(Boolean));
+  const ownerSetUpper=new Set(currentOwnerIds.map(norm).filter(Boolean));
   if (key === "billWiseDetails") {
-    return currentIds.length ? residentScopedBillAllocations_(ss, propertyId, currentIds, sheetObjects_(sheet)) : [];
+    return currentIds.length ? residentScopedBillAllocations_(ss, propertyId, currentIds, sheetObjects_(sheet), currentOwnerIds) : [];
   }
   if(["properties","propertyUtilityDetails","invoices","receipts","ownershipHistory","tenants","activityRequests"].includes(key)){
     if(!propertyId)return [];
@@ -2492,7 +2574,7 @@ function residentModuleRecords_(session,key,ss,sheet){
     if(key==="ownershipHistory")return rows.filter(r=>{const st=norm(rowField_(r,["Ownership_Status","Ownership Status"]));const rOwn=norm(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"]));return (st==="CURRENT"||st==="ACTIVE")&&currentIds.some(id=>norm(id)===rOwn);});
     if(key==="tenants")return rows.filter(r=>String(r.Status||"").trim().toLowerCase()==="active");
     if(key==="activityRequests")return rows.filter(r=>{const rOwn=norm(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"]));const rReq=norm(rowField_(r,["Requested_By","Requested By"]));return (!rOwn||currentIds.some(id=>norm(id)===rOwn))||(!session.adminResidentPreview&&rReq===norm(session.userId));});
-    if(["invoices","receipts"].includes(key))return currentIds.length?rows.filter(r=>{const rOwn=norm(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"]));return currentIds.some(id=>norm(id)===rOwn);}):[];
+    if(["invoices","receipts"].includes(key))return currentIds.length?rows.filter(r=>residentMatchesFinancialRow_(r,key,propertyId,ownershipSetUpper,ownerSetUpper)):[];
     return rows;
   }
   if(key==="owners")return currentOwnerIds.flatMap(id=>findRowsByHeaderValue_(sheet,"OwnerID",id));
@@ -2531,10 +2613,13 @@ function scopeRecords_(session,key,records,ss) {
   } else {
     currentOwnerships = validateResidentOwnershipMapping_(session, ss);
   }
-  const currentOwnershipIds = currentOwnerships.map(r=>norm(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"])));
+  const currentOwnershipIds = currentOwnerships.map(r=>norm(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"]))).filter(Boolean);
+  const currentOwnerIds = currentOwnerships.map(r=>norm(rowField_(r,["OwnerID","Owner_ID","Owner ID"]))).filter(Boolean);
+  const ownershipSetUpper = new Set(currentOwnershipIds);
+  const ownerSetUpper = new Set(currentOwnerIds);
   if (["properties","propertyUtilityDetails"].includes(key)) return records.filter(r=>norm(rowField_(r,["PropertyID","Property_ID","Property ID"]))===norm(propertyId));
-  if (key === "billWiseDetails") return residentScopedBillAllocations_(ss, propertyId, currentOwnershipIds, records);
-  if (["invoices","receipts"].includes(key)) return records.filter(r=>norm(rowField_(r,["PropertyID","Property_ID","Property ID"]))===norm(propertyId)&&currentOwnershipIds.includes(norm(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"]))));
+  if (key === "billWiseDetails") return residentScopedBillAllocations_(ss, propertyId, currentOwnershipIds, records, currentOwnerIds);
+  if (["invoices","receipts"].includes(key)) return currentOwnershipIds.length ? records.filter(r=>residentMatchesFinancialRow_(r,key,propertyId,ownershipSetUpper,ownerSetUpper)) : [];
   if (key === "ownershipHistory") return records.filter(r=>norm(rowField_(r,["PropertyID","Property_ID","Property ID"]))===norm(propertyId)&&["CURRENT","ACTIVE"].includes(norm(rowField_(r,["Ownership_Status","Ownership Status"]))));
   if (key === "owners") {
     const ids = currentOwnerships.map(r=>norm(rowField_(r,["OwnerID","Owner_ID","Owner ID"])));
@@ -3556,12 +3641,14 @@ function nextReceiptNumber_(sh, receiptDate){
   const createdCol=headers.indexOf("Created_At");
   const fyStartYear=fyCode.slice(0,4);
   let max=0;
+  const existingReceiptNos = {};
   if(sh.getLastRow()>1){
     const lastCol=Math.max(col,dateCol,createdCol)+1;
     const vals=sh.getRange(2,1,sh.getLastRow()-1,lastCol).getDisplayValues();
     vals.forEach(r=>{
       const v=String(r[col]||"").trim();
       if(!v)return;
+      existingReceiptNos[v.toUpperCase()]=true;
       if(v.indexOf(prefix)===0){
         const suffix=v.slice(prefix.length).trim();
         if(/^\d+$/.test(suffix)){
@@ -3581,7 +3668,28 @@ function nextReceiptNumber_(sh, receiptDate){
       }
     });
   }
-  return prefix+String(max+1).padStart(6,"0");
+  let candidateNum = max + 1;
+  let candidate = prefix + String(candidateNum).padStart(6, "0");
+  while (existingReceiptNos[candidate.toUpperCase()]) {
+    candidateNum += 1;
+    candidate = prefix + String(candidateNum).padStart(6, "0");
+  }
+  return candidate;
+}
+function nextUniqueTransactionId_(sh) {
+  const headers = headerMap_(sh), col = headers.indexOf("Transaction_ID");
+  const existing = {};
+  if (col >= 0 && sh.getLastRow() > 1) {
+    sh.getRange(2, col + 1, sh.getLastRow() - 1, 1).getDisplayValues().forEach(r => {
+      const v = String(r[0] || "").trim().toUpperCase();
+      if (v) existing[v] = true;
+    });
+  }
+  for (let i = 0; i < 12; i++) {
+    const candidate = "TXN-" + randomHex_(8).toUpperCase();
+    if (!existing[candidate]) return candidate;
+  }
+  return "TXN-" + Date.now().toString(36).toUpperCase() + randomHex_(4).toUpperCase();
 }
 function rowById_(sh,idHeader,id){const h=headerMap_(sh),c=h.indexOf(idHeader);if(c<0)throw new Error("Missing key column: "+idHeader);const last=sh.getLastRow();if(last<2)return null;const vals=sh.getRange(2,c+1,last-1,1).getDisplayValues();for(let i=0;i<vals.length;i++)if(String(vals[i][0])===String(id))return {row:i+2,headers:h,values:sh.getRange(i+2,1,1,h.length).getValues()[0]};return null;}
 function objectFromRow_(headers,values){const o={};headers.forEach((h,i)=>{if(h)o[h]=values[i] instanceof Date?values[i].toISOString():values[i];});return o;}
@@ -4388,7 +4496,7 @@ function submitPayment_(session,body){
       const verifiedPropertyId=cleanText_(own.PropertyID||propertyId,80);
       const verifiedOwnershipId=cleanText_(own.Ownership_ID||requestedOwnershipId,80);
       const verifiedOwnerId=cleanText_(own.OwnerID||body.ownerId,80);
-      const prop=cachedMasterSheetObjects_(ss,session.societyCode,"Property Master",false).find(x=>norm(rowField_(x,["PropertyID","Property_ID","Property ID"]))===norm(verifiedPropertyId));const owner=cachedMasterSheetObjects_(ss,session.societyCode,"Owner Master",false).find(x=>norm(rowField_(x,["OwnerID","Owner_ID","Owner ID"]))===norm(verifiedOwnerId));const receiptNo="";const transactionId="TXN-"+randomHex_(8).toUpperCase();
+      const prop=cachedMasterSheetObjects_(ss,session.societyCode,"Property Master",false).find(x=>norm(rowField_(x,["PropertyID","Property_ID","Property ID"]))===norm(verifiedPropertyId));const owner=cachedMasterSheetObjects_(ss,session.societyCode,"Owner Master",false).find(x=>norm(rowField_(x,["OwnerID","Owner_ID","Owner ID"]))===norm(verifiedOwnerId));const receiptNo="";const transactionId=nextUniqueTransactionId_(sh);
       const flatNoVal=prop?(rowField_(prop,["Flat_No","Flat No.","Flat No"])||""):"";const ownerNameVal=owner?(rowField_(owner,["Owner_Name","Owner Name"])||""):"";
       const record={Transaction_ID:transactionId,Receipt_Number:receiptNo,Date_Of_Received:new Date(),PropertyID:verifiedPropertyId,Ownership_ID:verifiedOwnershipId,OwnerID:verifiedOwnerId,"Flat No.":flatNoVal,Flat_No:flatNoVal,"Owner Name":ownerNameVal,Owner_Name:ownerNameVal,Received_Amount:amount,Received_Mode:cleanText_(body.mode,30),Received_Reference:ref,Bank_Account:viewSession.role==="Resident"||residentPreview?"":cleanText_(body.bankAccount,80),Unallocated_Amount:amount,Remarks:cleanText_(body.remarks,300),File_Reference:cleanText_(body.fileReference,300),Created_By:session.userId,Created_At:new Date(),Receipt_Status:"Pending Verification"};writeOperation_(ledger,opId,"submitPayment",transactionId,"STARTED",{});appendByHeaders_(sh,record);writeOperation_(ledger,opId,"submitPayment",transactionId,"DONE",{transactionId,receiptNo,amount});auditEvent_(session,"CREATE","Fund Inflow Register",transactionId,"Payment submitted; Amount="+amount,"",record);bumpDashboardCacheVersion_(session.societyCode);return json_({status:"success",data:{transactionId,receiptNo,amount,status:"Pending Verification",receipt:record}});
     }finally{lock.releaseLock();}
@@ -4561,7 +4669,7 @@ function recordConfirmedPayment_(session,body){
       const owner=cachedMasterSheetObjects_(ss,session.societyCode,"Owner Master",false).find(x=>norm(rowField_(x,["OwnerID","Owner_ID","Owner ID"]))===norm(verifiedOwnerId));
       const flatNoVal=prop?(rowField_(prop,["Flat_No","Flat No.","Flat No"])||""):"";
       const ownerNameVal=owner?(rowField_(owner,["Owner_Name","Owner Name"])||""):"";
-      const transactionId="TXN-"+randomHex_(8).toUpperCase();
+      const transactionId=nextUniqueTransactionId_(sh);
       const receiptNo=nextReceiptNumber_(sh,receivedDate);
       const remarks=cleanText_(body.remarks,300);
       const fileRef=cleanText_(body.fileReference,300);
@@ -5912,8 +6020,9 @@ function resolveUserNameMap_(ss, societyCode) {
   }
   return nameMap;
 }
-function enrichReceiptCreatorNames_(ss, societyCode, rows) {
+function enrichReceiptCreatorNames_(ss, societyCode, rows, allowBankDetails) {
   if (!Array.isArray(rows) || !rows.length) return rows;
+  const includeBank = allowBankDetails !== false;
   const nameMap = resolveUserNameMap_(ss, societyCode);
   let receiptApprovalLogMap = null;
   const needsApprovalLookup = rows.some(r => r && !String(r.Approved_By_Name || "").trim() && !String(r.Approved_By || "").trim() && String(r.Transaction_ID || "").trim());
@@ -5959,7 +6068,7 @@ function enrichReceiptCreatorNames_(ss, societyCode, rows) {
     }
   }
   let bankNameMap = null;
-  const needsBankLookup = rows.some(r => r && !String(r.Bank_Name || "").trim() && String(r.Bank_Account || "").trim());
+  const needsBankLookup = includeBank && rows.some(r => r && !String(r.Bank_Name || "").trim() && String(r.Bank_Account || "").trim());
   if (needsBankLookup && ss) {
     bankNameMap = {};
     try {
@@ -6001,15 +6110,30 @@ function enrichReceiptCreatorNames_(ss, societyCode, rows) {
       if (!approverId && r.Created_By) approverId = String(r.Created_By).trim();
     }
 
-    const existingBankName = String(r.Bank_Name || "").trim();
-    const bankKey = String(r.Bank_Account || "").trim().toUpperCase();
-    const resolvedBankName = existingBankName || ((bankNameMap && bankKey && bankNameMap[bankKey]) ? bankNameMap[bankKey] : "");
-
     const patch = {};
+    const existingFlat = String(r.Flat_No || "").trim();
+    if (!existingFlat) {
+      const resolvedFlat = String(rowField_(r, ["Flat_No", "Flat No.", "Flat No", "Flat_Number"]) || "").trim();
+      if (resolvedFlat) patch.Flat_No = resolvedFlat;
+    }
+    const existingOwnerName = String(r.Owner_Name || "").trim();
+    if (!existingOwnerName) {
+      const resolvedOwnerName = String(rowField_(r, ["Owner_Name", "Owner Name"]) || "").trim();
+      if (resolvedOwnerName) patch.Owner_Name = resolvedOwnerName;
+    }
     if (!existingCreator && creatorName) patch.Created_By_Name = creatorName;
     if (!String(r.Approved_By || "").trim() && approverId) patch.Approved_By = approverId;
     if (!existingApproverName && approverName) patch.Approved_By_Name = approverName;
-    if (!existingBankName && resolvedBankName) patch.Bank_Name = resolvedBankName;
+
+    if (!includeBank) {
+      if (r.Bank_Account !== undefined && r.Bank_Account !== "") patch.Bank_Account = "";
+      if (r.Bank_Name !== undefined && r.Bank_Name !== "") patch.Bank_Name = "";
+    } else {
+      const existingBankName = String(r.Bank_Name || "").trim();
+      const bankKey = String(r.Bank_Account || "").trim().toUpperCase();
+      const resolvedBankName = existingBankName || ((bankNameMap && bankKey && bankNameMap[bankKey]) ? bankNameMap[bankKey] : "");
+      if (!existingBankName && resolvedBankName) patch.Bank_Name = resolvedBankName;
+    }
     return Object.keys(patch).length ? Object.assign({}, r, patch) : r;
   });
 }

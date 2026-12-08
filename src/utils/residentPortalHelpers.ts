@@ -32,11 +32,19 @@ export const normText = (value: unknown): string => String(value ?? '').trim().t
 
 export interface ResidentScopeOptions {
   allowBlankOwnership?: boolean;
+  allowBlankOwnershipIfOwnerMatches?: boolean;
+  ownerIds?: string[];
   requestedByUserId?: string;
 }
 
 export function filterResidentScopedRecords<
-  T extends { PropertyID?: string | null; Ownership_ID?: string | null; Requested_By?: string | null }
+  T extends {
+    PropertyID?: string | null;
+    Ownership_ID?: string | null;
+    OwnerID?: string | null;
+    Owner_ID?: string | null;
+    Requested_By?: string | null;
+  }
 >(
   rows: T[],
   propertyId?: string | null,
@@ -47,13 +55,28 @@ export function filterResidentScopedRecords<
   if (!pid) return [];
   const oid = normId(ownershipId);
   const reqBy = normId(options.requestedByUserId);
+  const ownerSet = new Set((options.ownerIds || []).map(normId).filter(Boolean));
 
   return (rows || []).filter((row) => {
     if (normId(row?.PropertyID) !== pid) return false;
-    if (!oid) return true;
+    const rowOwnerId = normId(row?.OwnerID ?? row?.Owner_ID);
+    if (!oid) {
+      if (ownerSet.size > 0 && rowOwnerId !== '' && !ownerSet.has(rowOwnerId)) return false;
+      return true;
+    }
     const rowOid = normId(row?.Ownership_ID);
-    if (!rowOid) return Boolean(options.allowBlankOwnership) || (Boolean(reqBy) && normId(row?.Requested_By) === reqBy);
-    if (rowOid === oid) return true;
+    if (!rowOid) {
+      if (options.allowBlankOwnership) return true;
+      if (reqBy && normId(row?.Requested_By) === reqBy) return true;
+      if (options.allowBlankOwnershipIfOwnerMatches && ownerSet.size > 0 && rowOwnerId !== '' && ownerSet.has(rowOwnerId)) {
+        return true;
+      }
+      return false;
+    }
+    if (rowOid === oid) {
+      if (ownerSet.size > 0 && rowOwnerId !== '' && !ownerSet.has(rowOwnerId)) return false;
+      return true;
+    }
     if (reqBy && normId(row?.Requested_By) === reqBy) return true;
     return false;
   });
@@ -70,10 +93,12 @@ export function filterScopedAllocationsForInvoices(
   propertyId?: string | null,
   ownershipId?: string | null,
   scopedInvoices: InvoiceRegister[] = [],
-  scopedReceipts: FundInflowRegister[] = []
+  scopedReceipts: FundInflowRegister[] = [],
+  ownerIds: string[] = []
 ): BillWiseDetails[] {
   const pid = normId(propertyId);
   const oid = normId(ownershipId);
+  const ownerSet = new Set((ownerIds || []).map(normId).filter(Boolean));
   const invIds = new Set(scopedInvoices.map((i) => normId(i.InvoiceID)).filter(Boolean));
   const invNums = new Set(scopedInvoices.map((i) => normId(i.Invoice_Number)).filter(Boolean));
   const txnIds = new Set(scopedReceipts.map((r) => normId(r.Transaction_ID)).filter(Boolean));
@@ -82,7 +107,13 @@ export function filterScopedAllocationsForInvoices(
     if (isExcludedAllocationStatus(row as any)) return false;
     const rowPid = normId(row?.PropertyID);
     const rowOid = normId(row?.Ownership_ID);
+    const rowOwnerId = normId((row as any)?.OwnerID ?? (row as any)?.Owner_ID);
+    if (rowPid && pid && rowPid !== pid) return false;
+    if (ownerSet.size > 0 && rowOwnerId && !ownerSet.has(rowOwnerId)) return false;
     if (pid && rowPid === pid && (!oid || rowOid === oid)) {
+      return true;
+    }
+    if (pid && rowPid === pid && !rowOid && ownerSet.size > 0 && rowOwnerId && ownerSet.has(rowOwnerId)) {
       return true;
     }
     const rowInvId = normId(row?.InvoiceID);

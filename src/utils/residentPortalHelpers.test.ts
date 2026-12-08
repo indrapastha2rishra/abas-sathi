@@ -29,6 +29,22 @@ test('filterResidentScopedRecords strictly isolates by PropertyID and Ownership_
     requestedByUserId: 'U1',
   });
   assert.equal(tickets.length, 2);
+
+  const receiptRows = [
+    { Transaction_ID: 'T-CUR', PropertyID: 'P-101', Ownership_ID: 'OWN-1', OwnerID: 'OWNR-1' },
+    { Transaction_ID: 'T-LEGACY-VALID', PropertyID: 'P-101', Ownership_ID: '', OwnerID: 'OWNR-1' },
+    { Transaction_ID: 'T-LEGACY-PREV-OWNER', PropertyID: 'P-101', Ownership_ID: '', OwnerID: 'OWNR-OLD' },
+    { Transaction_ID: 'T-LEGACY-NO-OWNER', PropertyID: 'P-101', Ownership_ID: '', OwnerID: '' },
+    { Transaction_ID: 'T-OWN-MISMATCH-OWNER', PropertyID: 'P-101', Ownership_ID: 'OWN-1', OwnerID: 'OWNR-OLD' },
+  ];
+  const scopedReceipts = filterResidentScopedRecords(receiptRows, 'P-101', 'OWN-1', {
+    ownerIds: ['OWNR-1'],
+    allowBlankOwnershipIfOwnerMatches: true,
+  });
+  assert.deepEqual(
+    scopedReceipts.map((r) => r.Transaction_ID),
+    ['T-CUR', 'T-LEGACY-VALID']
+  );
 });
 
 test('filterResidentNotices enforces status, date window, and Resident visibility', () => {

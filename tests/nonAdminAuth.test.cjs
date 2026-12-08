@@ -137,7 +137,7 @@ function createBackendHarness({ userRows, rolePermissionRows, ownershipRows }) {
       ['INV-1', 'INV-001', 'PROP-101', 'OWN-101', 2500, 0, 2500, 'Unpaid'],
       ['INV-2', 'INV-002', 'PROP-102', 'OWN-102', 3000, 0, 3000, 'Unpaid'],
     ],
-    'Fund Inflow Register': [['Transaction_ID', 'PropertyID', 'Ownership_ID', 'Receipt_Status', 'Received_Amount']],
+    'Fund Inflow Register': [['Transaction_ID', 'Receipt_Number', 'PropertyID', 'Ownership_ID', 'Receipt_Status', 'Received_Amount']],
     'Bill Wise Details': [['Allocation_ID', 'Transaction_ID', 'InvoiceID', 'PropertyID', 'Ownership_ID', 'Allocated_Amount']],
     'Expense Register': [['Expense_ID', 'Expense_Status', 'Payment_Amount', 'Payment_Date']],
     'Bank Account Master': [['BankAccount_ID', 'Account_Name', 'Opening_Balance']],
@@ -357,7 +357,7 @@ test('Committee and Accountant receive identical dashboard calculation datasets 
   });
 
   // Add realistic rows to Bill Wise Details, Fund Inflow Register, Financial Year Master, Bank Account Master
-  harness.societySs.getSheetByName('Fund Inflow Register').appendRow(['TXN-1', 'PROP-101', 'OWN-101', 'Confirmed', 1500]);
+  harness.societySs.getSheetByName('Fund Inflow Register').appendRow(['TXN-1', 'RCT-1', 'PROP-101', 'OWN-101', 'Confirmed', 1500]);
   harness.societySs.getSheetByName('Bill Wise Details').appendRow(['ALL-1', 'TXN-1', 'INV-1', 'PROP-101', 'OWN-101', 1500]);
   harness.societySs.getSheetByName('Financial Year Master').appendRow(['FY-2627', 'FY 2026-27', '2026-04-01', '2027-03-31', 'true']);
   harness.societySs.getSheetByName('Bank Account Master').appendRow(['BANK-1', 'Society SBI', 10000]);

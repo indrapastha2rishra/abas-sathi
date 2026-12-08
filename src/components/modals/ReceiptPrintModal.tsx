@@ -180,15 +180,17 @@ export const ReceiptPrintModal: React.FC = () => {
     return matchedInState ? { ...previewReceipt, ...matchedInState } : previewReceipt;
   }, [previewReceipt, receipts]);
 
+  const canViewBankDetails = activeRole === 'Admin' || activeRole === 'Accountant';
+
   useEffect(() => {
-    if (!isVisible || activeRole === 'Resident' || !effectivePreviewReceipt?.Bank_Account) return;
+    if (!isVisible || !canViewBankDetails || !effectivePreviewReceipt?.Bank_Account) return;
     if ((effectivePreviewReceipt as any).Bank_Name) return;
     if (bankAccounts.length === 0) {
       void ensureBankAccountsLoaded();
     }
   }, [
     isVisible,
-    activeRole,
+    canViewBankDetails,
     effectivePreviewReceipt,
     bankAccounts.length,
     ensureBankAccountsLoaded,
@@ -225,6 +227,7 @@ export const ReceiptPrintModal: React.FC = () => {
       owners,
       ownerships,
       bankAccounts,
+      includeBankDetails: canViewBankDetails,
       societyName,
       societyAddress,
       societyRegistrationNo,
@@ -305,24 +308,46 @@ export const ReceiptPrintModal: React.FC = () => {
           >
             {/* Compact Header */}
             <div className="flex flex-col sm:flex-row sm:items-start justify-between border-b-2 border-emerald-700 pb-2.5 gap-2">
-              <div className="min-w-0">
-                <h1 className="text-base md:text-lg font-bold tracking-tight text-[#29352D] leading-tight">
-                  {societyName}
-                </h1>
-                <p className="mt-0.5 text-[11px] text-[#29352D]/80 max-w-md leading-snug whitespace-pre-line">
-                  {societyAddress}
-                </p>
-                {societyRegistrationNo && (
-                  <p data-testid="receipt-society-reg-no" className="mt-0.5 text-[10.5px] text-[#29352D]/80 font-medium">
-                    Society Registration No.: {societyRegistrationNo}
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#536B4D] text-white shadow-2xs mt-0.5">
+                  <svg
+                    className="h-5 w-5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                    <polyline points="9 22 9 12 15 12 15 22" />
+                  </svg>
+                </div>
+                <div className="min-w-0">
+                  <h1 className="text-base md:text-lg font-bold tracking-tight text-[#29352D] leading-tight">
+                    {societyName}
+                  </h1>
+                  <p className="mt-0.5 text-[11px] text-[#29352D]/80 max-w-md leading-snug whitespace-pre-line">
+                    {societyAddress}
                   </p>
-                )}
+                  {societyRegistrationNo && (
+                    <p data-testid="receipt-society-reg-no" className="mt-0.5 text-[10.5px] text-[#29352D]/80 font-medium">
+                      Society Registration No.: {societyRegistrationNo}
+                    </p>
+                  )}
+                </div>
               </div>
               <div className="text-left sm:text-right shrink-0">
                 <span className="inline-block rounded bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-emerald-800 uppercase">
                   MONEY RECEIPT
                 </span>
                 <p className="mt-1 text-sm font-bold text-[#29352D] leading-tight">{previewReceipt.Receipt_Number}</p>
+                {previewReceipt.Transaction_ID && (
+                  <p className="text-[10px] font-mono text-gray-500">
+                    Transaction ID: {previewReceipt.Transaction_ID}
+                  </p>
+                )}
                 <p className="text-[11px] text-gray-500">
                   Date: {receiptDateDisplay} ·{' '}
                   <span className="font-semibold text-emerald-700">{previewReceipt.Receipt_Status}</span>
@@ -408,6 +433,15 @@ export const ReceiptPrintModal: React.FC = () => {
                         </tr>
                       ))}
                     </tbody>
+                    <tfoot className="bg-[#F7F4EC] border-t border-[#E8E1D4] font-bold text-[#29352D]">
+                      <tr>
+                        <td colSpan={4} className="px-1.5 py-1 text-right">Total Allocated Amount</td>
+                        <td className="px-1.5 py-1 text-right text-emerald-700 whitespace-nowrap">
+                          ₹{enrichedAllocations.reduce((s, r) => s + r.allocatedAmount, 0).toFixed(2)}
+                        </td>
+                        <td className="px-1.5 py-1"></td>
+                      </tr>
+                    </tfoot>
                   </table>
                 </div>
               ) : (
@@ -431,7 +465,7 @@ export const ReceiptPrintModal: React.FC = () => {
                   <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                   Valid Electronic Payment Voucher
                 </p>
-                {activeRole !== 'Resident' && (
+                {canViewBankDetails && (
                   <p data-testid="receipt-bank-name" className="text-[10px]">
                     Bank: {bankNameDisplay}
                   </p>
@@ -482,6 +516,7 @@ export const ReceiptPrintModal: React.FC = () => {
                 owners,
                 ownerships,
                 bankAccounts,
+                includeBankDetails: canViewBankDetails,
                 societyName,
                 societyAddress,
                 societyRegistrationNo,
