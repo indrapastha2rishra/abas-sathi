@@ -527,6 +527,9 @@ export const Login: React.FC<Props> = ({ onLogin }) => {
           <div className="mt-4 flex flex-col items-center">
             <PWAInstallButton variant="login" language={language} />
           </div>
+          <p className="mt-4 border-t border-[#E8E1D4] pt-3 text-center text-[11px] font-medium text-slate-500">
+            Copyright © 2026 ABAS SATHI. All Rights Reserved.
+          </p>
         </div>
         <p className="mt-5 text-center text-xs text-slate-400">ABAS SATHI · Secure Society Access</p>
       </section>
