@@ -2073,7 +2073,12 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                 </div>
               )}
 
-              <form onSubmit={handleResidentSubmit} className="mt-4 space-y-4 text-xs">
+              <form
+                onSubmit={handleResidentSubmit}
+                data-critical-activity={submittingPayment || compressingProof ? 'true' : undefined}
+                data-critical-reason="Payment submission in progress"
+                className="mt-4 space-y-4 text-xs"
+              >
                 {/* Total Payable Summary */}
                 <div className="p-4 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4] flex justify-between items-center">
                   <span className="font-semibold text-[#29352D]">

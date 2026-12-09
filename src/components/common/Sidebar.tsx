@@ -2,12 +2,13 @@
 import React, { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { tx, translateRole } from '../../utils/i18n';
-import { LayoutDashboard, Building2, Receipt, CreditCard, Wrench, TrendingDown, BarChart3, Settings, Home, FileText, Clock, Image, ShieldCheck, BookOpen, ChevronDown, ChevronRight, LogOut } from 'lucide-react';
+import { LayoutDashboard, Building2, Receipt, CreditCard, Wrench, TrendingDown, BarChart3, Settings, Home, FileText, Clock, Image, ShieldCheck, BookOpen, ChevronDown, ChevronRight, LogOut, Info } from 'lucide-react';
 import { performSignOut } from '../../utils/authClient';
 import { PWAInstallButton } from './PWAInstallButton';
+import { APP_VERSION } from '../../utils/appVersion';
 
 interface Props { isOpen:boolean; onClose:()=>void; }
-type NavItem={id:string;label:string;module:string;action?:'Can_View'|'Can_Create'|'Can_Edit'|'Can_Approve';icon?:any;adminOnlyActual?:boolean};
+type NavItem={id:string;label:string;module:string;action?:'Can_View'|'Can_Create'|'Can_Edit'|'Can_Approve';icon?:any;adminOnlyActual?:boolean;publicAbout?:boolean};
 type NavGroup={id:string;label:string;icon:any;items:NavItem[]};
 
 export const Sidebar:React.FC<Props> = ({isOpen,onClose}) => {
@@ -22,6 +23,7 @@ export const Sidebar:React.FC<Props> = ({isOpen,onClose}) => {
     {id:'resident_requests',label:t.navActivityRequests,module:'Activity Requests',icon:Wrench},
     {id:'resident_notices',label:t.navNoticesGallery,module:'Notices & Gallery',aliases:['Notices','Gallery'],icon:Image},
     {id:'resident_reports',label:t.navMyReports,module:'Resident Portal',aliases:['Reports','My Bills'],icon:BarChart3},
+    {id:'settings_about',label:tx(language,'About ABAS SATHI','ABAS SATHI সম্পর্কে'),module:'Resident Portal',publicAbout:true,icon:Info},
     ...(actualRole==='Admin'?[{id:'settings_dashboard_view',label:t.navViewDashboardAs,module:'Dashboard',icon:ShieldCheck,adminOnlyActual:true}]:[])
   ];
   const groups:NavGroup[]=[
@@ -32,10 +34,10 @@ export const Sidebar:React.FC<Props> = ({isOpen,onClose}) => {
     {id:'expenses',label:t.navExpenses,icon:TrendingDown,items:[{id:'expenses_add',label:t.navAddExpense,module:'Expenses',action:'Can_Create'},{id:'expenses_register',label:t.navExpenseRegister,module:'Expenses'},{id:'expenses_categories',label:t.navExpenseCategories,module:'Expenses'}]},
     {id:'financial',label:t.navFinancialTransactions,icon:BookOpen,items:[{id:'financial_rv',label:t.navReceiptVoucher,module:'Financial Transactions',action:'Can_Create'},{id:'financial_pv',label:t.navPaymentVoucher,module:'Financial Transactions',action:'Can_Create'},{id:'financial_jv',label:t.navJournalVoucher,module:'Financial Transactions',action:'Can_Create'},{id:'financial_cv',label:t.navContraVoucher,module:'Financial Transactions',action:'Can_Create'}]},
     {id:'reports',label:t.navReports,icon:BarChart3,items:[{id:'reports_monthly',label:t.navMonthlyReceiptPayment,module:'Reports'},{id:'reports_property_due',label:t.navPropertyOutstanding,module:'Reports'},{id:'reports_ownership_due',label:t.navOwnershipOutstanding,module:'Reports'},{id:'reports_year_end',label:t.navYearEndClosing,module:'Reports',action:'Can_Create'},{id:'reports_balancesheet',label:t.navBalanceSheet,module:'Reports'}]},
-    {id:'settings',label:t.navSettings,icon:Settings,items:[...(actualRole==='Admin'?[{id:'settings_dashboard_view',label:t.navViewDashboardAs,module:'Settings',adminOnlyActual:true}]:[]),{id:'settings_google',label:t.navGoogleBackend,module:'Settings'},{id:'settings_users',label:t.navUserManagement,module:'User Management'},{id:'settings_role_permissions',label:t.navRolePermissions,module:'Role Permission Management'},{id:'settings_maintenance',label:t.navPreventiveMaintenance,module:'Preventive Maintenance'},{id:'settings_audit',label:t.navAuditLog,module:'Audit Log'}]}
+    {id:'settings',label:t.navSettings,icon:Settings,items:[...(actualRole==='Admin'?[{id:'settings_dashboard_view',label:t.navViewDashboardAs,module:'Settings',adminOnlyActual:true}]:[]),{id:'settings_google',label:t.navGoogleBackend,module:'Settings'},{id:'settings_users',label:t.navUserManagement,module:'User Management'},{id:'settings_role_permissions',label:t.navRolePermissions,module:'Role Permission Management'},{id:'settings_maintenance',label:t.navPreventiveMaintenance,module:'Preventive Maintenance'},{id:'settings_audit',label:t.navAuditLog,module:'Audit Log'},{id:'settings_about',label:tx(language,'About ABAS SATHI','ABAS SATHI সম্পর্কে'),module:'Settings',publicAbout:true}]}
   ];
-  const visibleResident=residentItems.filter(item=>{if(item.adminOnlyActual)return actualRole==='Admin';const mods=[item.module,...(item.aliases||[])];const reqAction=item.action||'Can_View';return mods.some(m=>hasPermission(m,'Can_View')&&hasPermission(m,reqAction));});
-  const visibleGroups=groups.map(g=>({...g,items:g.items.filter(i=>i.adminOnlyActual?actualRole==='Admin':(hasPermission(i.module,'Can_View')&&hasPermission(i.module,i.action||'Can_View')))})).filter(g=>g.items.length>0);
+  const visibleResident=residentItems.filter(item=>{if(item.publicAbout)return true;if(item.adminOnlyActual)return actualRole==='Admin';const mods=[item.module,...(item.aliases||[])];const reqAction=item.action||'Can_View';return mods.some(m=>hasPermission(m,'Can_View')&&hasPermission(m,reqAction));});
+  const visibleGroups=groups.map(g=>({...g,items:g.items.filter(i=>i.publicAbout?true:i.adminOnlyActual?actualRole==='Admin':(hasPermission(i.module,'Can_View')&&hasPermission(i.module,i.action||'Can_View')))})).filter(g=>g.items.length>0);
   const visibleDashboard=hasPermission('Dashboard','Can_View');
 
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(() => {
@@ -109,7 +111,17 @@ export const Sidebar:React.FC<Props> = ({isOpen,onClose}) => {
             }}
           />
         </div>
-        <div className="rounded-xl bg-[#F7F4EC] p-3 text-xs border border-[#E8E1D4] space-y-1"><p className="font-bold text-[#536B4D]">{tx(language,'Developer: Sanju Kr. Mallik','নির্মাতা: সঞ্জু কু. মল্লিক')}</p><p className="text-[11px] text-[#29352D]/70">{tx(language,'Version: 6.0.0','সংস্করণ: 6.0.0')}</p><p className="text-[10px] text-[#C97958] font-medium">{tx(language,'FY 2026-2027 (Active)','অর্থবছর 2026-2027 (সক্রিয়)')}</p>{activeRole!==actualRole&&<p className="text-[10px] font-semibold text-blue-700 flex items-center gap-1"><ShieldCheck size={12}/>{`${translateRole(activeRole, language)} ${tx(language,'Preview Mode','প্রিভিউ মোড')}`}</p>}</div>
+        <button
+          type="button"
+          onClick={() => nav('settings_about')}
+          className="w-full text-left rounded-xl bg-[#F7F4EC] p-3 text-xs border border-[#E8E1D4] space-y-1 hover:border-[#536B4D]/40 transition-colors cursor-pointer"
+          title={tx(language, 'View ABAS SATHI Version & Update Status', 'ABAS SATHI সংস্করণ ও আপডেট অবস্থা দেখুন')}
+        >
+          <p className="font-bold text-[#536B4D]">{tx(language,'Developer: Sanju Kr. Mallik','নির্মাতা: সঞ্জু কু. মল্লিক')}</p>
+          <p className="text-[11px] text-[#29352D]/70">{tx(language,`Version: ${APP_VERSION}`,`সংস্করণ: ${APP_VERSION}`)}</p>
+          <p className="text-[10px] text-[#C97958] font-medium">{tx(language,'FY 2026-2027 (Active)','অর্থবছর 2026-2027 (সক্রিয়)')}</p>
+          {activeRole!==actualRole&&<p className="text-[10px] font-semibold text-blue-700 flex items-center gap-1"><ShieldCheck size={12}/>{`${translateRole(activeRole, language)} ${tx(language,'Preview Mode','প্রিভিউ মোড')}`}</p>}
+        </button>
         <div className="pt-2 border-t border-[#E8E1D4] text-center">
           <p className="text-[10px] font-medium text-[#29352D]/60 leading-relaxed">
             Copyright © 2026 ABAS SATHI. All Rights Reserved.

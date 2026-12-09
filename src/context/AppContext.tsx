@@ -61,6 +61,7 @@ import {
   canSwitchToPreviewRole,
   resolveAdminResidentPreviewTarget,
 } from '../utils/rolePreviewHelpers';
+import { trackCriticalActivity } from '../utils/appUpdateManager';
 
 export interface GoogleBackendConfig {
   spreadsheetId: string;
@@ -642,14 +643,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     const heavyReadActions = new Set(['getDashboardSummary','getRoleDashboardData','getDashboardData','getReports','getFundBalanceSummary','getYearEndClosingPreview']);
     const requestTimeoutMs = action === 'uploadPrivateFile' ? 60000 : heavyReadActions.has(action) ? 45000 : 30000;
     try {
-      let result: T;
-      try {
-        result = await authRequest<T>(request, { timeoutMs: requestTimeoutMs });
-      } catch (error) {
-        if (!(error instanceof BackendRequestError) || !error.retryable || (!idempotentActions.has(action) && !readActions.has(action))) throw error;
-        await new Promise(resolve => window.setTimeout(resolve, 350));
-        result = await authRequest<T>(request, { timeoutMs: requestTimeoutMs });
-      }
+      const executeApiRequest = async (): Promise<T> => {
+        try {
+          return await authRequest<T>(request, { timeoutMs: requestTimeoutMs });
+        } catch (error) {
+          if (!(error instanceof BackendRequestError) || !error.retryable || (!idempotentActions.has(action) && !readActions.has(action))) throw error;
+          await new Promise(resolve => window.setTimeout(resolve, 350));
+          return await authRequest<T>(request, { timeoutMs: requestTimeoutMs });
+        }
+      };
+      const result: T = readActions.has(action)
+        ? await executeApiRequest()
+        : await trackCriticalActivity(`Database transaction (${action})`, executeApiRequest);
       pendingRequestIds.current.delete(fingerprint);
       const apiElapsed = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - apiStartedAt);
       console.info('ABAS SATHI API timing', { action, elapsedMs: apiElapsed, role: saved.user?.role || 'unknown' });
@@ -1872,7 +1877,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     return permissionGranted(rolePermissions, activeRole, moduleName, action);
   };
   const canAccessTab = (tab: string) => {
-    if (tab === 'profile') return true;
+    if (tab === 'profile' || tab === 'settings_about') return true;
     if (tab === 'settings_dashboard_view') return actualRole === 'Admin';
     if (tab === 'settings_role_permissions') return actualRole === 'Admin' && activeRole === 'Admin';
     if (tab === 'settings_master') return activeRole !== 'Resident' && actualRole !== 'Resident' && ['Account Heads','Financial Year Management','Bank Accounts','Properties & Residents','Owner Management','Expenses'].some(m=>hasPermission(m,'Can_View'));

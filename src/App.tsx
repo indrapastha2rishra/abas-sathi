@@ -16,6 +16,7 @@ import { Header } from './components/common/Header';
 import { Sidebar } from './components/common/Sidebar';
 import { MobileBottomNav } from './components/common/MobileBottomNav';
 import { OfflineBanner } from './components/common/OfflineBanner';
+import { AppUpdateBanner } from './components/common/AppUpdateBanner';
 import { AdminDashboard } from './components/dashboard/AdminDashboard';
 import { ResidentDashboard } from './components/dashboard/ResidentDashboard';
 import { PropertiesView } from './components/properties/PropertiesView';
@@ -204,6 +205,7 @@ const MainLayout: React.FC = () => {
       {/* Top Header */}
       <Header onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
       <OfflineBanner language={language} />
+      <AppUpdateBanner language={language} />
 
       <div className="flex flex-1">
         {/* Navigation Sidebar */}
@@ -437,6 +439,7 @@ export default function App() {
     return (
       <>
         <OfflineBanner language={gateLang} />
+        <AppUpdateBanner language={gateLang} />
         <ReceiptVerificationView
           search={verificationSearch}
           onBackToApp={() => {
@@ -454,6 +457,7 @@ export default function App() {
     return (
       <>
         <OfflineBanner language={gateLang} />
+        <AppUpdateBanner language={gateLang} />
         <Login onLogin={(newSession) => { setSession(newSession); setSessionCheck('verified'); }} />
       </>
     );

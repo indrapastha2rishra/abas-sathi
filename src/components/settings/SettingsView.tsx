@@ -13,6 +13,8 @@ import type { UserRole } from '../../types/database';
 import { formatDateDisplay, formatDateTimeDisplay } from '../../utils/dateFormat';
 import { tx, translateRole, translateStatus } from '../../utils/i18n';
 import { ADMIN_PREVIEW_ROLES } from '../../utils/rolePreviewHelpers';
+import { useAppUpdate } from '../../hooks/useAppUpdate';
+import { formatVersionDisplay } from '../../utils/appVersion';
 import {
   Settings,
   CloudCog,
@@ -28,11 +30,17 @@ import {
   Save,
   Key,
   Home,
+  Info,
+  RefreshCw,
+  CheckCircle2,
+  AlertCircle,
+  Clock,
 } from 'lucide-react';
 
-type SettingsSubTab = 'google' | 'users' | 'apartment' | 'maintenance' | 'audit' | 'role_permissions' | 'master' | 'documents' | 'backup' | 'dashboard_view';
+type SettingsSubTab = 'google' | 'users' | 'apartment' | 'maintenance' | 'audit' | 'role_permissions' | 'master' | 'documents' | 'backup' | 'dashboard_view' | 'about';
 
 const resolveSettingsSubTab = (initialSubTab: string): SettingsSubTab => {
+  if (initialSubTab === 'settings_about') return 'about';
   if (initialSubTab === 'settings_dashboard_view') return 'dashboard_view';
   if (initialSubTab === 'settings_users') return 'users';
   if (initialSubTab === 'settings_apartment') return 'apartment';
@@ -66,11 +74,14 @@ export const SettingsView: React.FC<{ initialSubTab?: string }> = ({ initialSubT
     t,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<SettingsSubTab>(() => resolveSettingsSubTab(initialSubTab));
+  const [activeTab, setActiveTab] = useState<SettingsSubTab>(() =>
+    activeRole === 'Resident' ? 'about' : resolveSettingsSubTab(initialSubTab)
+  );
+  const appUpdate = useAppUpdate();
 
   React.useEffect(() => {
-    setActiveTab(resolveSettingsSubTab(initialSubTab));
-  }, [initialSubTab]);
+    setActiveTab(activeRole === 'Resident' ? 'about' : resolveSettingsSubTab(initialSubTab));
+  }, [initialSubTab, activeRole]);
 
   // Google config local edit state
   const [webAppUrl, setWebAppUrl] = useState(googleConfig.appsScriptWebAppUrl);
@@ -223,6 +234,17 @@ export const SettingsView: React.FC<{ initialSubTab?: string }> = ({ initialSubT
           </>
         )}
         {activeRole === 'Admin' && <button onClick={() => setActiveTab('backup')} className={`px-3.5 py-2 rounded-xl text-xs font-bold ${activeTab==='backup'?'bg-white text-[#536B4D] shadow-xs':'text-[#29352D]/70'}`}>{tx(language, 'Backup & Restore', 'ব্যাকআপ ও পুনরুদ্ধার')}</button>}
+        <button
+          type="button"
+          data-testid="settings-tab-about"
+          onClick={() => setActiveTab('about')}
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+            activeTab === 'about' ? 'bg-[#536B4D] text-white shadow-xs' : 'text-[#29352D]/70'
+          }`}
+        >
+          <Info className="h-3.5 w-3.5" />
+          {tx(language, 'About ABAS SATHI', 'ABAS SATHI সম্পর্কে')}
+        </button>
       </div>
 
       {/* VIEW DASHBOARD AS (ADMIN ROLE SWITCHER) */}
@@ -744,6 +766,136 @@ export const SettingsView: React.FC<{ initialSubTab?: string }> = ({ initialSubT
       {activeTab === 'master' && activeRole !== 'Resident' && <MasterDataManager />}
       {activeTab === 'documents' && <DocumentCenter />}
       {activeTab === 'backup' && activeRole === 'Admin' && <BackupManager />}
+      {activeTab === 'about' && (
+        <div
+          data-testid="settings-about-section"
+          className="rounded-2xl border border-[#E8E1D4] bg-white p-6 shadow-2xs space-y-5"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#E8E1D4] pb-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#536B4D] text-white shadow-xs shrink-0">
+                <Info className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-[#29352D]">
+                  {tx(language, 'About ABAS SATHI (আবাসসাথী)', 'ABAS SATHI (আবাসসাথী) সম্পর্কে')}
+                </h3>
+                <p className="text-xs text-[#C97958] font-semibold">
+                  {t.tagline}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              data-testid="check-for-updates-btn"
+              onClick={() => void appUpdate.checkForUpdates()}
+              disabled={appUpdate.status === 'checking' || appUpdate.status === 'updating'}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#536B4D] px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#3F523A] disabled:opacity-60 transition-colors cursor-pointer shrink-0"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${
+                  appUpdate.status === 'checking' || appUpdate.status === 'updating' ? 'animate-spin' : ''
+                }`}
+              />
+              <span>
+                {appUpdate.status === 'checking'
+                  ? tx(language, 'Checking for Updates...', 'আপডেট যাচাই হচ্ছে...')
+                  : appUpdate.status === 'updating'
+                  ? tx(language, 'Updating...', 'আপডেট হচ্ছে...')
+                  : tx(language, 'Check for Updates', 'আপডেট যাচাই করুন')}
+              </span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+            <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC]/70 p-4 space-y-1">
+              <div className="text-[11px] font-semibold text-gray-500">
+                {tx(language, 'Current Application Version', 'বর্তমান অ্যাপ্লিকেশন সংস্করণ')}
+              </div>
+              <div data-testid="about-current-version" className="text-sm font-bold text-[#29352D] font-mono">
+                {formatVersionDisplay(appUpdate.currentVersion, appUpdate.currentBuildId)}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC]/70 p-4 space-y-1">
+              <div className="text-[11px] font-semibold text-gray-500">
+                {tx(language, 'Latest Available Version', 'সর্বশেষ উপলব্ধ সংস্করণ')}
+              </div>
+              <div data-testid="about-latest-version" className="text-sm font-bold text-[#536B4D] font-mono">
+                {formatVersionDisplay(appUpdate.latestVersion, appUpdate.latestBuildId)}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC]/70 p-4 space-y-1">
+              <div className="text-[11px] font-semibold text-gray-500">
+                {tx(language, 'Last Update Date', 'সর্বশেষ আপডেটের তারিখ')}
+              </div>
+              <div data-testid="about-last-update-date" className="text-sm font-bold text-[#29352D]">
+                {formatDateTimeDisplay(appUpdate.lastUpdatedAt || appUpdate.currentBuildDate, '—')}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC]/70 p-4 space-y-1">
+              <div className="text-[11px] font-semibold text-gray-500">
+                {tx(language, 'Update Status', 'আপডেট অবস্থা')}
+              </div>
+              <div data-testid="about-update-status" className="flex items-center gap-1.5 text-sm font-bold">
+                {appUpdate.status === 'up_to_date' && (
+                  <>
+                    <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                    <span className="text-emerald-700">{tx(language, 'Up to date', 'আপ-টু-ডেট')}</span>
+                  </>
+                )}
+                {appUpdate.status === 'checking' && (
+                  <>
+                    <RefreshCw className="h-4 w-4 animate-spin text-[#536B4D] shrink-0" />
+                    <span className="text-[#536B4D]">{tx(language, 'Checking...', 'যাচাই হচ্ছে...')}</span>
+                  </>
+                )}
+                {(appUpdate.status === 'available' || appUpdate.status === 'updating') && (
+                  <>
+                    <RefreshCw className="h-4 w-4 animate-spin text-[#536B4D] shrink-0" />
+                    <span className="text-[#536B4D]">{tx(language, 'Updating...', 'আপডেট হচ্ছে...')}</span>
+                  </>
+                )}
+                {appUpdate.status === 'waiting_safe_window' && (
+                  <>
+                    <Clock className="h-4 w-4 text-amber-600 shrink-0" />
+                    <span className="text-amber-700">{tx(language, 'Waiting for active task', 'চলমান কাজের পর আপডেট হবে')}</span>
+                  </>
+                )}
+                {appUpdate.status === 'error' && (
+                  <>
+                    <AlertCircle className="h-4 w-4 text-amber-600 shrink-0" />
+                    <span className="text-amber-800">{tx(language, 'Check deferred', 'যাচাই স্থগিত')}</span>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {appUpdate.errorMessage && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+              {appUpdate.errorMessage}
+            </div>
+          )}
+
+          <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC]/40 p-4 text-xs text-gray-600 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <span>
+              {tx(
+                language,
+                'Updates are automatically detected and applied safely without clearing your login session or society data.',
+                'আপনার লগইন সেশন ও সোসাইটির তথ্য অক্ষুণ্ণ রেখেই নতুন আপডেট স্বয়ংক্রিয়ভাবে যাচাই ও প্রয়োগ করা হয়।'
+              )}
+            </span>
+            <span className="font-mono text-[11px] text-gray-500 shrink-0">
+              {tx(language, 'Last checked:', 'সর্বশেষ যাচাই:')}{' '}
+              {appUpdate.lastCheckedAt ? formatDateTimeDisplay(appUpdate.lastCheckedAt, '—') : tx(language, 'Just now', 'এইমাত্র')}
+            </span>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

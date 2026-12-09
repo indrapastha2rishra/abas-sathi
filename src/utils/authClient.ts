@@ -1,4 +1,5 @@
 import { clearAllUserDataCaches } from './localDataCache';
+import { trackCriticalActivity } from './appUpdateManager';
 
 const DEFAULT_BACKEND_URL = 'https://script.google.com/macros/s/AKfycbzkKY-gpDVkUQhQ3hWunjLNCILa5TymDNx0iOp6s6w02tzZ_Zc3yRDNBqqZY9x7Jw/exec';
 const LEGACY_BACKEND_URLS = [
@@ -67,6 +68,29 @@ export function backendUrl(): string {
  * final response body. This works with public "Anyone" web-app deployments.
  */
 export async function authRequest<T = any>(
+  payload: Record<string, unknown>,
+  options: AuthRequestOptions = {}
+): Promise<T> {
+  const action = String(payload?.action || '').trim();
+  const isCriticalAuthMutation = new Set([
+    'updateMyProfile',
+    'uploadKycDocument',
+    'adminCreateUser',
+    'adminUpdateUser',
+    'adminApproveUser',
+    'adminRejectUser',
+    'adminSetUserStatus',
+    'adminSetKycStatus',
+    'registerResident',
+    'resetPassword',
+  ]).has(action);
+  if (isCriticalAuthMutation) {
+    return trackCriticalActivity(`Account action (${action})`, () => executeAuthRequest<T>(payload, options));
+  }
+  return executeAuthRequest<T>(payload, options);
+}
+
+async function executeAuthRequest<T = any>(
   payload: Record<string, unknown>,
   options: AuthRequestOptions = {}
 ): Promise<T> {

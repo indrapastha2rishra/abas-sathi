@@ -352,14 +352,31 @@ export function injectQuery(url, queryToInject) {
     app.use(vite.middlewares);
   } else {
     const distDir = path.join(__dirname, 'dist');
-    app.use('/abas-sathi', express.static(distDir));
-    app.use('/', express.static(distDir));
-    app.get(/^\/abas-sathi(\/.*)?$/, (_req: Request, res: Response) => {
+    const setCacheHeaders = (res: Response, filePath: string) => {
+      const normalized = filePath.replace(/\\/g, '/');
+      if (
+        normalized.endsWith('/index.html') ||
+        normalized.endsWith('/service-worker.js') ||
+        normalized.endsWith('/version.json') ||
+        normalized.endsWith('/manifest.json')
+      ) {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
+      } else if (normalized.includes('/assets/')) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      }
+    };
+    const sendNoCacheHtml = (_req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       res.sendFile(path.join(distDir, 'index.html'));
-    });
-    app.get(/^\/(?!api\/).*$/, (_req: Request, res: Response) => {
-      res.sendFile(path.join(distDir, 'index.html'));
-    });
+    };
+    app.use('/abas-sathi', express.static(distDir, { setHeaders: setCacheHeaders }));
+    app.use('/', express.static(distDir, { setHeaders: setCacheHeaders }));
+    app.get(/^\/abas-sathi(\/.*)?$/, sendNoCacheHtml);
+    app.get(/^\/(?!api\/).*$/, sendNoCacheHtml);
   }
 
   app.listen(PORT, '0.0.0.0', () => {
