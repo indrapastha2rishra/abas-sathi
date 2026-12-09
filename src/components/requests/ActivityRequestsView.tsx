@@ -48,6 +48,8 @@ export const ActivityRequestsView: React.FC = () => {
   const [activeFilter, setActiveFilter] = useState<'all' | 'pending' | 'in_progress' | 'completed' | 'rejected'>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [actionError, setActionError] = useState('');
+  const [createError, setCreateError] = useState('');
+  const [editError, setEditError] = useState('');
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
   const [editingRequest, setEditingRequest] = useState<ActivityRequestRegister | null>(null);
 
@@ -68,42 +70,47 @@ export const ActivityRequestsView: React.FC = () => {
     e.preventDefault();
     if (savingRequest) return;
     setSavingRequest(true);
+    setCreateError('');
+    setActionError('');
     try {
-    const created = await createActivityRequest({ category, subject, description, priority });
-    if (attachmentFile) {
-      try { await uploadPrivateFile(attachmentFile, 'Activity Request Attachment', residentProperty?.PropertyID, undefined, 'activityRequests', created.Request_ID); }
-      catch (uploadError:any) {
-        window.alert(
-          tx(
-            language,
-            `Request ${created.Request_Number} was saved, but its attachment upload failed: ${uploadError?.message || 'Unknown error'}. You can retry from Settings → Documents.`,
-            `রিকোয়েস্ট ${created.Request_Number} সংরক্ষিত হয়েছে, তবে সংযুক্ত ফাইল আপলোড ব্যর্থ হয়েছে: ${uploadError?.message || 'অজানা ত্রুটি'}। সেটিংস → ডকুমেন্টস থেকে পুনরায় চেষ্টা করুন।`
-          )
-        );
+      const created = await createActivityRequest({ category, subject, description, priority });
+      if (attachmentFile) {
+        try {
+          await uploadPrivateFile(attachmentFile, 'Activity Request Attachment', residentProperty?.PropertyID, undefined, 'activityRequests', created.Request_ID);
+        } catch (uploadError:any) {
+          setActionError(
+            tx(
+              language,
+              `Request ${created.Request_Number} was saved, but its attachment upload failed: ${uploadError?.message || 'Unknown error'}. You can retry from Settings → Documents.`,
+              `রিকোয়েস্ট ${created.Request_Number} সংরক্ষিত হয়েছে, তবে সংযুক্ত ফাইল আপলোড ব্যর্থ হয়েছে: ${uploadError?.message || 'অজানা ত্রুটি'}। সেটিংস → ডকুমেন্টস থেকে পুনরায় চেষ্টা করুন।`
+            )
+          );
+        }
       }
-    }
-    setIsNewModalOpen(false);
-    setSubject('');
-    setDescription('');
-    setAttachmentFile(null);
+      setIsNewModalOpen(false);
+      setSubject('');
+      setDescription('');
+      setAttachmentFile(null);
     } catch (error:any) {
-      window.alert(error?.message || tx(language, 'Request could not be saved.', 'রিকোয়েস্ট সংরক্ষণ করা যায়নি।'));
+      setCreateError(error?.message || tx(language, 'Request could not be saved.', 'রিকোয়েস্ট সংরক্ষণ করা যায়নি।'));
+    } finally {
+      setSavingRequest(false);
     }
-    finally { setSavingRequest(false); }
   };
 
   const handleUpdate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingRequest) return;
+    setEditError('');
     try {
-    await updateActivityRequest(editingRequest.Request_ID, {
-      Request_Status: statusUpdate, Assigned_To: assignedTo, Admin_Remarks: adminRemarks,
-      Completion_Date: statusUpdate === 'Completed' ? new Date().toISOString().split('T')[0] : null,
-      Completion_Proof: statusUpdate === 'Completed' ? null : null,
-    });
-    setEditingRequest(null);
+      await updateActivityRequest(editingRequest.Request_ID, {
+        Request_Status: statusUpdate, Assigned_To: assignedTo, Admin_Remarks: adminRemarks,
+        Completion_Date: statusUpdate === 'Completed' ? new Date().toISOString().split('T')[0] : null,
+        Completion_Proof: statusUpdate === 'Completed' ? null : null,
+      });
+      setEditingRequest(null);
     } catch (error:any) {
-      window.alert(error?.message || tx(language, 'Request update failed.', 'রিকোয়েস্ট আপডেট ব্যর্থ হয়েছে।'));
+      setEditError(error?.message || tx(language, 'Request update failed.', 'রিকোয়েস্ট আপডেট ব্যর্থ হয়েছে।'));
     }
   };
 
@@ -205,7 +212,7 @@ export const ActivityRequestsView: React.FC = () => {
           </button>
           {hasPermission('Activity Requests','Can_Create') && (
             <button
-              onClick={() => setIsNewModalOpen(true)}
+              onClick={() => { setCreateError(''); setIsNewModalOpen(true); }}
               disabled={activeRole === 'Resident' && (isAdminResidentPreview || !residentProperty?.PropertyID || !effectiveResidentOwnershipId)}
               title={isAdminResidentPreview ? tx(language, 'Read-only preview — switch back to Admin view to manage requests', 'রিড-অনলি প্রিভিউ — রিকোয়েস্ট পরিচালনা করতে অ্যাডমিন ভিউতে ফিরুন') : undefined}
               className="flex items-center gap-2 rounded-xl bg-[#536B4D] px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#3F523A] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
@@ -423,6 +430,12 @@ export const ActivityRequestsView: React.FC = () => {
             <h3 className="text-base font-bold text-[#29352D] border-b border-[#E8E1D4] pb-2">
               {tx(language, 'Raise Maintenance Service Request', 'নতুন রক্ষণাবেক্ষণ অভিযোগ বা রিকোয়েস্ট')}
             </h3>
+            {createError && (
+              <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{createError}</span>
+              </div>
+            )}
             <form onSubmit={handleCreate} className="space-y-4">
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -528,6 +541,12 @@ export const ActivityRequestsView: React.FC = () => {
             <h3 className="text-base font-bold text-[#29352D] border-b border-[#E8E1D4] pb-2">
               {tx(language, 'Manage Ticket', 'টিকিট পরিচালনা')} {editingRequest.Request_Number}
             </h3>
+            {editError && (
+              <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{editError}</span>
+              </div>
+            )}
             <form onSubmit={handleUpdate} className="space-y-4">
               <div>
                 <label className="block font-semibold mb-1">{tx(language, 'Update Status:', 'অবস্থা আপডেট করুন:')}</label>

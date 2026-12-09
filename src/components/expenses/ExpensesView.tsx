@@ -222,6 +222,8 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
   const [bankAccount, setBankAccount] = useState(bankAccounts[0]?.BankAccount_ID || 'BANK-SBI-01');
   const [remarks, setRemarks] = useState('');
   const [formSuccess, setFormSuccess] = useState('');
+  const [formError, setFormError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [voucherFile, setVoucherFile] = useState<File|null>(null);
   const [savingExpense, setSavingExpense] = useState(false);
 
@@ -239,47 +241,51 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
     e.preventDefault();
     if (!amount || Number(amount) <= 0 || savingExpense) return;
     setSavingExpense(true);
+    setFormError('');
+    setActionError('');
     try {
-    const newExp = await addExpense({
-      Payment_Date: '',
-      Expense_Category: category,
-      Expense_Subcategory: subcategory,
-      Payee_Name: payee,
-      Particulars: particulars,
-      Payment_Amount: Number(amount),
-      Payment_Mode: mode,
-      Payment_Reference: reference || 'N/A',
-      Bank_Account: bankAccount,
-      PropertyID: 'Common',
-      Remarks: remarks,
-      File_Reference: '',
-      Expense_Status: 'Pending Approval',
-    });
-    if (voucherFile) {
-      try { await uploadPrivateFile(voucherFile, 'Expense Voucher', undefined, undefined, 'expenses', newExp.Expense_ID); }
-      catch (uploadError:any) {
-        window.alert(
-          tx(
-            language,
-            `Expense ${newExp.Voucher_No} was saved, but voucher upload failed: ${uploadError?.message || 'Unknown error'}. Retry from Settings → Documents.`,
-            `খরচ ${newExp.Voucher_No} সংরক্ষিত হয়েছে, তবে ভাউচার আপলোড ব্যর্থ হয়েছে: ${uploadError?.message || 'অজানা ত্রুটি'}। সেটিংস → ডকুমেন্টস থেকে পুনরায় চেষ্টা করুন।`
-          )
-        );
+      const newExp = await addExpense({
+        Payment_Date: '',
+        Expense_Category: category,
+        Expense_Subcategory: subcategory,
+        Payee_Name: payee,
+        Particulars: particulars,
+        Payment_Amount: Number(amount),
+        Payment_Mode: mode,
+        Payment_Reference: reference || 'N/A',
+        Bank_Account: bankAccount,
+        PropertyID: 'Common',
+        Remarks: remarks,
+        File_Reference: '',
+        Expense_Status: 'Pending Approval',
+      });
+      if (voucherFile) {
+        try {
+          await uploadPrivateFile(voucherFile, 'Expense Voucher', undefined, undefined, 'expenses', newExp.Expense_ID);
+        } catch (uploadError:any) {
+          setActionError(
+            tx(
+              language,
+              `Expense ${newExp.Voucher_No} was saved, but voucher upload failed: ${uploadError?.message || 'Unknown error'}. Retry from Settings → Documents.`,
+              `খরচ ${newExp.Voucher_No} সংরক্ষিত হয়েছে, তবে ভাউচার আপলোড ব্যর্থ হয়েছে: ${uploadError?.message || 'অজানা ত্রুটি'}। সেটিংস → ডকুমেন্টস থেকে পুনরায় চেষ্টা করুন।`
+            )
+          );
+        }
       }
-    }
 
-    setFormSuccess(
-      tx(language, `Voucher ${newExp.Voucher_No} created successfully!`, `ভাউচার ${newExp.Voucher_No} সফলভাবে তৈরি হয়েছে!`)
-    );
-    setTimeout(() => {
-      setFormSuccess('');
-      setPreviewVoucher(newExp);
-      handleSelectSubTab('register');
-    }, 1200);
+      setFormSuccess(
+        tx(language, `Voucher ${newExp.Voucher_No} created successfully!`, `ভাউচার ${newExp.Voucher_No} সফলভাবে তৈরি হয়েছে!`)
+      );
+      setTimeout(() => {
+        setFormSuccess('');
+        setPreviewVoucher(newExp);
+        handleSelectSubTab('register');
+      }, 1200);
     } catch (error:any) {
-      window.alert(error?.message || tx(language, 'Expense could not be saved.', 'খরচ সংরক্ষণ করা যায়নি।'));
+      setFormError(error?.message || tx(language, 'Expense could not be saved.', 'খরচ সংরক্ষণ করা যায়নি।'));
+    } finally {
+      setSavingExpense(false);
     }
-    finally { setSavingExpense(false); }
   };
 
   const activeSourceExpenses = activeSubTab === 'pending' ? pendingExpenses : registerExpenses;
@@ -488,6 +494,18 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
             </div>
           </div>
 
+          {actionError && (
+            <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800 flex items-center justify-between gap-2">
+              <span className="flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{actionError}</span>
+              </span>
+              <button type="button" onClick={() => setActionError('')} className="text-red-700 font-semibold underline cursor-pointer shrink-0">
+                {tx(language, 'Dismiss', 'বন্ধ করুন')}
+              </button>
+            </div>
+          )}
+
           {/* Table */}
           <div className="rounded-2xl border border-[#E8E1D4] bg-white overflow-hidden shadow-2xs">
             <div className="overflow-x-auto">
@@ -533,14 +551,14 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                       <td className="px-4 py-3 text-right space-x-2">
                         {exp.Expense_Status === 'Pending Approval' && hasPermission('Expenses','Can_Approve') ? (
                           <button
-                            onClick={async () => { try { await approveExpense(exp.Expense_ID); } catch (error:any) { window.alert(error?.message || tx(language, 'Expense approval failed.', 'খরচ অনুমোদন ব্যর্থ হয়েছে।')); } }}
+                            onClick={async () => { setActionError(''); try { await approveExpense(exp.Expense_ID); } catch (error:any) { setActionError(error?.message || tx(language, 'Expense approval failed.', 'খরচ অনুমোদন ব্যর্থ হয়েছে।')); } }}
                             className="px-2.5 py-1 rounded-lg bg-emerald-700 text-white font-bold text-[11px] hover:bg-emerald-800 cursor-pointer shadow-2xs"
                           >
                             {t.actionApprove}
                           </button>
                         ) : exp.Expense_Status === 'Approved' && hasPermission('Expenses','Can_Edit') ? (
                           <button
-                            onClick={async () => { try { await markExpensePaid(exp.Expense_ID, exp); } catch (error:any) { window.alert(error?.message || tx(language, 'Expense payment failed.', 'খরচ পরিশোধ ব্যর্থ হয়েছে।')); } }}
+                            onClick={async () => { setActionError(''); try { await markExpensePaid(exp.Expense_ID, exp); } catch (error:any) { setActionError(error?.message || tx(language, 'Expense payment failed.', 'খরচ পরিশোধ ব্যর্থ হয়েছে।')); } }}
                             className="px-2.5 py-1 rounded-lg bg-[#536B4D] text-white font-bold text-[11px] hover:bg-[#3F523A] cursor-pointer shadow-2xs"
                           >
                             {tx(language, 'Mark Paid', 'পরিশোধিত চিহ্নিত করুন')}
@@ -650,6 +668,13 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
               )}
             </p>
           </div>
+
+          {formError && (
+            <div role="alert" className="mb-4 p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-semibold flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{formError}</span>
+            </div>
+          )}
 
           {formSuccess && (
             <div className="mb-4 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2">

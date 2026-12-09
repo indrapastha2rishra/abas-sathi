@@ -692,19 +692,7 @@ export class AppUpdateManager {
 
       try {
         if ((this.swNeedRefresh || this.registration?.waiting) && this.updateServiceWorkerFn) {
-          let didReload = false;
-          const origReload = this.reloadFn;
-          try {
-            await this.updateServiceWorkerFn(true);
-            didReload = true;
-          } catch (err) {
-            throw err;
-          }
-          // If the injected updateServiceWorker mock/handler did not reload synchronously/directly,
-          // ensure normal page reload happens once in real environments where vite-plugin-pwa doesn't reload.
-          if (!didReload) {
-            origReload();
-          }
+          await this.updateServiceWorkerFn(true);
           return true;
         }
 
