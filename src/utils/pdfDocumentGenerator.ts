@@ -791,6 +791,9 @@ export function generateReceiptPdfFile(params: {
   societyName?: string;
   societyAddress?: string;
   societyRegistrationNo?: string;
+  societyPhone?: string;
+  societyEmail?: string;
+  societyLogo?: string;
 }): GeneratedPdfDocument {
   const {
     receipt,
@@ -804,6 +807,9 @@ export function generateReceiptPdfFile(params: {
     societyName = 'Housing Society',
     societyAddress,
     societyRegistrationNo,
+    societyPhone,
+    societyEmail,
+    societyLogo,
   } = params;
 
   const rawReceiptNumber = String(receipt.Receipt_Number || '').trim();
@@ -827,6 +833,9 @@ export function generateReceiptPdfFile(params: {
   const amountWords = formatRupeesInWords(amountNum);
   const ownerDetails = resolveStrictOwnerDetails(receipt, owners, ownerships);
   const cleanRegNo = String(societyRegistrationNo ?? '').trim();
+  const cleanPhone = String(societyPhone ?? '').trim();
+  const cleanEmail = String(societyEmail ?? '').trim();
+  const cleanLogo = String(societyLogo ?? '').trim();
   const flatNoStr = String(receipt.Flat_No || '').trim() || '-';
   const modeWithRef = formatPaymentModeWithRef(receipt.Received_Mode, receipt.Received_Reference);
   const enrichedAllocations = enrichReceiptAllocationRows(allocations, invoices);
@@ -834,21 +843,34 @@ export function generateReceiptPdfFile(params: {
     enrichedAllocations.reduce((sum, item) => sum + Math.max(0, toInvoiceAmount(item.allocatedAmount)), 0)
   );
 
-  // Compact A5 Header Band with Apartment/Society Vector Emblem
+  // Compact A5 Header Band with Society Logo (or Apartment/Society Vector Emblem fallback)
   const emblemX = margin;
   const emblemY = 6.8;
   const emblemSize = 9.2;
-  doc.setFillColor(83, 107, 77);
-  doc.roundedRect(emblemX, emblemY, emblemSize, emblemSize, 1.6, 1.6, 'F');
-  doc.setDrawColor(255, 255, 255);
-  doc.setLineWidth(0.45);
-  // Crisp minimalist residential house emblem inside badge
-  doc.line(emblemX + 1.8, emblemY + 4.8, emblemX + emblemSize / 2, emblemY + 2.0);
-  doc.line(emblemX + emblemSize / 2, emblemY + 2.0, emblemX + emblemSize - 1.8, emblemY + 4.8);
-  doc.line(emblemX + 2.5, emblemY + 4.4, emblemX + 2.5, emblemY + 7.4);
-  doc.line(emblemX + emblemSize - 2.5, emblemY + 4.4, emblemX + emblemSize - 2.5, emblemY + 7.4);
-  doc.line(emblemX + 2.5, emblemY + 7.4, emblemX + emblemSize - 2.5, emblemY + 7.4);
-  doc.rect(emblemX + 3.8, emblemY + 5.2, 1.6, 2.2, 'S');
+  let renderedLogoImage = false;
+  if (/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(cleanLogo)) {
+    try {
+      const fmtMatch = cleanLogo.match(/^data:image\/(png|jpeg|jpg|webp);base64,/i);
+      const imgType = fmtMatch && fmtMatch[1].toLowerCase() === 'png' ? 'PNG' : 'JPEG';
+      doc.addImage(cleanLogo, imgType, emblemX, emblemY, emblemSize, emblemSize);
+      renderedLogoImage = true;
+    } catch {
+      renderedLogoImage = false;
+    }
+  }
+  if (!renderedLogoImage) {
+    doc.setFillColor(83, 107, 77);
+    doc.roundedRect(emblemX, emblemY, emblemSize, emblemSize, 1.6, 1.6, 'F');
+    doc.setDrawColor(255, 255, 255);
+    doc.setLineWidth(0.45);
+    // Crisp minimalist residential house emblem inside badge
+    doc.line(emblemX + 1.8, emblemY + 4.8, emblemX + emblemSize / 2, emblemY + 2.0);
+    doc.line(emblemX + emblemSize / 2, emblemY + 2.0, emblemX + emblemSize - 1.8, emblemY + 4.8);
+    doc.line(emblemX + 2.5, emblemY + 4.4, emblemX + 2.5, emblemY + 7.4);
+    doc.line(emblemX + emblemSize - 2.5, emblemY + 4.4, emblemX + emblemSize - 2.5, emblemY + 7.4);
+    doc.line(emblemX + 2.5, emblemY + 7.4, emblemX + emblemSize - 2.5, emblemY + 7.4);
+    doc.rect(emblemX + 3.8, emblemY + 5.2, 1.6, 2.2, 'S');
+  }
 
   const textStartX = margin + emblemSize + 2.4;
   let y = 10;
@@ -870,6 +892,18 @@ export function generateReceiptPdfFile(params: {
     const addrLines = doc.splitTextToSize(sanitizePdfText(societyAddress), 106);
     doc.text(addrLines, textStartX, y);
     y += addrLines.length * 3.1;
+  }
+  const contactLine = [
+    cleanPhone ? `Tel: ${sanitizePdfText(cleanPhone)}` : '',
+    cleanEmail ? `Email: ${sanitizePdfText(cleanEmail)}` : '',
+  ]
+    .filter(Boolean)
+    .join('  |  ');
+  if (contactLine) {
+    doc.setFontSize(6.8);
+    doc.text(contactLine, textStartX, y, { maxWidth: 106 });
+    y += 3.0;
+    doc.setFontSize(7.2);
   }
   if (cleanRegNo) {
     doc.text(`Society Registration No.: ${sanitizePdfText(cleanRegNo)}`, textStartX, y);
@@ -964,28 +998,41 @@ export function generateReceiptPdfFile(params: {
   y += 2.0;
 
   const maxTableBottom = pageH - 25;
-  if (enrichedAllocations.length > 0) {
-    const cInvX = margin + 2;
-    const cPerX = margin + 34;
-    const cPurX = margin + 84;
-    const cAmtR = margin + 137;
-    const cAllR = margin + 163;
-    const cOutR = pageW - margin - 2;
+  const cInvX = margin + 2;
+  const cPerX = margin + 34;
+  const cPurX = margin + 84;
+  const cAmtR = margin + 137;
+  const cAllR = margin + 163;
+  const cOutR = pageW - margin - 2;
 
+  const drawAllocTableHeader = (startY: number) => {
     doc.setFillColor(232, 225, 212);
-    doc.rect(margin, y, contentW, 5.0, 'F');
+    doc.rect(margin, startY, contentW, 5.0, 'F');
+    doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.6);
     doc.setTextColor(41, 53, 45);
-    doc.text('Invoice Number', cInvX, y + 3.5);
-    doc.text('Billing Period', cPerX, y + 3.5);
-    doc.text('Purpose', cPurX, y + 3.5);
-    doc.text('Outstanding Before', cAmtR, y + 3.5, { align: 'right' });
-    doc.text('Allocated Amount', cAllR, y + 3.5, { align: 'right' });
-    doc.text('Outstanding Amount', cOutR, y + 3.5, { align: 'right' });
-    y += 5.0;
+    doc.text('Invoice Number', cInvX, startY + 3.5);
+    doc.text('Billing Period', cPerX, startY + 3.5);
+    doc.text('Purpose', cPurX, startY + 3.5);
+    doc.text('Outstanding Before', cAmtR, startY + 3.5, { align: 'right' });
+    doc.text('Allocated Amount', cAllR, startY + 3.5, { align: 'right' });
+    doc.text('Outstanding Amount', cOutR, startY + 3.5, { align: 'right' });
+    return startY + 5.0;
+  };
+
+  if (enrichedAllocations.length > 0) {
+    y = drawAllocTableHeader(y);
 
     for (const row of enrichedAllocations) {
-      if (y + 4.6 > maxTableBottom) break;
+      if (y + 4.6 > maxTableBottom) {
+        doc.addPage('a5', 'landscape');
+        y = 12;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.4);
+        doc.setTextColor(83, 107, 77);
+        doc.text(`BILL-WISE ALLOCATION DETAILS (Cont.) — ${sanitizePdfText(receiptNo)}`, margin, y);
+        y = drawAllocTableHeader(y + 2.0);
+      }
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(6.6);
       doc.setTextColor(41, 53, 45);
@@ -1004,18 +1051,20 @@ export function generateReceiptPdfFile(params: {
       y += 4.6;
     }
 
-    if (y + 4.8 <= maxTableBottom) {
-      doc.setFillColor(247, 244, 236);
-      doc.setDrawColor(232, 225, 212);
-      doc.rect(margin, y, contentW, 4.6, 'FD');
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(6.7);
-      doc.setTextColor(41, 53, 45);
-      doc.text('Total Allocated Amount', cAmtR, y + 3.2, { align: 'right' });
-      doc.setTextColor(16, 98, 66);
-      doc.text(fmtPdfINR(totalAllocatedSum), cAllR, y + 3.2, { align: 'right' });
-      y += 4.6;
+    if (y + 4.8 > maxTableBottom) {
+      doc.addPage('a5', 'landscape');
+      y = 14;
     }
+    doc.setFillColor(247, 244, 236);
+    doc.setDrawColor(232, 225, 212);
+    doc.rect(margin, y, contentW, 4.6, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.7);
+    doc.setTextColor(41, 53, 45);
+    doc.text('Total Allocated Amount', cAmtR, y + 3.2, { align: 'right' });
+    doc.setTextColor(16, 98, 66);
+    doc.text(fmtPdfINR(totalAllocatedSum), cAllR, y + 3.2, { align: 'right' });
+    y += 4.6;
   } else {
     doc.setFont('helvetica', 'italic');
     doc.setFontSize(7.4);
@@ -1031,8 +1080,12 @@ export function generateReceiptPdfFile(params: {
   const unalloc = hasExplicitUnalloc
     ? Math.max(0, roundMoney(toInvoiceAmount(receipt.Unallocated_Amount)))
     : Math.max(0, roundMoney(amountNum - totalAllocatedSum));
-  if (unalloc > 0 && y + 6.5 <= pageH - 21) {
-    y += 1.5;
+  if (y + 7.2 > pageH - 21) {
+    doc.addPage('a5', 'landscape');
+    y = 14;
+  }
+  y += 1.5;
+  if (unalloc > 0) {
     doc.setFillColor(255, 251, 235);
     doc.setDrawColor(253, 230, 138);
     doc.roundedRect(margin, y, contentW, 5.6, 1, 1, 'FD');
@@ -1041,6 +1094,15 @@ export function generateReceiptPdfFile(params: {
     doc.setTextColor(146, 64, 14);
     doc.text('Unallocated Advance Balance (to be adjusted against future bills):', margin + 2.5, y + 3.8);
     doc.text(fmtPdfINR(unalloc), pageW - margin - 2.5, y + 3.8, { align: 'right' });
+  } else {
+    doc.setFillColor(240, 253, 244);
+    doc.setDrawColor(187, 247, 208);
+    doc.roundedRect(margin, y, contentW, 5.4, 1, 1, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.0);
+    doc.setTextColor(22, 101, 52);
+    doc.text('Unallocated Advance Balance:', margin + 2.5, y + 3.6);
+    doc.text(fmtPdfINR(0), pageW - margin - 2.5, y + 3.6, { align: 'right' });
   }
 
   // A5 Footer inside bottom edge with Honorary Treasurer authorization

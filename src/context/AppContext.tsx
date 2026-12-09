@@ -42,6 +42,7 @@ import { Language, translations } from '../utils/i18n';
 import { authRequest, BackendRequestError } from '../utils/authClient';
 import { normalizeAuthRole } from '../utils/authValidation';
 import { computeInvoiceOutstandingBills, roundMoney, toInvoiceAmount } from '../utils/invoiceOutstanding';
+import { normalizeModuleRows } from '../utils/moduleRowNormalizer';
 import { permissionGranted, moduleForTab, actionForTab, type PermissionAction, type RolePermissionRecord } from '../utils/permissions';
 import {
   buildScopeKey,
@@ -72,7 +73,20 @@ export interface SocietySettings {
   societyName: string;
   societyAddress: string;
   societyRegistrationNo: string;
+  societyPhone?: string;
+  societyEmail?: string;
+  societyLogo?: string;
 }
+
+const buildSocietySettings = (rawSoc: any = {}, fallback: Partial<SocietySettings> = {}): SocietySettings => ({
+  societyCode: String(rawSoc?.societyCode ?? fallback.societyCode ?? '').trim(),
+  societyName: String(rawSoc?.societyName ?? fallback.societyName ?? '').trim(),
+  societyAddress: String(rawSoc?.societyAddress ?? fallback.societyAddress ?? '').trim(),
+  societyRegistrationNo: String(rawSoc?.societyRegistrationNo ?? fallback.societyRegistrationNo ?? '').trim(),
+  societyPhone: String(rawSoc?.societyPhone ?? fallback.societyPhone ?? '').trim(),
+  societyEmail: String(rawSoc?.societyEmail ?? fallback.societyEmail ?? '').trim(),
+  societyLogo: String(rawSoc?.societyLogo ?? fallback.societyLogo ?? '').trim(),
+});
 
 export interface DatabaseSyncProgress {
   active: boolean;
@@ -105,82 +119,7 @@ export interface ModulePeriodPageResult<T = any> {
   };
 }
 
-// Canonicalize the real-world sheet headers without changing the source sheets.
-// Handles punctuation, spaces, slash, hyphen and common spelling variants.
-const keyOfHeader = (header: string) => String(header || '').trim()
-  .replace(/[.\/()-]/g, ' ')
-  .replace(/\s+/g, '_')
-  .replace(/_+/g, '_')
-  .replace(/^_|_$/g, '');
-
-const normalizeModuleRows = (rows: any[]) => (Array.isArray(rows) ? rows : []).map((row) => {
-  const out: Record<string, any> = {};
-  Object.keys(row || {}).forEach((key) => {
-    let normalized = keyOfHeader(key);
-    const rawHeader = String(key).trim().toLowerCase().replace(/\s+/g, '_');
-    if (/^super_built[- _]up(_area)?$/.test(rawHeader)) normalized = 'Super_Built_up_Area';
-    if (/^calc(?:ulation)?[- _]?method$/i.test(rawHeader)) normalized = 'Calculation_Method';
-    if (/^property[_ ]?id$/i.test(rawHeader)) normalized = 'PropertyID';
-    if (/^ownership[_ ]?id$/i.test(rawHeader)) normalized = 'Ownership_ID';
-    if (/^owner[_ ]?id$/i.test(rawHeader)) normalized = 'OwnerID';
-    const aliases: Record<string, string> = {
-      Flat_No: 'Flat_No', Flat_No_: 'Flat_No', Floor_No: 'Floor_No',
-      Block_Tower: 'Block_Tower', Property_Type: 'Property_Type',
-      Cover_Area: 'Carpet_Area', Cover: 'Carpet_Area', Carpet_Area: 'Carpet_Area', Carpet: 'Carpet_Area',
-      Coridoor_Area: 'Allocated_Common_Area', Corridor_Area: 'Allocated_Common_Area', Corridor: 'Allocated_Common_Area',
-      Allocated_Common_Area: 'Allocated_Common_Area', Allocated_Common: 'Allocated_Common_Area',
-      Common_Area: 'Allocated_Common_Area', Common: 'Allocated_Common_Area',
-      Super_Buildup_Area: 'Structural_Area', Super_Builtup_Area: 'Structural_Area',
-      Structural_Area: 'Structural_Area', Structural: 'Structural_Area', Built_up_Area: 'Structural_Area',
-      Total_Area: 'Super_Built_up_Area', Super_Built_up_Area: 'Super_Built_up_Area', Super_Built_up: 'Super_Built_up_Area',
-      Occupancy_Status: 'Occupancy_Status', Property_Status: 'Property_Status',
-      Owner_Name: 'Owner_Name', Email_ID: 'Email_ID', Mobile_No: 'Mobile_No',
-      Invoice_ID: 'InvoiceID', Invoice_No: 'Invoice_Number', InvoiceNo: 'Invoice_Number', Bill_No: 'Invoice_Number',
-      Property_ID: 'PropertyID', Owner_ID: 'OwnerID', Rate_ID: 'RateID',
-      OwnershipID: 'Ownership_ID', TransactionID: 'Transaction_ID', Txn_ID: 'Transaction_ID', Receipt_Transaction_ID: 'Transaction_ID',
-      Receipt_No: 'Receipt_Number', ReceiptNo: 'Receipt_Number',
-      Date_of_Received: 'Date_Of_Received', Date_Of_Receipt: 'Date_Of_Received', Receipt_Date: 'Date_Of_Received', Received_Date: 'Date_Of_Received',
-      Amount_Received: 'Received_Amount', Receipt_Amount: 'Received_Amount', Receipt_Mode: 'Received_Mode',
-      UTR_Ref: 'Received_Reference', Reference_No: 'Received_Reference',
-      Unallocated_Amt: 'Unallocated_Amount', Advance_Balance: 'Unallocated_Amount',
-      AllocationID: 'Allocation_ID', Alloc_ID: 'Allocation_ID',
-      Invoice_Amt: 'Invoice_Amount', Bill_Amount: 'Invoice_Amount',
-      Allocated_Amt: 'Allocated_Amount', Allocation_Amount: 'Allocated_Amount', Allocation_Amt: 'Allocated_Amount',
-      AllocationDate: 'Allocation_Date', Allocated_Date: 'Allocation_Date',
-      OS_Before: 'Outstanding_Before', O_S_Before: 'Outstanding_Before',
-      OS_After: 'Outstanding_After', O_S_After: 'Outstanding_After',
-      Prev_Paid: 'Previously_Paid',
-      Net_Charge: 'Net_Charge_Amount', Net_Amount: 'Net_Charge_Amount',
-      Rate_Status: 'Status',
-      Rate_Sq_Ft_Unit: 'Rate_Per_SqFt_Unit', Rate_Per_Sq_Ft_Unit: 'Rate_Per_SqFt_Unit',
-      Rate_Per_SqFt: 'Rate_Per_SqFt_Unit', Rate_Per_Unit: 'Rate_Per_SqFt_Unit',
-      Rate_Unit: 'Rate_Per_SqFt_Unit', Rate: 'Rate_Per_SqFt_Unit',
-      AreaBasis: 'Area_Basis', Calc_Method: 'Calculation_Method',
-      Electricity_Meter_Reading: 'Electricity_Meter_Reading',
-      Electricity_Meter_Reading_Date: 'Electricity_Meter_Reading_Date',
-    };
-    normalized = aliases[normalized] || normalized;
-    let value = row[key];
-    if (typeof value === 'string') {
-      const trimmed = value.trim();
-      if (trimmed !== '' && /^-?\d+(\.\d+)?$/.test(trimmed)) {
-        value = Number(trimmed);
-      } else if (trimmed !== '' && /^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(trimmed)) {
-        value = Number(trimmed.replace(/,/g, ''));
-      }
-    }
-    if (out[normalized] === undefined || out[normalized] === '') {
-      out[normalized] = value;
-    }
-  });
-  if (out.Area_Basis !== undefined && String(out.Area_Basis).trim() !== '') {
-    out.Area_Basis = normalizeAreaBasis(out.Area_Basis);
-  }
-  if (out.Calculation_Method !== undefined && out.Calculation_Method !== null) {
-    out.Calculation_Method = String(out.Calculation_Method).trim();
-  }
-  return out;
-});
+// Row normalization lives in ../utils/moduleRowNormalizer so string IDs and flat numbers are never coerced to numbers.
 
 interface AppContextType {
   language: Language;
@@ -438,7 +377,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     } catch {}
   };
   const [users, setUsers] = useState<UserMaster[]>([]);
-  const [currentUser, setCurrentUser] = useState<UserMaster>(() => { try { const s = initialSession; const u = s.user || {}; return { UserID:u.userId || '', Full_Name:u.fullName || '', Email_ID:u.email || '', Mobile_No:u.mobile || '', Role:normalizeAuthRole(u.role) || 'Resident', PropertyID:u.propertyId || null, Ownership_ID:u.ownershipId || null, Account_Status:(u.accountStatus as UserMaster['Account_Status']) || 'Active', Last_Login:new Date().toISOString(), Created_By:'', Created_At:'' }; } catch { return { UserID:'', Full_Name:'', Email_ID:'', Mobile_No:'', Role:'Resident', PropertyID:null, Ownership_ID:null, Account_Status:'Active', Last_Login:'', Created_By:'', Created_At:'' }; } });
+  const [currentUser, setCurrentUser] = useState<UserMaster>(() => { try { const s = initialSession; const u = s.user || {}; return { UserID:u.userId || '', Full_Name:u.fullName || '', Email_ID:u.email || '', Mobile_No:u.mobile || '', Role:normalizeAuthRole(u.role) || 'Resident', PropertyID:u.propertyId || null, Ownership_ID:u.ownershipId || null, OwnerID:u.ownerId || null, Account_Status:(u.accountStatus as UserMaster['Account_Status']) || 'Active', Last_Login:new Date().toISOString(), Created_By:'', Created_At:'' }; } catch { return { UserID:'', Full_Name:'', Email_ID:'', Mobile_No:'', Role:'Resident', PropertyID:null, Ownership_ID:null, OwnerID:null, Account_Status:'Active', Last_Login:'', Created_By:'', Created_At:'' }; } });
   const [activeRole, setActiveRole] = useState<UserRole>(initialRole);
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const actualRole: UserRole = currentUser.Role || 'Resident';
@@ -501,14 +440,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       const summaryCacheKey = s.societyCode && s.user?.userId ? `abasSathiDashboardSummary:${s.societyCode}:${s.user.userId}` : '';
       const cachedSummary = summaryCacheKey ? JSON.parse(sessionStorage.getItem(summaryCacheKey) || 'null') : null;
       const soc = cachedSummary?.society || {};
-      return {
-        societyCode: String(soc.societyCode || s.societyCode || '').trim(),
-        societyName: String(soc.societyName || s.societyName || '').trim(),
-        societyAddress: String(soc.societyAddress || s.societyAddress || '').trim(),
-        societyRegistrationNo: String(soc.societyRegistrationNo || s.societyRegistrationNo || '').trim(),
-      };
+      return buildSocietySettings(soc, s);
     } catch {
-      return { societyCode: '', societyName: '', societyAddress: '', societyRegistrationNo: '' };
+      return { societyCode: '', societyName: '', societyAddress: '', societyRegistrationNo: '', societyPhone: '', societyEmail: '', societyLogo: '' };
     }
   });
   const [refreshNonce, setRefreshNonce] = useState(0);
@@ -592,6 +526,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         latest.societyName = next.societyName;
         latest.societyAddress = next.societyAddress;
         latest.societyRegistrationNo = next.societyRegistrationNo;
+        if (next.societyPhone !== undefined) latest.societyPhone = next.societyPhone;
+        if (next.societyEmail !== undefined) latest.societyEmail = next.societyEmail;
+        if (next.societyLogo !== undefined) latest.societyLogo = next.societyLogo;
         localStorage.setItem('abasSathiSession', JSON.stringify(latest));
       }
     } catch {}
@@ -602,15 +539,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       societyName: String(patch.societyName ?? societySettings.societyName ?? '').trim(),
       societyAddress: String(patch.societyAddress ?? societySettings.societyAddress ?? '').trim(),
       societyRegistrationNo: String(patch.societyRegistrationNo ?? societySettings.societyRegistrationNo ?? '').trim(),
+      ...(patch.societyPhone !== undefined ? { societyPhone: String(patch.societyPhone).trim() } : {}),
+      ...(patch.societyEmail !== undefined ? { societyEmail: String(patch.societyEmail).trim() } : {}),
+      ...(patch.societyLogo !== undefined ? { societyLogo: String(patch.societyLogo).trim() } : {}),
     };
     const result: any = await apiCall('updateSocietySettings', payload);
     const serverSoc = result?.society || {};
-    const next: SocietySettings = {
-      societyCode: String(serverSoc.societyCode || societySettings.societyCode || '').trim(),
-      societyName: String(serverSoc.societyName ?? payload.societyName).trim(),
-      societyAddress: String(serverSoc.societyAddress ?? payload.societyAddress).trim(),
-      societyRegistrationNo: String(serverSoc.societyRegistrationNo ?? payload.societyRegistrationNo).trim(),
-    };
+    const next = buildSocietySettings(serverSoc, {
+      ...societySettings,
+      ...payload,
+    });
     setSocietySettings(next);
     syncSocietyToSession(next);
     return next;
@@ -1012,19 +950,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
           financialYears: 'Financial Year Management', accountHeads: 'Account Heads', auditLogs: 'Audit Log',
         };
         const residentPermAliases: Record<string, string[]> = {
-          properties: ['Properties & Residents', 'My Flat', 'Payment History', 'My Bills', 'Pay Now', 'Resident Portal'],
-          owners: ['Owner Management', 'My Flat', 'Payment History', 'My Bills', 'Resident Portal'],
-          ownershipHistory: ['Ownership History', 'My Flat', 'Payment History', 'My Bills', 'Resident Portal'],
+          properties: ['Properties & Residents', 'My Flat', 'Payment History', 'Fund Inflow', 'My Bills', 'Pay Now', 'Resident Portal'],
+          owners: ['Owner Management', 'My Flat', 'Payment History', 'Fund Inflow', 'My Bills', 'Resident Portal'],
+          ownershipHistory: ['Ownership History', 'My Flat', 'Payment History', 'Fund Inflow', 'My Bills', 'Resident Portal'],
           tenants: ['Tenant Management', 'My Flat', 'Resident Portal'],
           propertyUtilityDetails: ['Properties & Residents', 'My Flat', 'Resident Portal'],
-          invoices: ['Maintenance & Invoices', 'My Bills', 'Pay Now', 'Payment History', 'Resident Portal'],
+          invoices: ['Maintenance & Invoices', 'My Bills', 'Pay Now', 'Payment History', 'Fund Inflow', 'Resident Portal'],
           receipts: ['Payments', 'Fund Inflow', 'Payment History', 'Pay Now', 'My Bills', 'Resident Portal'],
-          billWiseDetails: ['Bill Wise Details', 'Payments', 'My Bills', 'Payment History', 'Pay Now', 'Resident Portal'],
+          billWiseDetails: ['Bill Wise Details', 'Payments', 'Fund Inflow', 'My Bills', 'Payment History', 'Pay Now', 'Resident Portal'],
           activityRequests: ['Activity Requests', 'Resident Portal'],
           notices: ['Notices', 'Notices & Gallery', 'Resident Portal'],
           gallery: ['Gallery', 'Notices & Gallery', 'Resident Portal'],
           galleryPhotos: ['Gallery', 'Notices & Gallery', 'Resident Portal'],
-          financialYears: ['Financial Year Management', 'My Bills', 'Payment History', 'Maintenance & Invoices', 'Resident Portal'],
+          financialYears: ['Financial Year Management', 'My Bills', 'Payment History', 'Fund Inflow', 'Maintenance & Invoices', 'Resident Portal'],
         };
         const reportCalculationKeys = new Set([
           'invoices',
@@ -1291,12 +1229,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
               if (cachedSummary && Date.now() - Number(cachedSummary.at || 0) < 60000) {
                 hasFreshSummary = true;
                 if (cachedSummary.society && !cancelled) {
-                  const nextSoc: SocietySettings = {
-                    societyCode: String(cachedSummary.society.societyCode || session.societyCode || '').trim(),
-                    societyName: String(cachedSummary.society.societyName || session.societyName || '').trim(),
-                    societyAddress: String(cachedSummary.society.societyAddress || session.societyAddress || '').trim(),
-                    societyRegistrationNo: String(cachedSummary.society.societyRegistrationNo || session.societyRegistrationNo || '').trim(),
-                  };
+                  const nextSoc = buildSocietySettings(cachedSummary.society, session);
                   setSocietySettings(nextSoc);
                 }
               }
@@ -1331,6 +1264,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
                     snapshotUpdates[key] = normalized;
                     applyModuleRows(key, normalized);
                   });
+                  if (result.society && !cancelled) {
+                    const nextSoc = buildSocietySettings(result.society, session);
+                    setSocietySettings(nextSoc);
+                    syncSocietyToSession(nextSoc);
+                  }
                   writeScopedSnapshotModules(scopeKey, snapshotUpdates, now);
                   dashLoadedOk = true;
                   advanceHonestSyncStep('loading');
@@ -1410,12 +1348,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
               .then((result) => {
                 try { sessionStorage.setItem(summaryCacheKey, JSON.stringify({ at: Date.now(), summary: result.summary || {}, society: result.society || {} })); } catch {}
                 if (result.society && !cancelled) {
-                  const nextSoc: SocietySettings = {
-                    societyCode: String(result.society.societyCode || session.societyCode || '').trim(),
-                    societyName: String(result.society.societyName || session.societyName || '').trim(),
-                    societyAddress: String(result.society.societyAddress || session.societyAddress || '').trim(),
-                    societyRegistrationNo: String(result.society.societyRegistrationNo || session.societyRegistrationNo || '').trim(),
-                  };
+                  const nextSoc = buildSocietySettings(result.society, session);
                   setSocietySettings(nextSoc);
                   syncSocietyToSession(nextSoc);
                 }
@@ -1829,15 +1762,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     const nextUid = String(sessionUser.userId || '').trim();
     const incomingPid = String(sessionUser.propertyId || '').trim();
     const incomingOid = String(sessionUser.ownershipId || '').trim();
+    const incomingOwnerId = String((sessionUser as any).ownerId || '').trim();
     const nextStatus = (String(sessionUser.accountStatus || 'Active').trim() || 'Active') as UserMaster['Account_Status'];
     const nextRole = normalizeAuthRole(sessionUser.role) || currentUser.Role;
     setCurrentUser((prev) => {
       const nextPid = incomingPid || (allowClear ? null : prev.PropertyID || null);
       const nextOid = incomingOid || (allowClear ? null : prev.Ownership_ID || null);
+      const nextOwnerId = incomingOwnerId || (allowClear ? null : prev.OwnerID || null);
       if (
         prev.UserID === nextUid &&
         (prev.PropertyID || null) === nextPid &&
         (prev.Ownership_ID || null) === nextOid &&
+        (prev.OwnerID || null) === nextOwnerId &&
         prev.Account_Status === nextStatus &&
         prev.Role === nextRole &&
         prev.Full_Name === String(sessionUser.fullName || prev.Full_Name)
@@ -1853,6 +1789,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         Role: nextRole,
         PropertyID: nextPid,
         Ownership_ID: nextOid,
+        OwnerID: nextOwnerId,
         Account_Status: nextStatus,
       };
     });
@@ -1864,6 +1801,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     sessionUser?.role,
     sessionUser?.propertyId,
     sessionUser?.ownershipId,
+    (sessionUser as any)?.ownerId,
     sessionUser?.accountStatus,
   ]);
 
@@ -2259,9 +2197,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       bankAccount: params.bankAccount, remarks: params.remarks || (params.invoiceIds.length ? `Submitted against invoices: ${params.invoiceIds.join(', ')}` : 'Society payment recorded'),
       fileReference: params.proofFileName || '', invoiceIds: params.invoiceIds,
     });
-    const receipt = result.data?.receipt as FundInflowRegister | undefined;
-    if (!receipt) throw new Error('The server did not return the payment receipt. Check the payment register before retrying.');
+    const rawReceipt = result.data?.receipt as FundInflowRegister | undefined;
+    if (!rawReceipt) throw new Error('The server did not return the payment receipt. Check the payment register before retrying.');
+    const receipt = (normalizeModuleRows([rawReceipt])[0] || rawReceipt) as FundInflowRegister;
     setReceipts(prev => [receipt, ...prev.filter(x => x.Transaction_ID !== receipt.Transaction_ID)]);
+    void refreshActiveData().catch(() => {});
     return receipt;
   };
 
@@ -2338,6 +2278,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     }
     setBankAccounts(prev => prev.map(b => b.BankAccount_ID === receipt.Bank_Account ? { ...b, Current_Balance: roundMoney(toInvoiceAmount(b.Current_Balance) + toInvoiceAmount(receipt.Received_Amount)) } : b));
     void allocated;
+    void refreshActiveData().catch(() => {});
     return confirmedReceipt;
   };
 

@@ -32,6 +32,7 @@ export const ResidentDashboard: React.FC = () => {
     currentUser,
     residentProperty,
     residentOwnershipId,
+    isAdminResidentPreview,
     ownerships,
     owners,
     tenants,
@@ -43,6 +44,7 @@ export const ResidentDashboard: React.FC = () => {
     notices,
     gallery,
     galleryPhotos,
+    societySettings,
     getPrivateFile,
     refreshActiveData,
     isRefreshingData,
@@ -57,12 +59,28 @@ export const ResidentDashboard: React.FC = () => {
   } = useApp();
 
   const effectiveOwnershipId = residentOwnershipId ?? currentUser.Ownership_ID;
+  const effectiveOwnerIds = useMemo(() => {
+    const pidUpper = String(residentProperty?.PropertyID || '').trim().toUpperCase();
+    const oidUpper = String(effectiveOwnershipId || '').trim().toUpperCase();
+    const matchingOwnerships = (ownerships || []).filter((o) => {
+      if (pidUpper && String(o.PropertyID || '').trim().toUpperCase() !== pidUpper) return false;
+      if (oidUpper && String(o.Ownership_ID || '').trim().toUpperCase() !== oidUpper) return false;
+      if (!oidUpper && !['current', 'active'].includes(String(o.Ownership_Status || '').trim().toLowerCase())) return false;
+      return true;
+    });
+    const ids = matchingOwnerships.map((o) => String(o.OwnerID || '').trim()).filter(Boolean);
+    if (!isAdminResidentPreview && currentUser.OwnerID) {
+      ids.push(String(currentUser.OwnerID).trim());
+    }
+    return Array.from(new Set(ids));
+  }, [ownerships, residentProperty?.PropertyID, effectiveOwnershipId, isAdminResidentPreview, currentUser.OwnerID]);
 
   const summary = useMemo(
     () =>
       summarizeResidentPortalData({
         property: residentProperty,
         ownershipId: effectiveOwnershipId,
+        ownerIds: effectiveOwnerIds,
         userId: currentUser.UserID,
         invoices,
         receipts,
@@ -79,6 +97,7 @@ export const ResidentDashboard: React.FC = () => {
     [
       residentProperty,
       effectiveOwnershipId,
+      effectiveOwnerIds,
       currentUser.UserID,
       invoices,
       receipts,
@@ -223,19 +242,6 @@ export const ResidentDashboard: React.FC = () => {
             <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#C97958] text-white">
               {tx(language, 'Resident Portal', 'বাসিন্দা কর্নার')}
             </span>
-            {myProperty ? (
-              <span className="text-xs text-white/90 font-medium">
-                {tx(language, 'Flat', 'ফ্ল্যাট')} {myProperty.Flat_No} ({myProperty.Block_Tower || tx(language, 'Main Block', 'মূল ব্লক')})
-              </span>
-            ) : (
-              <span className="text-xs text-amber-200 font-medium">
-                {dataLoadError
-                  ? tx(language, 'Action Required', 'পদক্ষেপ প্রয়োজন')
-                  : isDashboardLoading
-                    ? tx(language, 'Loading flat…', 'ফ্ল্যাটের তথ্য লোড হচ্ছে…')
-                    : tx(language, 'Flat linkage pending', 'ফ্ল্যাট সংযোগ বাকি')}
-              </span>
-            )}
             <button
               type="button"
               onClick={() => void refreshActiveData()}
@@ -249,10 +255,31 @@ export const ResidentDashboard: React.FC = () => {
           <h1 className="mt-2 text-2xl font-bold tracking-tight">
             {tx(language, 'Welcome,', 'স্বাগতম,')} {currentUser.Full_Name || summary.currentOwner?.Owner_Name || t.roleResident}
           </h1>
-          <p className="text-xs text-white/80">
-            {t.apartmentName}
-            {myProperty ? ` • ${myProperty.Block_Tower || tx(language, 'Block', 'ব্লক')}, ${tx(language, 'Floor', 'তলা')} ${myProperty.Floor_No ?? '—'}` : ''}
-            {summary.currentOwnership?.Ownership_ID ? ` • ${tx(language, 'Ownership', 'মালিকানা')}: ${summary.currentOwnership.Ownership_ID}` : ''}
+          <p className="text-xs text-white/80 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+            {societySettings.societyName?.trim() && (
+              <span>{societySettings.societyName.trim()}</span>
+            )}
+            {myProperty ? (
+              <>
+                {societySettings.societyName?.trim() && <span aria-hidden="true">•</span>}
+                <span>{tx(language, 'Floor', 'তলা')} {myProperty.Floor_No ?? '—'}</span>
+                <span aria-hidden="true">•</span>
+                <span className="text-white/90 font-medium">
+                  {tx(language, 'Flat', 'ফ্ল্যাট')} {myProperty.Flat_No}
+                </span>
+              </>
+            ) : (
+              <>
+                {societySettings.societyName?.trim() && <span aria-hidden="true">•</span>}
+                <span className="text-amber-200 font-medium">
+                  {dataLoadError
+                    ? tx(language, 'Action Required', 'পদক্ষেপ প্রয়োজন')
+                    : isDashboardLoading
+                      ? tx(language, 'Loading flat…', 'ফ্ল্যাটের তথ্য লোড হচ্ছে…')
+                      : tx(language, 'Flat linkage pending', 'ফ্ল্যাট সংযোগ বাকি')}
+                </span>
+              </>
+            )}
           </p>
         </div>
 
@@ -606,7 +633,23 @@ export const ResidentDashboard: React.FC = () => {
                   >
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-bold text-[#29352D]">{entry.receiptNumber || entry.transactionId}</span>
+                        {entry.isConfirmed && entry.receiptNumber ? (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewReceipt(rec)}
+                            className="font-bold text-[#536B4D] hover:underline cursor-pointer text-left"
+                          >
+                            {entry.receiptNumber}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('resident_history')}
+                            className="font-bold text-[#29352D] hover:underline cursor-pointer text-left"
+                          >
+                            {entry.receiptNumber || entry.transactionId}
+                          </button>
+                        )}
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
                             entry.isConfirmed

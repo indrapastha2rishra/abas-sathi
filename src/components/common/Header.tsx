@@ -6,14 +6,12 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import type { UserRole } from '../../types/database';
-import { performSignOut } from '../../utils/authClient';
 import { tx, translateRole } from '../../utils/i18n';
 import { ADMIN_PREVIEW_ROLES } from '../../utils/rolePreviewHelpers';
 import {
   Menu,
   Languages,
   Bell,
-  LogOut,
   UserRound,
   Home,
   Shield,
@@ -50,7 +48,6 @@ export const Header: React.FC<Props> = ({ onToggleSidebar }) => {
     name: societySettings.societyName || '',
     address: societySettings.societyAddress || '',
   };
-  const signOut = performSignOut;
 
   const pendingRequestsCount = activityRequests.filter((r) => r.Request_Status === 'Pending').length;
   const pendingReceiptsCount = receipts.filter((r) => r.Receipt_Status === 'Pending Verification').length;
@@ -95,16 +92,16 @@ export const Header: React.FC<Props> = ({ onToggleSidebar }) => {
                 <polyline points="9 22 9 12 15 12 15 22" />
               </svg>
             </div>
-            <div>
-              <div className="flex items-baseline gap-1.5">
-                <span className="text-lg font-bold tracking-tight text-[#29352D]">
+            <div className="leading-tight">
+              <div className="flex flex-col leading-tight">
+                <span className="text-lg font-bold tracking-tight text-[#29352D] leading-tight">
                   {language === 'bn' ? t.appNameBengali : t.appName}
                 </span>
-                <span className="text-xs font-semibold text-[#536B4D] hidden sm:inline">
+                <span className="text-xs font-semibold text-[#536B4D] leading-tight hidden sm:block">
                   {language === 'bn' ? `(${t.appName})` : `(${t.appNameBengali})`}
                 </span>
               </div>
-              <p className="text-[10px] md:text-xs font-medium text-[#C97958] hidden xs:block">
+              <p className="text-[10px] md:text-xs font-medium text-[#C97958] leading-tight hidden xs:block">
                 {t.tagline}
               </p>
             </div>
@@ -200,14 +197,6 @@ export const Header: React.FC<Props> = ({ onToggleSidebar }) => {
               )}
             </button>
           </div>
-          <button
-            onClick={signOut}
-            className="ml-2 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-            title={t.headerSignOut}
-          >
-            <LogOut size={15}/>
-            <span className="hidden sm:inline">{t.headerSignOut}</span>
-          </button>
         </div>
       </header>
 

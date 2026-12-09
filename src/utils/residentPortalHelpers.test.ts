@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildResidentOwnershipDraft,
   buildResidentStatementLedger,
+  classifyResidentPaymentHistoryIssue,
   filterResidentNotices,
   filterResidentScopedRecords,
   isResidentVisibleGallery,
@@ -12,6 +13,7 @@ import {
   toResidentStatementCsv,
   validateAndNormalizeResidentOwnershipUpdate,
 } from './residentPortalHelpers';
+import { normalizeModuleRows } from './moduleRowNormalizer';
 
 test('filterResidentScopedRecords strictly isolates by PropertyID and Ownership_ID', () => {
   const rows = [
@@ -190,3 +192,168 @@ test('buildResidentOwnershipDraft and validateAndNormalizeResidentOwnershipUpdat
     assert.equal(valid.payload.JL_No, '21');
   }
 });
+
+test('summarizeResidentPortalData includes legacy blank-Ownership_ID receipts for verified ownerIds while blocking previous owners', () => {
+  const summary = summarizeResidentPortalData({
+    property: { PropertyID: 'P-101', Flat_No: '101', Block_Tower: 'A', Floor_No: 1 } as any,
+    ownershipId: 'OWN-CUR',
+    ownerIds: ['OW-CUR'],
+    userId: 'U-CUR',
+    invoices: [],
+    receipts: [
+      { Transaction_ID: 'T-CUR', Receipt_Number: 'RCT-1', PropertyID: 'P-101', Ownership_ID: 'OWN-CUR', OwnerID: 'OW-CUR', Date_Of_Received: '2026-05-01', Received_Amount: 2000, Unallocated_Amount: 2000, Receipt_Status: 'Confirmed' },
+      { Transaction_ID: 'T-LEGACY-VALID', Receipt_Number: 'RCT-2', PropertyID: 'P-101', Ownership_ID: '', OwnerID: 'OW-CUR', Date_Of_Received: '2026-04-01', Received_Amount: 1000, Unallocated_Amount: 1000, Receipt_Status: 'Confirmed' },
+      { Transaction_ID: 'T-PREV-OWNER', Receipt_Number: 'RCT-OLD', PropertyID: 'P-101', Ownership_ID: '', OwnerID: 'OW-OLD', Date_Of_Received: '2024-01-01', Received_Amount: 9000, Unallocated_Amount: 0, Receipt_Status: 'Confirmed' },
+    ] as any,
+    billAllocations: [],
+    activityRequests: [],
+    ownerships: [{ Ownership_ID: 'OWN-CUR', PropertyID: 'P-101', OwnerID: 'OW-CUR', Ownership_Status: 'Current' }] as any,
+    owners: [{ OwnerID: 'OW-CUR', Owner_Name: 'Current Owner' }] as any,
+    tenants: [],
+    propertyUtilities: [],
+    notices: [],
+    gallery: [],
+    galleryPhotos: [],
+  });
+
+  assert.deepEqual(
+    summary.sortedReceipts.map((r) => r.Transaction_ID),
+    ['T-CUR', 'T-LEGACY-VALID']
+  );
+  assert.equal(summary.confirmedReceivedTotal, 3000);
+});
+
+test('normalizeModuleRows preserves string identifiers, leading-zero flat numbers, and long UTRs while coercing monetary fields', () => {
+  const normalized = normalizeModuleRows([
+    {
+      Transaction_ID: '000123',
+      Receipt_Number: '0045',
+      PropertyID: '0101',
+      Ownership_ID: '001',
+      OwnerID: '002',
+      'Flat No.': '0101',
+      'Owner Name': 'Rina Sen',
+      Received_Amount: '2,500.50',
+      Unallocated_Amount: '500.00',
+      Received_Reference: '987654321012345678',
+      Floor_No: '02',
+      Receipt_Status: 'Confirmed',
+    },
+  ]);
+
+  assert.equal(normalized.length, 1);
+  const r = normalized[0];
+  assert.strictEqual(r.Transaction_ID, '000123');
+  assert.strictEqual(r.Receipt_Number, '0045');
+  assert.strictEqual(r.PropertyID, '0101');
+  assert.strictEqual(r.Ownership_ID, '001');
+  assert.strictEqual(r.OwnerID, '002');
+  assert.strictEqual(r.Flat_No, '0101');
+  assert.strictEqual(r.Owner_Name, 'Rina Sen');
+  assert.strictEqual(r.Received_Reference, '987654321012345678');
+  assert.strictEqual(r.Received_Amount, 2500.5);
+  assert.strictEqual(r.Unallocated_Amount, 500);
+  assert.strictEqual(r.Floor_No, 2);
+
+  // Leading-zero PropertyID/Ownership_ID/OwnerID remain cleanly scoped on frontend
+  const scoped = filterResidentScopedRecords(normalized as any[], '0101', '001', {
+    ownerIds: ['002'],
+    allowBlankOwnershipIfOwnerMatches: true,
+  });
+  assert.equal(scoped.length, 1);
+});
+
+test('classifyResidentPaymentHistoryIssue differentiates all empty-state and error categories accurately', () => {
+  assert.equal(
+    classifyResidentPaymentHistoryIssue({
+      dataLoadError: 'Your PropertyID is not assigned.',
+      isResident: true,
+      scopedReceiptsCount: 0,
+      filteredEntriesCount: 0,
+    })?.kind,
+    'missing_property_id'
+  );
+  assert.equal(
+    classifyResidentPaymentHistoryIssue({
+      dataLoadError: 'Your Ownership_ID is not assigned.',
+      isResident: true,
+      scopedReceiptsCount: 0,
+      filteredEntriesCount: 0,
+    })?.kind,
+    'missing_ownership_id'
+  );
+  assert.equal(
+    classifyResidentPaymentHistoryIssue({
+      dataLoadError: 'Resident ownership mapping not found or inactive for your flat.',
+      isResident: true,
+      scopedReceiptsCount: 0,
+      filteredEntriesCount: 0,
+    })?.kind,
+    'no_active_ownership'
+  );
+  assert.equal(
+    classifyResidentPaymentHistoryIssue({
+      dataLoadError: 'Required column(s) missing in Fund Inflow Register: Transaction_ID',
+      isResident: true,
+      scopedReceiptsCount: 0,
+      filteredEntriesCount: 0,
+    })?.kind,
+    'missing_sheet_or_column'
+  );
+  assert.equal(
+    classifyResidentPaymentHistoryIssue({
+      dataLoadError: 'Permission denied.',
+      isResident: true,
+      scopedReceiptsCount: 0,
+      filteredEntriesCount: 0,
+    })?.kind,
+    'auth_failed'
+  );
+  assert.equal(
+    classifyResidentPaymentHistoryIssue({
+      dataLoadError: 'HTTP 503 Service Unavailable',
+      isResident: true,
+      scopedReceiptsCount: 0,
+      filteredEntriesCount: 0,
+    })?.kind,
+    'sheets_api_failed'
+  );
+  assert.equal(
+    classifyResidentPaymentHistoryIssue({
+      isResident: true,
+      isLoading: false,
+      propertyId: 'PROP-101',
+      ownershipId: 'OWN-101',
+      ownerships: [{ Ownership_ID: 'OWN-101', PropertyID: 'PROP-101', OwnerID: 'OWNR-1', Ownership_Status: 'Transferred' } as any],
+      scopedReceiptsCount: 0,
+      filteredEntriesCount: 0,
+    })?.kind,
+    'no_active_ownership'
+  );
+  assert.equal(
+    classifyResidentPaymentHistoryIssue({
+      isResident: true,
+      isLoading: false,
+      propertyId: 'PROP-101',
+      ownershipId: 'OWN-101',
+      ownerships: [{ Ownership_ID: 'OWN-101', PropertyID: 'PROP-101', OwnerID: 'OWNR-1', Ownership_Status: 'Current' } as any],
+      scopedReceiptsCount: 3,
+      filteredEntriesCount: 0,
+    })?.kind,
+    'filters_excluded'
+  );
+  assert.equal(
+    classifyResidentPaymentHistoryIssue({
+      isResident: true,
+      isLoading: false,
+      propertyId: 'PROP-101',
+      ownershipId: 'OWN-101',
+      ownerships: [{ Ownership_ID: 'OWN-101', PropertyID: 'PROP-101', OwnerID: 'OWNR-1', Ownership_Status: 'Current' } as any],
+      scopedReceiptsCount: 0,
+      filteredEntriesCount: 0,
+    })?.kind,
+    'no_records'
+  );
+});
+
+

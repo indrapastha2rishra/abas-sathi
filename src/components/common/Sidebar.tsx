@@ -110,6 +110,11 @@ export const Sidebar:React.FC<Props> = ({isOpen,onClose}) => {
           />
         </div>
         <div className="rounded-xl bg-[#F7F4EC] p-3 text-xs border border-[#E8E1D4] space-y-1"><p className="font-bold text-[#536B4D]">{tx(language,'Developer: Sanju Kr. Mallik','নির্মাতা: সঞ্জু কু. মল্লিক')}</p><p className="text-[11px] text-[#29352D]/70">{tx(language,'Version: 6.0.0','সংস্করণ: 6.0.0')}</p><p className="text-[10px] text-[#C97958] font-medium">{tx(language,'FY 2026-2027 (Active)','অর্থবছর 2026-2027 (সক্রিয়)')}</p>{activeRole!==actualRole&&<p className="text-[10px] font-semibold text-blue-700 flex items-center gap-1"><ShieldCheck size={12}/>{`${translateRole(activeRole, language)} ${tx(language,'Preview Mode','প্রিভিউ মোড')}`}</p>}</div>
+        <div className="pt-2 border-t border-[#E8E1D4] text-center">
+          <p className="text-[10px] font-medium text-[#29352D]/60 leading-relaxed">
+            Copyright © 2026 ABAS SATHI. All Rights Reserved.
+          </p>
+        </div>
       </div>
     </aside>
   </>;

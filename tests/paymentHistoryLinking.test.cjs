@@ -651,4 +651,125 @@ test('Resident blank Ownership_ID fallback allows matching PropertyID + verified
   assert.ok(staffAll.data.some((r) => r.Transaction_ID === 'TXN-102-OTHER'));
 });
 
+test('Resident getModuleData paginates > 200 receipts and billWiseDetails cleanly and refresh sees new recordConfirmedPayment immediately', () => {
+  const { callPost, resToken, admToken, societySs } = createHarness();
+  const recSh = societySs.getSheetByName('Fund Inflow Register');
+  const allocSh = societySs.getSheetByName('Bill Wise Details');
+
+  for (let i = 1; i <= 214; i++) {
+    const txn = `TXN-PAGE-${String(i).padStart(3, '0')}`;
+    const rct = `RCT-2026-${String(i + 10).padStart(4, '0')}`;
+    recSh.appendRow([
+      txn,
+      rct,
+      '2026-07-01',
+      'PROP-101',
+      'OSH-001',
+      'OWNR-1',
+      '101',
+      'Kartick Das',
+      100,
+      'UPI',
+      `UTR-${i}`,
+      'BA-1',
+      100,
+      'Paginated receipt',
+      '',
+      'USR-ADM1',
+      '2026-07-01',
+      'Confirmed',
+    ]);
+    allocSh.appendRow([
+      `ALC-PAGE-${String(i).padStart(3, '0')}`,
+      txn,
+      'INV-101-A',
+      'PROP-101',
+      'OSH-001',
+      'OWNR-1',
+      'INV-2026-0001',
+      2000,
+      0,
+      2000,
+      1,
+      1999,
+      '2026-07-01',
+      'Active',
+      'USR-ADM1',
+      '2026-07-01',
+    ]);
+  }
+  for (let i = 1; i <= 35; i++) {
+    recSh.appendRow([
+      `TXN-OTHER-PAGE-${i}`,
+      `RCT-OTHER-${i}`,
+      '2026-07-01',
+      'PROP-102',
+      'OSH-002',
+      'OWNR-2',
+      '102',
+      'Mintu Kar',
+      500,
+      'NEFT',
+      `NEFT-OTH-${i}`,
+      'BA-1',
+      0,
+      'Other flat paginated',
+      '',
+      'USR-ADM1',
+      '2026-07-01',
+      'Confirmed',
+    ]);
+  }
+
+  // Initial seed already has 1 eligible receipt for PROP-101 + 214 added = 215 total
+  const p1 = callPost({ action: 'getModuleData', token: resToken, module: 'receipts', page: 1, limit: 200, refresh: true });
+  assert.equal(p1.status, 'success');
+  assert.equal(p1.pagination.total, 215);
+  assert.equal(p1.pagination.totalPages, 2);
+  assert.equal(p1.data.length, 200);
+
+  const p2 = callPost({ action: 'getModuleData', token: resToken, module: 'receipts', page: 2, limit: 200 });
+  assert.equal(p2.status, 'success');
+  assert.equal(p2.pagination.total, 215);
+  assert.equal(p2.data.length, 15);
+  const combinedIds = new Set([...p1.data, ...p2.data].map((r) => r.Transaction_ID));
+  assert.equal(combinedIds.size, 215);
+  assert.ok([...p1.data, ...p2.data].every((r) => r.PropertyID === 'PROP-101'));
+
+  const allocP1 = callPost({ action: 'getModuleData', token: resToken, module: 'billWiseDetails', page: 1, limit: 200, refresh: true });
+  const allocP2 = callPost({ action: 'getModuleData', token: resToken, module: 'billWiseDetails', page: 2, limit: 200 });
+  assert.equal(allocP1.status, 'success');
+  assert.equal(allocP2.status, 'success');
+  assert.equal(allocP1.data.length, 200);
+  assert.equal(allocP2.data.length, 15);
+
+  // Warm Resident dashboard cache before Admin records a new confirmed payment
+  const warmDash = callPost({ action: 'getRoleDashboardData', token: resToken });
+  assert.equal(warmDash.status, 'success');
+  assert.equal(warmDash.data.receipts.length, 215);
+
+  const recNew = callPost({
+    action: 'recordConfirmedPayment',
+    token: admToken,
+    requestId: 'op-cache-inv-new-1',
+    propertyId: 'PROP-101',
+    ownershipId: 'OSH-001',
+    amount: 500,
+    mode: 'UPI',
+    reference: 'UPI-NEW-500',
+    bankAccountId: 'BA-1',
+    date: '2026-08-01',
+    allocations: [{ invoiceId: 'INV-101-B', amount: 500 }],
+  });
+  assert.equal(recNew.status, 'success', recNew.message);
+
+  // Resident immediately sees the new payment & allocation without stale cache hiding it
+  const dashAfter = callPost({ action: 'getRoleDashboardData', token: resToken });
+  assert.equal(dashAfter.status, 'success');
+  assert.equal(dashAfter.data.receipts.length, 216);
+  assert.ok(dashAfter.data.receipts.some((r) => r.Transaction_ID === recNew.data.transactionId));
+  assert.ok(dashAfter.data.billWiseDetails.some((a) => a.Transaction_ID === recNew.data.transactionId));
+});
+
+
 

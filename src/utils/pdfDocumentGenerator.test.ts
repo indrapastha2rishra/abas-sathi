@@ -603,5 +603,108 @@ test('generateReceiptPdfFile prints Transaction ID, Total Allocated Amount, hide
   );
 });
 
+test('generateReceiptPdfFile renders society contact details, Rs. 0.00 unallocated bar when fully allocated, zero-allocation advance text, and multi-page overflow', () => {
+  const fullyAllocated = generateReceiptPdfFile({
+    receipt: {
+      Transaction_ID: 'TXN-FULL',
+      Receipt_Number: 'RCT-2026-0777',
+      Date_Of_Received: '2026-11-25',
+      Flat_No: '401',
+      Owner_Name: 'Ramesh Sen',
+      Received_Amount: 2000,
+      Unallocated_Amount: 0,
+      Received_Mode: 'UPI',
+      Received_Reference: 'UPI-777',
+      Receipt_Status: 'Confirmed',
+    },
+    allocations: [
+      {
+        Allocation_ID: 'AL-F1',
+        Transaction_ID: 'TXN-FULL',
+        InvoiceID: 'INV-F1',
+        Invoice_Number: 'INV-2026-0777',
+        PropertyID: 'PROP-401',
+        Ownership_ID: 'OSH-401',
+        OwnerID: 'OWN-401',
+        Allocation_Date: '2026-11-25',
+        Invoice_Amount: 2000,
+        Previously_Paid: 0,
+        Outstanding_Before: 2000,
+        Allocated_Amount: 2000,
+        Outstanding_After: 0,
+        Remarks: '',
+        Created_By: 'USR-1',
+        Created_At: '2026-11-25',
+      },
+    ],
+    societyName: 'Greenwood Residency',
+    societyAddress: '12 Park Street, Kolkata',
+    societyPhone: '+91-9830000000',
+    societyEmail: 'office@greenwood.org',
+  });
+  const fullText = decodePdfText(fullyAllocated.bytes);
+  assert.ok(fullText.includes('Tel: +91-9830000000'));
+  assert.ok(fullText.includes('Email: office@greenwood.org'));
+  assert.ok(fullText.includes('Unallocated Advance Balance:'));
+  assert.ok(fullText.includes('Rs. 0.00'));
+  assert.equal(getPdfPageCount(fullyAllocated.bytes), 1);
+
+  const advanceOnly = generateReceiptPdfFile({
+    receipt: {
+      Transaction_ID: 'TXN-ADV0',
+      Receipt_Number: 'RCT-2026-0778',
+      Date_Of_Received: '2026-11-26',
+      Flat_No: '401',
+      Owner_Name: 'Ramesh Sen',
+      Received_Amount: 5000,
+      Unallocated_Amount: 5000,
+      Received_Mode: 'IMPS',
+      Receipt_Status: 'Confirmed',
+    },
+    allocations: [],
+    societyName: 'Greenwood Residency',
+  });
+  const advText = decodePdfText(advanceOnly.bytes);
+  assert.ok(advText.includes('No invoices allocated yet.'));
+  assert.ok(advText.includes('Rs. 5,000.00'));
+
+  const manyAllocations = Array.from({ length: 22 }, (_, i) => ({
+    Allocation_ID: `AL-M-${i + 1}`,
+    Transaction_ID: 'TXN-MULTI',
+    InvoiceID: `INV-M-${i + 1}`,
+    Invoice_Number: `INV-2026-${String(i + 1).padStart(4, '0')}`,
+    PropertyID: 'PROP-401',
+    Ownership_ID: 'OSH-401',
+    OwnerID: 'OWN-401',
+    Allocation_Date: '2026-11-27',
+    Invoice_Amount: 500,
+    Previously_Paid: 0,
+    Outstanding_Before: 500,
+    Allocated_Amount: 500,
+    Outstanding_After: 0,
+    Remarks: '',
+    Created_By: 'USR-1',
+    Created_At: '2026-11-27',
+  }));
+  const multiPage = generateReceiptPdfFile({
+    receipt: {
+      Transaction_ID: 'TXN-MULTI',
+      Receipt_Number: 'RCT-2026-0779',
+      Date_Of_Received: '2026-11-27',
+      Flat_No: '401',
+      Owner_Name: 'Ramesh Sen',
+      Received_Amount: 11000,
+      Unallocated_Amount: 0,
+      Received_Mode: 'NEFT',
+      Receipt_Status: 'Confirmed',
+    },
+    allocations: manyAllocations,
+    societyName: 'Greenwood Residency',
+  });
+  assert.ok(getPdfPageCount(multiPage.bytes) >= 2);
+  assert.ok(decodePdfText(multiPage.bytes).includes('INV-2026-0022'));
+});
+
+
 
 

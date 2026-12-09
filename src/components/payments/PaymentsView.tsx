@@ -52,6 +52,7 @@ import {
   toInvoiceAmount,
 } from '../../utils/invoiceOutstanding';
 import {
+  classifyResidentPaymentHistoryIssue,
   filterResidentScopedRecords,
   filterScopedAllocationsForInvoices,
   sortResidentInvoicesNewestFirst,
@@ -221,10 +222,15 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
   const [paymentModeFilter, setPaymentModeFilter] = useState('All');
   const [fromDateFilter, setFromDateFilter] = useState('');
   const [toDateFilter, setToDateFilter] = useState('');
-  const [selectedPaymentDetail, setSelectedPaymentDetail] = useState<LinkedPaymentHistoryEntry | null>(null);
+  const [selectedPaymentDetailKey, setSelectedPaymentDetailKey] = useState<string | null>(null);
   const [paymentDetailExtraInvoices, setPaymentDetailExtraInvoices] = useState<InvoiceRegister[]>([]);
 
   const canViewBankDetails = activeRole === 'Admin' || activeRole === 'Accountant';
+  const safeSocietyLogo = /^(https:\/\/|data:image\/(png|jpeg|jpg|webp|svg\+xml);base64,)/i.test(
+    String(societySettings.societyLogo || '').trim()
+  )
+    ? String(societySettings.societyLogo || '').trim()
+    : '';
 
   useEffect(() => {
     if (!isStaffReceiptRegister) return;
@@ -512,37 +518,6 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
   const [actionError, setActionError] = useState('');
   const [proofDownloadError, setProofDownloadError] = useState('');
 
-  useEffect(() => {
-    if (!selectedPaymentDetail) {
-      setPaymentDetailExtraInvoices([]);
-      return;
-    }
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSelectedPaymentDetail(null);
-    };
-    window.addEventListener('keydown', handleEsc);
-
-    if (canViewBankDetails && selectedPaymentDetail.receipt.Bank_Account && !(selectedPaymentDetail.receipt as any).Bank_Name && bankAccounts.length === 0) {
-      void ensureBankAccountsLoaded();
-    }
-
-    let cancelled = false;
-    if (selectedPaymentDetail.propertyId && selectedPaymentDetail.linkedAllocations.some((a) => !a.invoice)) {
-      fetchPropertyBillingHistory(selectedPaymentDetail.propertyId)
-        .then((res) => {
-          if (!cancelled) setPaymentDetailExtraInvoices(res.invoices || []);
-        })
-        .catch(() => {
-          if (!cancelled) setPaymentDetailExtraInvoices([]);
-        });
-    }
-
-    return () => {
-      cancelled = true;
-      window.removeEventListener('keydown', handleEsc);
-    };
-  }, [selectedPaymentDetail, canViewBankDetails, bankAccounts.length, ensureBankAccountsLoaded, fetchPropertyBillingHistory]);
-
   const detailMergedInvoices = useMemo(() => {
     if (paymentDetailExtraInvoices.length === 0) return invoices;
     const map = new Map<string, InvoiceRegister>();
@@ -580,6 +555,51 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
     owners,
     ownerships,
   ]);
+
+  const getPaymentDetailKey = (entry: LinkedPaymentHistoryEntry): string =>
+    entry.transactionId || entry.receiptNumber || '';
+
+  const setSelectedPaymentDetail = (entry: LinkedPaymentHistoryEntry | null) => {
+    setSelectedPaymentDetailKey(entry ? getPaymentDetailKey(entry) : null);
+  };
+
+  const selectedPaymentDetail = useMemo(() => {
+    if (!selectedPaymentDetailKey) return null;
+    return (
+      paymentHistoryLinkData.entries.find((e) => getPaymentDetailKey(e) === selectedPaymentDetailKey) || null
+    );
+  }, [selectedPaymentDetailKey, paymentHistoryLinkData.entries]);
+
+  useEffect(() => {
+    if (!selectedPaymentDetail) {
+      setPaymentDetailExtraInvoices([]);
+      return;
+    }
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedPaymentDetailKey(null);
+    };
+    window.addEventListener('keydown', handleEsc);
+
+    if (canViewBankDetails && selectedPaymentDetail.receipt.Bank_Account && !(selectedPaymentDetail.receipt as any).Bank_Name && bankAccounts.length === 0) {
+      void ensureBankAccountsLoaded();
+    }
+
+    let cancelled = false;
+    if (selectedPaymentDetail.propertyId && selectedPaymentDetail.linkedAllocations.some((a) => !a.invoice)) {
+      fetchPropertyBillingHistory(selectedPaymentDetail.propertyId)
+        .then((res) => {
+          if (!cancelled) setPaymentDetailExtraInvoices(res.invoices || []);
+        })
+        .catch(() => {
+          if (!cancelled) setPaymentDetailExtraInvoices([]);
+        });
+    }
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [selectedPaymentDetail, canViewBankDetails, bankAccounts.length, ensureBankAccountsLoaded, fetchPropertyBillingHistory]);
 
   const residentFyOptForHistory = useMemo(
     () =>
@@ -634,6 +654,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
             }
           : { role: activeRole },
       preFilterReceiptsCount: isStaffReceiptRegister ? registerReceipts.length : residentScopedReceipts.length,
+      scopedBillWiseDetailsCount: residentScopedAllocations.length,
       postFilterEntriesCount: filteredPaymentHistoryEntries.length,
       linkedReceiptsCount: paymentHistoryLinkData.entries.filter((e) => e.linkedAllocations.length > 0).length,
       unmatchedAllocationsCount: paymentHistoryLinkData.diagnostics.unmatchedAllocationsCount,
@@ -655,6 +676,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
     receipts.length,
     billAllocations.length,
     residentScopedReceipts.length,
+    residentScopedAllocations.length,
     filteredPaymentHistoryEntries.length,
     paymentHistoryLinkData.entries,
     paymentHistoryLinkData.diagnostics.unmatchedAllocationsCount,
@@ -676,14 +698,34 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
     isDashboardLoading,
   ]);
 
-  const handleDirectDownloadReceipt = (entry: LinkedPaymentHistoryEntry) => {
+  const handleDirectDownloadReceipt = async (entry: LinkedPaymentHistoryEntry) => {
     if (!entry.isConfirmed || !entry.receiptNumber) return;
     setActionError('');
     try {
+      let invoicesForPdf = detailMergedInvoices;
+      if (entry.propertyId && entry.linkedAllocations.some((a) => !a.invoice)) {
+        try {
+          const hist = await fetchPropertyBillingHistory(entry.propertyId);
+          if (hist?.invoices?.length) {
+            const invMap = new Map<string, InvoiceRegister>();
+            invoicesForPdf.forEach((inv) => {
+              const k = String(inv.InvoiceID || inv.Invoice_Number || '').trim().toUpperCase();
+              if (k) invMap.set(k, inv);
+            });
+            hist.invoices.forEach((inv) => {
+              const k = String(inv.InvoiceID || inv.Invoice_Number || '').trim().toUpperCase();
+              if (k && !invMap.has(k)) invMap.set(k, inv);
+            });
+            invoicesForPdf = Array.from(invMap.values());
+          }
+        } catch {
+          // Proceed with cached invoices
+        }
+      }
       const pdf = generateReceiptPdfFile({
         receipt: entry.receipt,
         allocations: entry.linkedAllocations.map((a) => a.allocation),
-        invoices: detailMergedInvoices,
+        invoices: invoicesForPdf,
         owners,
         ownerships,
         bankAccounts,
@@ -691,6 +733,9 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
         societyName: societySettings.societyName || translations.en.appName,
         societyAddress: societySettings.societyAddress,
         societyRegistrationNo: societySettings.societyRegistrationNo,
+        societyPhone: societySettings.societyPhone,
+        societyEmail: societySettings.societyEmail,
+        societyLogo: safeSocietyLogo,
         approvedByName: resolveApprovedByName(entry.receipt, { users, currentUser, auditLogs }),
       });
       const url = URL.createObjectURL(pdf.blob);
@@ -2210,11 +2255,14 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
       {/* SUBTAB 2: RECEIPT REGISTER / PAYMENT HISTORY */}
       {subTab === 'receipts' && (() => {
         const linkedEntries = paymentHistoryLinkData.entries;
-        const linkedSummary = paymentHistoryLinkData.summary;
         const filteredEntries = filteredPaymentHistoryEntries;
-        const confirmedSum = linkedSummary.confirmedReceivedTotal;
-        const allocatedSum = linkedSummary.allocatedTotal;
-        const advanceSum = linkedSummary.unallocatedTotal;
+        const confirmedFiltered = filteredEntries.filter((e) => e.isConfirmed);
+        const pendingFiltered = filteredEntries.filter((e) => e.isPending);
+        const confirmedSum = roundMoney(confirmedFiltered.reduce((s, e) => s + e.receivedAmount, 0));
+        const allocatedSum = roundMoney(confirmedFiltered.reduce((s, e) => s + e.allocatedAmount, 0));
+        const advanceSum = roundMoney(confirmedFiltered.reduce((s, e) => s + e.unallocatedAmount, 0));
+        const confirmedAllocCount = confirmedFiltered.reduce((s, e) => s + e.linkedAllocations.length, 0);
+        const pendingFilteredAmount = roundMoney(pendingFiltered.reduce((s, e) => s + e.receivedAmount, 0));
         const colSpanCount = 12;
         const hasActiveHistoryFilters = Boolean(
           receiptSearch ||
@@ -2226,14 +2274,26 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
           (isStaffReceiptRegister && (selectedFyId !== 'ALL' || selectedMonth !== 0)) ||
           (activeRole === 'Resident' && (residentFyId !== 'ALL' || residentMonth !== 0))
         );
+        const residentHistoryIssue = classifyResidentPaymentHistoryIssue({
+          dataLoadError,
+          isResident: activeRole === 'Resident',
+          isLoading: isDashboardLoading,
+          propertyId: effectiveResidentPropertyId,
+          ownershipId: effectiveResidentOwnershipId,
+          ownerships,
+          scopedReceiptsCount: residentScopedReceipts.length,
+          filteredEntriesCount: filteredEntries.length,
+        });
         return (
           <div className="space-y-4">
-            {dataLoadError && (
+            {residentHistoryIssue && residentHistoryIssue.isError && (
               <div
                 role="alert"
                 className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800 flex items-center justify-between gap-3"
               >
-                <span className="font-semibold">{dataLoadError}</span>
+                <span className="font-semibold">
+                  {tx(language, residentHistoryIssue.messageEn, residentHistoryIssue.messageBn)}
+                </span>
                 <button
                   type="button"
                   onClick={() => void handleSyncAllPaymentSheets()}
@@ -2253,26 +2313,28 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
             {activeRole === 'Resident' && (
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4">
-                  <p className="text-xs text-gray-500">{tx(language, 'Confirmed Payments', 'নিশ্চিতকৃত পেমেন্ট')}</p>
+                  <p className="text-xs text-gray-500">{tx(language, 'Total Received Amount', 'মোট প্রাপ্ত পরিমাণ')}</p>
                   <p className="mt-1 text-lg font-bold text-emerald-700">₹{confirmedSum.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</p>
-                  <p className="text-[10px] text-gray-400 mt-0.5">{tx(language, 'Fund Inflow Register', 'ফান্ড ইনফ্লো রেজিস্টার')} ({linkedSummary.confirmedCount})</p>
+                  <p className="text-[10px] text-gray-400 mt-0.5">{tx(language, 'Confirmed receipts only', 'শুধুমাত্র নিশ্চিতকৃত রসিদ')} ({confirmedFiltered.length})</p>
                 </div>
                 <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4">
-                  <p className="text-xs text-gray-500">{tx(language, 'Bill-wise Allocated', 'বিল অনুযায়ী সমন্বিত')}</p>
+                  <p className="text-xs text-gray-500">{tx(language, 'Total Allocated Amount', 'মোট সমন্বিত পরিমাণ')}</p>
                   <p className="mt-1 text-lg font-bold text-[#536B4D]">₹{allocatedSum.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</p>
-                  <p className="text-[10px] text-gray-400 mt-0.5">{tx(language, 'Bill Wise Details', 'বিল অনুযায়ী বিবরণ')} ({linkedSummary.linkedAllocationsCount} {tx(language, 'bills', 'টি বিল')})</p>
+                  <p className="text-[10px] text-gray-400 mt-0.5">{tx(language, 'Bill Wise Details', 'বিল অনুযায়ী বিবরণ')} ({confirmedAllocCount} {tx(language, 'bills', 'টি বিল')})</p>
                 </div>
                 <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4">
-                  <p className="text-xs text-gray-500">{tx(language, 'Advance / Pending', 'অগ্রিম / অপেক্ষমাণ')}</p>
+                  <p className="text-xs text-gray-500">{tx(language, 'Total Unallocated Advance', 'মোট অসমন্বিত অগ্রিম')}</p>
                   <p className="mt-1 text-lg font-bold text-amber-700">₹{advanceSum.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</p>
                   <p className="text-[10px] text-gray-400 mt-0.5">
-                    {tx(language, 'Pending', 'অপেক্ষমাণ')}: {pendingResidentReceipts.length} (₹{pendingResidentAmount.toLocaleString('en-IN', { maximumFractionDigits: 2 })})
+                    {tx(language, 'Pending', 'অপেক্ষমাণ')}: {hasActiveHistoryFilters ? pendingFiltered.length : pendingResidentReceipts.length} (₹{(hasActiveHistoryFilters ? pendingFilteredAmount : pendingResidentAmount).toLocaleString('en-IN', { maximumFractionDigits: 2 })})
                   </p>
                 </div>
                 <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4 flex items-center justify-between gap-2">
                   <div>
                     <p className="text-xs text-gray-500">{tx(language, 'Total Receipts', 'মোট রসিদ')}</p>
-                    <p className="mt-1 text-lg font-bold text-[#29352D]">{residentScopedReceipts.length}</p>
+                    <p className="mt-1 text-lg font-bold text-[#29352D]">
+                      {hasActiveHistoryFilters ? `${filteredEntries.length} / ${residentScopedReceipts.length}` : residentScopedReceipts.length}
+                    </p>
                   </div>
                   <button
                     type="button"
@@ -2654,7 +2716,21 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                             className="hover:bg-[#F7F4EC]/70 transition-colors cursor-pointer"
                           >
                             <td className="px-3.5 py-3 font-bold text-[#29352D] whitespace-nowrap">
-                              <div>{entry.receiptNumber || <span className="text-amber-700 font-semibold">{tx(language, 'Pending Receipt', 'রসিদ অপেক্ষমাণ')}</span>}</div>
+                              <button
+                                type="button"
+                                data-testid={`receipt-number-link-${entry.transactionId}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedPaymentDetail(entry);
+                                }}
+                                className="text-left font-bold text-[#536B4D] hover:underline cursor-pointer"
+                              >
+                                {entry.receiptNumber || (
+                                  <span className="text-amber-700 font-semibold">
+                                    {tx(language, 'Pending Receipt', 'রসিদ অপেক্ষমাণ')}
+                                  </span>
+                                )}
+                              </button>
                               {entry.transactionId && (
                                 <div className="font-mono text-[10px] font-normal text-gray-500">{entry.transactionId}</div>
                               )}
@@ -2749,15 +2825,15 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                               )}
                               {canDownloadOfficialReceipt && (
                                 <>
-                                  <button
-                                    type="button"
-                                    data-testid={`download-receipt-pdf-${entry.transactionId}`}
-                                    onClick={() => handleDirectDownloadReceipt(entry)}
-                                    className="inline-flex items-center gap-1 rounded-lg border border-[#536B4D] bg-white px-2 py-1 text-[11px] font-bold text-[#536B4D] hover:bg-[#536B4D] hover:text-white transition-colors cursor-pointer"
-                                  >
-                                    <Download className="h-3 w-3" />
-                                    <span>{tx(language, 'Download Receipt', 'রসিদ ডাউনলোড')}</span>
-                                  </button>
+                                    <button
+                                      type="button"
+                                      data-testid={`download-receipt-pdf-${entry.transactionId}`}
+                                      onClick={() => void handleDirectDownloadReceipt(entry)}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-[#536B4D] bg-white px-2 py-1 text-[11px] font-bold text-[#536B4D] hover:bg-[#536B4D] hover:text-white transition-colors cursor-pointer"
+                                    >
+                                      <Download className="h-3 w-3" />
+                                      <span>{tx(language, 'Download Receipt', 'রসিদ ডাউনলোড')}</span>
+                                    </button>
                                   <button
                                     type="button"
                                     onClick={() => setPreviewReceipt(rec)}
@@ -2858,18 +2934,20 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                         <td colSpan={colSpanCount} className="px-4 py-8 text-center text-gray-500 italic">
                           {isStaffReceiptRegister && registerError
                             ? <span className="text-red-700 not-italic font-semibold">{registerError}</span>
-                            : dataLoadError
-                            ? <span className="text-red-700 not-italic font-semibold">{dataLoadError}</span>
                             : isStaffReceiptRegister
-                            ? (registerReceipts.length === 0
+                            ? (dataLoadError
+                                ? <span className="text-red-700 not-italic font-semibold">{dataLoadError}</span>
+                                : registerReceipts.length === 0
                                 ? (hasActiveHistoryFilters
                                     ? tx(language, 'No payment records match the applied filters.', 'প্রয়োগকৃত ফিল্টারের সাথে কোনো পেমেন্ট রেকর্ড মেলেনি।')
                                     : tx(language, 'No payment records found in Fund Inflow Register.', 'প্রাপ্তি রেজিস্টারে কোনো পেমেন্ট রেকর্ড পাওয়া যায়নি।'))
                                 : tx(language, 'No records found for the selected period matching your search or status filter.', 'নির্বাচিত সময়কালে আপনার অনুসন্ধান বা স্ট্যাটাসের সাথে মিলে এমন কোনো রেকর্ড পাওয়া যায়নি।'))
                             : activeRole === 'Resident'
-                            ? (residentScopedReceipts.length === 0
-                                ? tx(language, 'No payment records found for your flat/ownership.', 'আপনার ফ্ল্যাট বা মালিকানার জন্য কোনো পেমেন্ট রেকর্ড পাওয়া যায়নি।')
-                                : tx(language, 'No payment records match the applied filters.', 'প্রয়োগকৃত ফিল্টারের সাথে কোনো পেমেন্ট রেকর্ড মেলেনি।'))
+                            ? (residentHistoryIssue
+                                ? (residentHistoryIssue.isError
+                                    ? <span className="text-red-700 not-italic font-semibold">{tx(language, residentHistoryIssue.messageEn, residentHistoryIssue.messageBn)}</span>
+                                    : tx(language, residentHistoryIssue.messageEn, residentHistoryIssue.messageBn))
+                                : tx(language, 'No payment records found for your flat/ownership.', 'আপনার ফ্ল্যাট বা মালিকানার জন্য কোনো পেমেন্ট রেকর্ড পাওয়া যায়নি।'))
                             : tx(language, 'No receipts recorded yet.', 'এখনো কোনো রসিদ নথিভুক্ত হয়নি।')}
                         </td>
                       </tr>
@@ -3539,6 +3617,9 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                 societyName: societySettings.societyName || translations.en.appName,
                 societyAddress: societySettings.societyAddress,
                 societyRegistrationNo: societySettings.societyRegistrationNo,
+                societyPhone: societySettings.societyPhone,
+                societyEmail: societySettings.societyEmail,
+                societyLogo: safeSocietyLogo,
               })
             }
           />
@@ -3605,6 +3686,54 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
 
               {/* Modal Body */}
               <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
+                {/* Society Identity Banner */}
+                <div className="flex items-start gap-3 rounded-xl border border-[#E8E1D4] bg-white p-3.5">
+                  {safeSocietyLogo ? (
+                    <img
+                      src={safeSocietyLogo}
+                      alt={societySettings.societyName || translations.en.appName}
+                      className="h-10 w-10 shrink-0 rounded-lg object-cover border border-[#E8E1D4]"
+                    />
+                  ) : (
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#536B4D] text-white shadow-2xs">
+                      <svg
+                        className="h-5 w-5"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                        <polyline points="9 22 9 12 15 12 15 22" />
+                      </svg>
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <h4 className="text-sm font-bold text-[#29352D]">
+                      {societySettings.societyName || translations.en.appName}
+                    </h4>
+                    {societySettings.societyAddress && (
+                      <p className="text-[11px] text-[#29352D]/80 mt-0.5 whitespace-pre-line">
+                        {societySettings.societyAddress}
+                      </p>
+                    )}
+                    {(societySettings.societyPhone || societySettings.societyEmail || societySettings.societyRegistrationNo) && (
+                      <p className="text-[10.5px] text-gray-500 mt-0.5">
+                        {[
+                          societySettings.societyPhone ? `Tel: ${societySettings.societyPhone}` : '',
+                          societySettings.societyEmail ? `Email: ${societySettings.societyEmail}` : '',
+                          societySettings.societyRegistrationNo ? `Reg. No.: ${societySettings.societyRegistrationNo}` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
                 {/* Section A: Receipt Information */}
                 <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC]/50 p-4 space-y-3">
                   <h4 className="font-bold text-[#536B4D] uppercase tracking-wide text-[11px] border-b border-[#E8E1D4] pb-2">
@@ -3771,7 +3900,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                       <button
                         type="button"
                         data-testid="modal-download-receipt-pdf-btn"
-                        onClick={() => handleDirectDownloadReceipt(detail)}
+                        onClick={() => void handleDirectDownloadReceipt(detail)}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-[#536B4D] px-4 py-2 font-bold text-white shadow-xs hover:bg-[#3F523A] cursor-pointer"
                       >
                         <Download className="h-4 w-4" />

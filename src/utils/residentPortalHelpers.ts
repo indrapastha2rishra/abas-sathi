@@ -298,6 +298,7 @@ export function sortActivityRequestsNewestFirst<T extends Partial<ActivityReques
 export function summarizeResidentPortalData(params: {
   property: PropertyMaster | null;
   ownershipId?: string | null;
+  ownerIds?: string[];
   userId?: string | null;
   invoices: InvoiceRegister[];
   receipts: FundInflowRegister[];
@@ -329,15 +330,29 @@ export function summarizeResidentPortalData(params: {
   const currentOwner = currentOwnership
     ? (params.owners || []).find((o) => normId(o.OwnerID) === normId(currentOwnership.OwnerID)) || null
     : null;
+  const verifiedOwnerIds = Array.from(
+    new Set(
+      [
+        ...(params.ownerIds || []),
+        ...(currentOwnership?.OwnerID ? [String(currentOwnership.OwnerID).trim()] : []),
+      ].filter(Boolean)
+    )
+  );
 
-  const myInvoicesRaw = filterResidentScopedRecords(params.invoices, pid, effectiveOwnershipId);
-  const myReceiptsRaw = filterResidentScopedRecords(params.receipts, pid, effectiveOwnershipId);
+  const myInvoicesRaw = filterResidentScopedRecords(params.invoices, pid, effectiveOwnershipId, {
+    ownerIds: verifiedOwnerIds,
+  });
+  const myReceiptsRaw = filterResidentScopedRecords(params.receipts, pid, effectiveOwnershipId, {
+    ownerIds: verifiedOwnerIds,
+    allowBlankOwnershipIfOwnerMatches: true,
+  });
   const myAllocations = filterScopedAllocationsForInvoices(
     params.billAllocations,
     pid,
     effectiveOwnershipId,
     myInvoicesRaw,
-    myReceiptsRaw
+    myReceiptsRaw,
+    verifiedOwnerIds
   );
   const myRequestsRaw = filterResidentScopedRecords(params.activityRequests, pid, effectiveOwnershipId, {
     allowBlankOwnership: true,
@@ -614,4 +629,172 @@ export function validateAndNormalizeResidentOwnershipUpdate(
   };
   return { valid: true, payload };
 }
+
+export type PaymentHistoryIssueKind =
+  | 'auth_failed'
+  | 'missing_sheet_or_column'
+  | 'sheets_api_failed'
+  | 'missing_property_id'
+  | 'missing_ownership_id'
+  | 'no_active_ownership'
+  | 'filters_excluded'
+  | 'no_records';
+
+export interface PaymentHistoryIssueResolution {
+  kind: PaymentHistoryIssueKind;
+  isError: boolean;
+  messageEn: string;
+  messageBn: string;
+}
+
+export function classifyResidentPaymentHistoryIssue(params: {
+  dataLoadError?: string;
+  isResident: boolean;
+  isLoading?: boolean;
+  propertyId?: string | null;
+  ownershipId?: string | null;
+  ownerships?: OwnershipHistory[];
+  scopedReceiptsCount: number;
+  filteredEntriesCount: number;
+}): PaymentHistoryIssueResolution | null {
+  const err = String(params.dataLoadError || '').trim();
+  const lower = err.toLowerCase();
+
+  if (err) {
+    if (
+      lower.includes('propertyid is not assigned') ||
+      lower.includes('assigned propertyid')
+    ) {
+      return {
+        kind: 'missing_property_id',
+        isError: true,
+        messageEn: err,
+        messageBn: 'আপনার PropertyID নির্ধারিত হয়নি। অনুগ্রহ করে সোসাইটি অ্যাডমিনের সাথে যোগাযোগ করুন।',
+      };
+    }
+    if (
+      lower.includes('ownership_id is not assigned') ||
+      lower.includes('assigned ownership')
+    ) {
+      return {
+        kind: 'missing_ownership_id',
+        isError: true,
+        messageEn: err,
+        messageBn: 'আপনার Ownership_ID নির্ধারিত হয়নি। অনুগ্রহ করে সোসাইটি অ্যাডমিনের সাথে যোগাযোগ করুন।',
+      };
+    }
+    if (
+      lower.includes('ownership mapping') ||
+      lower.includes('ownerid does not match')
+    ) {
+      return {
+        kind: 'no_active_ownership',
+        isError: true,
+        messageEn: err,
+        messageBn: 'আপনার ফ্ল্যাটের জন্য সক্রিয় মালিকানা তথ্য মেলেনি। অনুগ্রহ করে সোসাইটি অ্যাডমিনের সাথে যোগাযোগ করুন।',
+      };
+    }
+    if (
+      lower.includes('required sheet is missing') ||
+      lower.includes('missing required column') ||
+      lower.includes('required column(s) missing') ||
+      lower.includes('header row is missing')
+    ) {
+      return {
+        kind: 'missing_sheet_or_column',
+        isError: true,
+        messageEn: err,
+        messageBn: `ডেটাবেস শীট বা কলাম অনুপস্থিত: ${err}`,
+      };
+    }
+    if (
+      lower.includes('permission denied') ||
+      lower.includes('authentication') ||
+      lower.includes('session') ||
+      lower.includes('sign in') ||
+      lower.includes('account is inactive') ||
+      lower.includes('resident profile not found') ||
+      lower.includes('unauthorized')
+    ) {
+      return {
+        kind: 'auth_failed',
+        isError: true,
+        messageEn: err,
+        messageBn: `অনুমোদন বা সেশন যাচাই ব্যর্থ হয়েছে: ${err}`,
+      };
+    }
+    return {
+      kind: 'sheets_api_failed',
+      isError: true,
+      messageEn: err,
+      messageBn: `Google Sheets ডেটা লোড করা যায়নি: ${err}`,
+    };
+  }
+
+  if (!params.isResident) {
+    return null;
+  }
+
+  if (params.filteredEntriesCount > 0) {
+    return null;
+  }
+
+  const pid = normId(params.propertyId);
+  const oid = normId(params.ownershipId);
+
+  if (!pid) {
+    return {
+      kind: 'missing_property_id',
+      isError: true,
+      messageEn: 'Your PropertyID is not assigned. Please contact your Society Admin.',
+      messageBn: 'আপনার PropertyID নির্ধারিত হয়নি। অনুগ্রহ করে সোসাইটি অ্যাডমিনের সাথে যোগাযোগ করুন।',
+    };
+  }
+
+  if (!oid) {
+    return {
+      kind: 'missing_ownership_id',
+      isError: true,
+      messageEn: 'Your Ownership_ID is not assigned. Please contact your Society Admin.',
+      messageBn: 'আপনার Ownership_ID নির্ধারিত হয়নি। অনুগ্রহ করে সোসাইটি অ্যাডমিনের সাথে যোগাযোগ করুন।',
+    };
+  }
+
+  const ownRows = params.ownerships || [];
+  if (!params.isLoading && ownRows.length > 0) {
+    const hasActiveMatch = ownRows.some((o) => {
+      const st = normId(o.Ownership_Status);
+      return (
+        normId(o.PropertyID) === pid &&
+        normId(o.Ownership_ID) === oid &&
+        (st === 'CURRENT' || st === 'ACTIVE')
+      );
+    });
+    if (!hasActiveMatch) {
+      return {
+        kind: 'no_active_ownership',
+        isError: true,
+        messageEn: 'No matching active Ownership History record found for your flat and Ownership_ID. Please contact your Society Admin.',
+        messageBn: 'আপনার ফ্ল্যাট ও Ownership_ID-এর জন্য কোনো সক্রিয় মালিকানা রেকর্ড পাওয়া যায়নি। অনুগ্রহ করে সোসাইটি অ্যাডমিনের সাথে যোগাযোগ করুন।',
+      };
+    }
+  }
+
+  if (params.scopedReceiptsCount > 0) {
+    return {
+      kind: 'filters_excluded',
+      isError: false,
+      messageEn: 'No payment records match the applied filters.',
+      messageBn: 'প্রয়োগকৃত ফিল্টারের সাথে কোনো পেমেন্ট রেকর্ড মেলেনি।',
+    };
+  }
+
+  return {
+    kind: 'no_records',
+    isError: false,
+    messageEn: 'No payment records found for your flat and active ownership.',
+    messageBn: 'আপনার ফ্ল্যাট বা সক্রিয় মালিকানার জন্য কোনো পেমেন্ট রেকর্ড পাওয়া যায়নি।',
+  };
+}
+
 

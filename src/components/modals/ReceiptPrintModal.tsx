@@ -9,9 +9,9 @@ import { useApp } from '../../context/AppContext';
 import { formatDateDisplay } from '../../utils/dateFormat';
 import {
   isConfirmedReceipt,
-  isExcludedAllocationStatus,
   toInvoiceAmount,
 } from '../../utils/invoiceOutstanding';
+import { filterScopedAllocationsForInvoices } from '../../utils/residentPortalHelpers';
 import type { InvoiceRegister } from '../../types/database';
 import { Printer, X, CheckCircle2, MessageCircle, Download } from 'lucide-react';
 import { WhatsAppShareModal } from './WhatsAppShareModal';
@@ -58,6 +58,8 @@ export const ReceiptPrintModal: React.FC = () => {
     t,
     activeRole,
     residentProperty,
+    residentOwnershipId,
+    isAdminResidentPreview,
     societySettings,
     fetchPropertyBillingHistory,
     ensureBankAccountsLoaded,
@@ -70,22 +72,53 @@ export const ReceiptPrintModal: React.FC = () => {
   const societyName = societySettings.societyName || '[Society Name]';
   const societyAddress = societySettings.societyAddress || '[Society Address]';
   const societyRegistrationNo = String(societySettings.societyRegistrationNo || '').trim();
+  const societyPhone = String(societySettings.societyPhone || '').trim();
+  const societyEmail = String(societySettings.societyEmail || '').trim();
+  const societyLogo = String(societySettings.societyLogo || '').trim();
+  const safeSocietyLogo = /^(https:\/\/|data:image\/(png|jpeg|jpg|webp|svg\+xml);base64,)/i.test(societyLogo)
+    ? societyLogo
+    : '';
 
   const isVisible = Boolean(previewReceipt && isConfirmedReceipt(previewReceipt as any) && previewReceipt.Receipt_Number);
+
+  const residentOwnerIds = useMemo(() => {
+    if (activeRole !== 'Resident') return [];
+    const pidUpper = String(residentProperty?.PropertyID || (!isAdminResidentPreview ? currentUser.PropertyID : '') || '').trim().toUpperCase();
+    const oidUpper = String(residentOwnershipId ?? currentUser.Ownership_ID ?? '').trim().toUpperCase();
+    const ids = (ownerships || [])
+      .filter((o) => {
+        if (pidUpper && String(o.PropertyID || '').trim().toUpperCase() !== pidUpper) return false;
+        if (oidUpper && String(o.Ownership_ID || '').trim().toUpperCase() !== oidUpper) return false;
+        return true;
+      })
+      .map((o) => String(o.OwnerID || '').trim())
+      .filter(Boolean);
+    if (!isAdminResidentPreview && currentUser.OwnerID) {
+      ids.push(String(currentUser.OwnerID).trim());
+    }
+    return Array.from(new Set(ids));
+  }, [activeRole, residentProperty?.PropertyID, residentOwnershipId, isAdminResidentPreview, currentUser.PropertyID, currentUser.Ownership_ID, currentUser.OwnerID, ownerships]);
 
   const allocations = useMemo(() => {
     if (!previewReceipt) return [];
     const targetTxn = String(previewReceipt.Transaction_ID || '').trim().toUpperCase();
-    const residentPid = String(residentProperty?.PropertyID || '').trim().toUpperCase();
-    return billAllocations.filter(
-      (a) =>
-        !isExcludedAllocationStatus(a as any) &&
-        String(a.Transaction_ID || '').trim().toUpperCase() === targetTxn &&
-        (activeRole !== 'Resident' ||
-          !a.PropertyID ||
-          String(a.PropertyID || '').trim().toUpperCase() === residentPid)
+    const residentPid = String(residentProperty?.PropertyID || (!isAdminResidentPreview ? currentUser.PropertyID : '') || '').trim();
+    const residentOid = String(residentOwnershipId ?? currentUser.Ownership_ID ?? '').trim();
+    const scopedPool =
+      activeRole === 'Resident'
+        ? filterScopedAllocationsForInvoices(
+            billAllocations,
+            residentPid,
+            residentOid,
+            invoices,
+            [previewReceipt],
+            residentOwnerIds
+          )
+        : billAllocations;
+    return scopedPool.filter(
+      (a) => String(a.Transaction_ID || '').trim().toUpperCase() === targetTxn
     );
-  }, [previewReceipt, billAllocations, activeRole, residentProperty?.PropertyID]);
+  }, [previewReceipt, billAllocations, activeRole, residentProperty?.PropertyID, residentOwnershipId, isAdminResidentPreview, currentUser.PropertyID, currentUser.Ownership_ID, invoices, residentOwnerIds]);
 
   useEffect(() => {
     if (!isVisible || !previewReceipt?.PropertyID || allocations.length === 0) {
@@ -231,6 +264,9 @@ export const ReceiptPrintModal: React.FC = () => {
       societyName,
       societyAddress,
       societyRegistrationNo,
+      societyPhone,
+      societyEmail,
+      societyLogo: safeSocietyLogo,
       approvedByName,
     });
     const url = URL.createObjectURL(pdf.blob);
@@ -309,21 +345,29 @@ export const ReceiptPrintModal: React.FC = () => {
             {/* Compact Header */}
             <div className="flex flex-col sm:flex-row sm:items-start justify-between border-b-2 border-emerald-700 pb-2.5 gap-2">
               <div className="flex items-start gap-2.5 min-w-0">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#536B4D] text-white shadow-2xs mt-0.5">
-                  <svg
-                    className="h-5 w-5"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-                    <polyline points="9 22 9 12 15 12 15 22" />
-                  </svg>
-                </div>
+                {safeSocietyLogo ? (
+                  <img
+                    src={safeSocietyLogo}
+                    alt={societyName}
+                    className="h-9 w-9 shrink-0 rounded-lg object-cover border border-[#E8E1D4] mt-0.5"
+                  />
+                ) : (
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#536B4D] text-white shadow-2xs mt-0.5">
+                    <svg
+                      className="h-5 w-5"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                      <polyline points="9 22 9 12 15 12 15 22" />
+                    </svg>
+                  </div>
+                )}
                 <div className="min-w-0">
                   <h1 className="text-base md:text-lg font-bold tracking-tight text-[#29352D] leading-tight">
                     {societyName}
@@ -331,6 +375,11 @@ export const ReceiptPrintModal: React.FC = () => {
                   <p className="mt-0.5 text-[11px] text-[#29352D]/80 max-w-md leading-snug whitespace-pre-line">
                     {societyAddress}
                   </p>
+                  {(societyPhone || societyEmail) && (
+                    <p className="mt-0.5 text-[10.5px] text-[#29352D]/75">
+                      {[societyPhone ? `Tel: ${societyPhone}` : '', societyEmail ? `Email: ${societyEmail}` : ''].filter(Boolean).join(' · ')}
+                    </p>
+                  )}
                   {societyRegistrationNo && (
                     <p data-testid="receipt-society-reg-no" className="mt-0.5 text-[10.5px] text-[#29352D]/80 font-medium">
                       Society Registration No.: {societyRegistrationNo}
@@ -450,12 +499,18 @@ export const ReceiptPrintModal: React.FC = () => {
                 </p>
               )}
 
-              {toInvoiceAmount(previewReceipt.Unallocated_Amount) > 0 && (
-                <div className="mt-1.5 flex justify-between items-center text-[11px] px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
-                  <span className="font-medium">Unallocated Advance Balance (to be adjusted against future bills):</span>
-                  <span className="font-bold text-xs">₹{toInvoiceAmount(previewReceipt.Unallocated_Amount).toFixed(2)}</span>
-                </div>
-              )}
+              <div className={`mt-1.5 flex justify-between items-center text-[11px] px-2.5 py-1 rounded-lg border ${
+                toInvoiceAmount(previewReceipt.Unallocated_Amount) > 0
+                  ? 'bg-amber-50 border-amber-200 text-amber-900'
+                  : 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+              }`}>
+                <span className="font-medium">
+                  {toInvoiceAmount(previewReceipt.Unallocated_Amount) > 0
+                    ? 'Unallocated Advance Balance (to be adjusted against future bills):'
+                    : 'Unallocated / Advance Balance:'}
+                </span>
+                <span className="font-bold text-xs">₹{toInvoiceAmount(previewReceipt.Unallocated_Amount).toFixed(2)}</span>
+              </div>
             </div>
 
             {/* Compact Footer with Honorary Treasurer Authorization */}
@@ -520,6 +575,9 @@ export const ReceiptPrintModal: React.FC = () => {
                 societyName,
                 societyAddress,
                 societyRegistrationNo,
+                societyPhone,
+                societyEmail,
+                societyLogo: safeSocietyLogo,
                 approvedByName,
               })
             }

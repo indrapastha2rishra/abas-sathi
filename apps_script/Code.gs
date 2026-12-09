@@ -384,7 +384,10 @@ function getModuleData_(session, body) {
     }
     const sheet = ss.getSheetByName(sheetName) || (key==="invoices"?ss.getSheetByName("Invoice Register"):key==="galleryPhotos"?ss.getSheetByName("Gallery Photos"):null);
     if(!sheet){if(key==="galleryPhotos")return json_({status:"success",module:key,data:[],pagination:{page,limit,total:0,totalPages:0}});throw new Error("Required sheet is missing: "+sheetName);}
-    if ((key === "receipts" || key === "billWiseDetails") && sheet.getLastRow() >= 1) {
+    if (key === "receipts" || key === "billWiseDetails") {
+      if (sheet.getLastRow() < 1) {
+        throw new Error("Header row is missing in sheet: " + sheetName);
+      }
       const sheetHeads = headerMap_(sheet);
       if (!sheetHeads.length) {
         throw new Error("Header row is missing in sheet: " + sheetName);
@@ -401,6 +404,9 @@ function getModuleData_(session, body) {
       if(body.propertyId!=null&&String(body.propertyId).trim()!=="") assertPropertyAccess_(viewSession,body.propertyId);
       if(body.ownershipId!=null&&String(body.ownershipId).trim()!==""&&String(body.ownershipId).trim().toUpperCase()!==String(viewSession.ownershipId||"").trim().toUpperCase()){
         throw new Error("You may access records only for your assigned Ownership_ID.");
+      }
+      if(body.ownerId!=null&&String(body.ownerId).trim()!==""&&String(viewSession.ownerId||"").trim()!==""&&String(body.ownerId).trim().toUpperCase()!==String(viewSession.ownerId||"").trim().toUpperCase()){
+        throw new Error("You may access records only for your assigned OwnerID.");
       }
     }
     const flt = (body.filters && typeof body.filters === "object") ? body.filters : {};
@@ -554,8 +560,8 @@ function getModuleData_(session, body) {
     const preFilterCount = records.length;
     if (search) records = records.filter(row => Object.keys(row).some(k => String(row[k] == null ? "" : row[k]).toLowerCase().includes(search)));
     if (body.status != null && body.status !== "") records = records.filter(r => String((key === "billWiseDetails" ? rowField_(r, ["Allocation_Status", "Status"]) : rowField_(r, [statusField, "Status"])) || "") === String(body.status));
-    if (body.propertyId != null && body.propertyId !== "") records = records.filter(r => String(rowField_(r,["PropertyID","Property_ID","Property ID"]) || "") === String(body.propertyId));
-    if (body.ownerId != null && body.ownerId !== "") records = records.filter(r => String(rowField_(r,["OwnerID","Owner_ID","Owner ID"]) || "") === String(body.ownerId));
+    if (body.propertyId != null && String(body.propertyId).trim() !== "") records = records.filter(r => String(rowField_(r,["PropertyID","Property_ID","Property ID"]) || "").trim().toUpperCase() === String(body.propertyId).trim().toUpperCase());
+    if (body.ownerId != null && String(body.ownerId).trim() !== "") records = records.filter(r => String(rowField_(r,["OwnerID","Owner_ID","Owner ID"]) || "").trim().toUpperCase() === String(body.ownerId).trim().toUpperCase());
     if (paymentModeFilter && paymentModeFilter !== "All") records = records.filter(r => String(rowField_(r,["Received_Mode","Payment_Mode","Mode"]) || "").trim().toLowerCase() === paymentModeFilter.toLowerCase());
     if (receiptNumberFilter) records = records.filter(r => String(rowField_(r,["Receipt_Number","Receipt_No","ReceiptNo"]) || "").trim().toLowerCase().includes(receiptNumberFilter));
     const dateOfRecord_ = r => (key === "billWiseDetails" || key === "receipts")
@@ -564,7 +570,16 @@ function getModuleData_(session, body) {
     if (effectiveFrom) records = records.filter(r => { const k = fundDateKey_(dateOfRecord_(r)); return k && k >= effectiveFrom; });
     if (effectiveTo) records = records.filter(r => { const k = fundDateKey_(dateOfRecord_(r)); return k && k <= effectiveTo; });
     if (targetMonth >= 1 && targetMonth <= 12) records = records.filter(r => { const k = fundDateKey_(dateOfRecord_(r)); return k && k.length >= 7 && Number(k.slice(5, 7)) === targetMonth; });
-    if (sortDesc) records = records.slice().reverse();
+    if (sortDesc) {
+      records = records
+        .map((r, idx) => ({ r, idx, dk: fundDateKey_(dateOfRecord_(r)) || "" }))
+        .sort((a, b) => {
+          const cmp = b.dk.localeCompare(a.dk);
+          if (cmp !== 0) return cmp;
+          return b.idx - a.idx;
+        })
+        .map(item => item.r);
+    }
     const total = records.length;
     const start = (page - 1) * limit;
     let pageRows = records.slice(start,start+limit);
@@ -1972,19 +1987,19 @@ function bumpDashboardCacheVersion_(societyCode) {
   invalidateSocietyDataCaches_(societyCode);
 }
 const RESIDENT_PERMISSION_ALIASES_ = {
-  properties: ["Properties & Residents", "My Flat", "Payment History", "My Bills", "Pay Now", "Resident Portal"],
-  owners: ["Owner Management", "My Flat", "Payment History", "My Bills", "Resident Portal"],
-  ownershipHistory: ["Ownership History", "My Flat", "Payment History", "My Bills", "Resident Portal"],
+  properties: ["Properties & Residents", "My Flat", "Payment History", "Fund Inflow", "My Bills", "Pay Now", "Resident Portal"],
+  owners: ["Owner Management", "My Flat", "Payment History", "Fund Inflow", "My Bills", "Resident Portal"],
+  ownershipHistory: ["Ownership History", "My Flat", "Payment History", "Fund Inflow", "My Bills", "Resident Portal"],
   tenants: ["Tenant Management", "My Flat", "Resident Portal"],
   propertyUtilityDetails: ["Properties & Residents", "My Flat", "Resident Portal"],
-  invoices: ["Maintenance & Invoices", "My Bills", "Pay Now", "Payment History", "Resident Portal"],
+  invoices: ["Maintenance & Invoices", "My Bills", "Pay Now", "Payment History", "Fund Inflow", "Resident Portal"],
   receipts: ["Payments", "Fund Inflow", "Payment History", "Pay Now", "My Bills", "Resident Portal"],
-  billWiseDetails: ["Bill Wise Details", "Payments", "My Bills", "Payment History", "Pay Now", "Resident Portal"],
+  billWiseDetails: ["Bill Wise Details", "Payments", "Fund Inflow", "My Bills", "Payment History", "Pay Now", "Resident Portal"],
   activityRequests: ["Activity Requests", "Resident Portal"],
   notices: ["Notices", "Notices & Gallery", "Resident Portal"],
   gallery: ["Gallery", "Notices & Gallery", "Resident Portal"],
   galleryPhotos: ["Gallery", "Notices & Gallery", "Resident Portal"],
-  financialYears: ["Financial Year Management", "My Bills", "Payment History", "Maintenance & Invoices", "Resident Portal"]
+  financialYears: ["Financial Year Management", "My Bills", "Payment History", "Fund Inflow", "Maintenance & Invoices", "Resident Portal"]
 };
 function hasModuleReadPermission_(session, key, effectiveRole) {
   const role = effectiveRole || session.role;
@@ -2434,6 +2449,7 @@ function validateResidentOwnershipMapping_(session, ss) {
   if (!propertyId) throw new Error("Your PropertyID is not assigned.");
   const ownershipId = String(session && session.ownershipId || "").trim();
   if (!ownershipId) throw new Error("Your Ownership_ID is not assigned.");
+  const sessionOwnerId = String(session && session.ownerId || "").trim();
   const ownershipSheet = ss && ss.getSheetByName("Ownership History");
   if (!ownershipSheet) throw new Error("Required sheet is missing: Ownership History");
   const propRows = findRowsByHeaderValue_(ownershipSheet, "PropertyID", propertyId);
@@ -2446,17 +2462,32 @@ function validateResidentOwnershipMapping_(session, ss) {
     console.warn("ABAS_RESIDENT_MAPPING_AUDIT", JSON.stringify({
       userId: userId,
       propertyId: propertyId,
-      ownerId: String(session.ownerId || ""),
+      ownerId: sessionOwnerId,
       ownershipId: ownershipId,
       result: "DENIED",
       reason: "No matching current ownership mapping"
     }));
     throw new Error("Resident ownership mapping not found or inactive for your flat. Please contact your Society Admin.");
   }
+  const verifiedOwnerIds = Array.from(new Set(
+    currentRows.map(r => String(rowField_(r, ["OwnerID", "Owner_ID", "Owner ID"]) || "").trim()).filter(Boolean)
+  ));
+  if (sessionOwnerId && verifiedOwnerIds.length > 0 && !verifiedOwnerIds.some(id => norm(id) === norm(sessionOwnerId))) {
+    console.warn("ABAS_RESIDENT_MAPPING_AUDIT", JSON.stringify({
+      userId: userId,
+      propertyId: propertyId,
+      ownerId: sessionOwnerId,
+      ownershipId: ownershipId,
+      result: "DENIED",
+      reason: "OwnerID mismatch against Ownership History"
+    }));
+    throw new Error("Resident OwnerID does not match your assigned Ownership History record. Please contact your Society Admin.");
+  }
   console.info("ABAS_RESIDENT_MAPPING_AUDIT", JSON.stringify({
     userId: userId,
     propertyId: propertyId,
-    ownerId: String(session.ownerId || ""),
+    ownerId: sessionOwnerId || verifiedOwnerIds[0] || "",
+    verifiedOwnerCount: verifiedOwnerIds.length,
     ownershipId: ownershipId,
     result: "VALID"
   }));
@@ -2562,7 +2593,9 @@ function residentModuleRecords_(session,key,ss,sheet){
   }
   if(!sheet)return [];
   const currentIds=Array.from(new Set(currentRows.map(r=>String(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"])||"").trim()).filter(Boolean)));
-  const currentOwnerIds=Array.from(new Set(currentRows.map(r=>String(rowField_(r,["OwnerID","Owner_ID","Owner ID"])||"").trim()).filter(Boolean)));
+  const resolvedOwnerIds=Array.from(new Set(currentRows.map(r=>String(rowField_(r,["OwnerID","Owner_ID","Owner ID"])||"").trim()).filter(Boolean)));
+  const sessionOwnerId=String(session&&session.ownerId||"").trim();
+  const currentOwnerIds=resolvedOwnerIds.length?resolvedOwnerIds:(sessionOwnerId?[sessionOwnerId]:[]);
   const ownershipSetUpper=new Set(currentIds.map(norm).filter(Boolean));
   const ownerSetUpper=new Set(currentOwnerIds.map(norm).filter(Boolean));
   if (key === "billWiseDetails") {
@@ -2574,7 +2607,55 @@ function residentModuleRecords_(session,key,ss,sheet){
     if(key==="ownershipHistory")return rows.filter(r=>{const st=norm(rowField_(r,["Ownership_Status","Ownership Status"]));const rOwn=norm(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"]));return (st==="CURRENT"||st==="ACTIVE")&&currentIds.some(id=>norm(id)===rOwn);});
     if(key==="tenants")return rows.filter(r=>String(r.Status||"").trim().toLowerCase()==="active");
     if(key==="activityRequests")return rows.filter(r=>{const rOwn=norm(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"]));const rReq=norm(rowField_(r,["Requested_By","Requested By"]));return (!rOwn||currentIds.some(id=>norm(id)===rOwn))||(!session.adminResidentPreview&&rReq===norm(session.userId));});
-    if(["invoices","receipts"].includes(key))return currentIds.length?rows.filter(r=>residentMatchesFinancialRow_(r,key,propertyId,ownershipSetUpper,ownerSetUpper)):[];
+    if(["invoices","receipts"].includes(key)){
+      if(!currentIds.length)return [];
+      const eligible=[];
+      let ownershipMatchCount=0;
+      let ownerMatchCount=0;
+      const rejectedReasons={ownershipMismatch:0,ownerMismatch:0,blankOwnershipUnverifiedOwner:0};
+      for(let i=0;i<rows.length;i++){
+        const r=rows[i];
+        const rOwn=norm(rowField_(r,["Ownership_ID","OwnershipID","Ownership ID"]));
+        const rOwner=norm(rowField_(r,["OwnerID","Owner_ID","Owner ID"]));
+        if(rOwn&&ownershipSetUpper.has(rOwn))ownershipMatchCount++;
+        if(rOwner&&ownerSetUpper.has(rOwner))ownerMatchCount++;
+        if(residentMatchesFinancialRow_(r,key,propertyId,ownershipSetUpper,ownerSetUpper)){
+          eligible.push(r);
+        }else if(key==="receipts"){
+          if(!rOwn){
+            rejectedReasons.blankOwnershipUnverifiedOwner++;
+          }else if(!ownershipSetUpper.has(rOwn)){
+            rejectedReasons.ownershipMismatch++;
+          }else if(ownerSetUpper.size&&rOwner&&!ownerSetUpper.has(rOwner)){
+            rejectedReasons.ownerMismatch++;
+          }
+        }
+      }
+      if(key==="receipts"){
+        const totalSheetRows=Math.max(0,sheet.getLastRow()-1);
+        console.info("ABAS_PAYMENT_HISTORY_DIAG",JSON.stringify({
+          endpoint:"residentModuleRecords",
+          module:"receipts",
+          userId:String(session&&session.userId||""),
+          propertyId:propertyId,
+          ownershipId:ownershipId,
+          verifiedOwnerIdsCount:ownerSetUpper.size,
+          totalSheetRows:totalSheetRows,
+          propertyMatchCount:rows.length,
+          ownershipMatchCount:ownershipMatchCount,
+          ownerMatchCount:ownerMatchCount,
+          eligibleCount:eligible.length,
+          rejectedCount:Math.max(0,totalSheetRows-eligible.length),
+          rejectedReasons:{
+            propertyMismatch:Math.max(0,totalSheetRows-rows.length),
+            ownershipMismatch:rejectedReasons.ownershipMismatch,
+            ownerMismatch:rejectedReasons.ownerMismatch,
+            blankOwnershipUnverifiedOwner:rejectedReasons.blankOwnershipUnverifiedOwner
+          }
+        }));
+      }
+      return eligible;
+    }
     return rows;
   }
   if(key==="owners")return currentOwnerIds.flatMap(id=>findRowsByHeaderValue_(sheet,"OwnerID",id));
@@ -2671,7 +2752,10 @@ function societyPublic_(session) {
     societyCode: session.societyCode,
     societyName: session.societyName || "",
     societyAddress: session.societyAddress || "",
-    societyRegistrationNo: session.societyRegistrationNo || ""
+    societyRegistrationNo: session.societyRegistrationNo || "",
+    societyPhone: session.societyPhone || "",
+    societyEmail: session.societyEmail || "",
+    societyLogo: session.societyLogo || ""
   };
 }
 function liveSocietyPublic_(session) {
@@ -2693,7 +2777,10 @@ function liveSocietyPublic_(session) {
         societyCode: code,
         societyName: String(society.Society_Name || session.societyName || "").trim(),
         societyAddress: String(society.Society_Address || society.Registered_Address || society.Address || session.societyAddress || "").trim(),
-        societyRegistrationNo: extractSocietyRegistrationNo_(society) || String(session.societyRegistrationNo || "")
+        societyRegistrationNo: extractSocietyRegistrationNo_(society) || String(session.societyRegistrationNo || ""),
+        societyPhone: String(rowField_(society, ["Society_Phone", "Contact_Phone", "Phone", "Mobile_No", "Contact_No"]) || session.societyPhone || "").trim(),
+        societyEmail: String(rowField_(society, ["Society_Email", "Email", "Email_ID", "Contact_Email"]) || session.societyEmail || "").trim(),
+        societyLogo: String(rowField_(society, ["Society_Logo", "Logo_URL", "Logo"]) || session.societyLogo || "").trim()
       };
       cache.put(metaKey, JSON.stringify(meta), 300);
       return meta;
@@ -2707,6 +2794,8 @@ function updateSocietySettings_(session, body) {
   const societyName = cleanText_(body.societyName, 200);
   const societyAddress = cleanText_(body.societyAddress, 400);
   const societyRegistrationNo = cleanText_(body.societyRegistrationNo, 120);
+  const societyPhone = cleanText_(body.societyPhone, 40);
+  const societyEmail = cleanText_(body.societyEmail, 120);
   if (!societyName) throw new Error("Society Name is required.");
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
@@ -2726,15 +2815,31 @@ function updateSocietySettings_(session, body) {
     const headers = headerMap_(societySheet);
     if (headers.indexOf("Registered_Address") >= 0) patch.Registered_Address = societyAddress;
     if (headers.indexOf("Registration_No") >= 0) patch.Registration_No = societyRegistrationNo;
+    if (body.societyPhone !== undefined) {
+      if (headers.indexOf("Society_Phone") >= 0) patch.Society_Phone = societyPhone;
+      else if (headers.indexOf("Contact_Phone") >= 0) patch.Contact_Phone = societyPhone;
+      else if (headers.indexOf("Phone") >= 0) patch.Phone = societyPhone;
+    }
+    if (body.societyEmail !== undefined) {
+      if (headers.indexOf("Society_Email") >= 0) patch.Society_Email = societyEmail;
+      else if (headers.indexOf("Contact_Email") >= 0) patch.Contact_Email = societyEmail;
+      else if (headers.indexOf("Email_ID") >= 0) patch.Email_ID = societyEmail;
+    }
     updateByHeaders_(societySheet, current.__row, patch, ["Society_Code", "Database_ID", "Society_Status"]);
     const cache = CacheService.getScriptCache();
     cache.remove("AUTH_HEADERS_" + sha256_(String(societySheet.getParent().getId()) + "|" + societySheet.getName()));
     cache.remove("SOC_META_" + sha256_(code));
-    const updatedMeta = { societyCode: code, societyName, societyAddress, societyRegistrationNo };
+    const resolvedPhone = body.societyPhone !== undefined ? societyPhone : String(rowField_(current, ["Society_Phone", "Contact_Phone", "Phone", "Mobile_No", "Contact_No"]) || "").trim();
+    const resolvedEmail = body.societyEmail !== undefined ? societyEmail : String(rowField_(current, ["Society_Email", "Email", "Email_ID", "Contact_Email"]) || "").trim();
+    const resolvedLogo = String(rowField_(current, ["Society_Logo", "Logo_URL", "Logo"]) || "").trim();
+    const updatedMeta = { societyCode: code, societyName, societyAddress, societyRegistrationNo, societyPhone: resolvedPhone, societyEmail: resolvedEmail, societyLogo: resolvedLogo };
     cache.put("SOC_META_" + sha256_(code), JSON.stringify(updatedMeta), 60);
     session.societyName = societyName;
     session.societyAddress = societyAddress;
     session.societyRegistrationNo = societyRegistrationNo;
+    session.societyPhone = resolvedPhone;
+    session.societyEmail = resolvedEmail;
+    session.societyLogo = resolvedLogo;
     if (body && body.token) {
       cache.put("SESSION_" + body.token, JSON.stringify(session), CONFIG.SESSION_TTL_SECONDS);
     }
@@ -5145,7 +5250,10 @@ function findRowsByHeaderValue_(sh,header,value){
   }
   const target=String(value).trim().toUpperCase(),out=[];
   for(let i=0;i<values.length;i++){
-    if(String(display[i][col]||"").trim().toUpperCase()!==target)continue;
+    const disp=display[i][col];
+    const raw=values[i][col];
+    const cellText=(disp!=null&&String(disp).trim()!=="")?String(disp):String(raw==null?"":raw);
+    if(cellText.trim().toUpperCase()!==target)continue;
     const obj=objectFromRow_(headers,values[i]);obj.__row=i+2;out.push(obj);
   }
   return out;

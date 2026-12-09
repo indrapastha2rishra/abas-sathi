@@ -719,4 +719,45 @@ test('linkPaymentHistoryWithAllocations reports non-PII diagnostics for linked, 
   assert.deepEqual(res.diagnostics.unmatchedAllocationTransactionIds, ['TXN-NON-EXISTENT']);
 });
 
+test('linkPaymentHistoryWithAllocations preserves Confirmed receipts that have zero Bill Wise Details rows', () => {
+  const advanceOnlyReceipt: FundInflowRegister = {
+    Transaction_ID: 'TXN-ADV-ONLY',
+    Receipt_Number: 'RCT-2026-0555',
+    Date_Of_Received: '2026-08-01',
+    PropertyID: 'PROP-101',
+    Ownership_ID: 'OSH-001',
+    OwnerID: 'OWNR-1',
+    Flat_No: '101',
+    Owner_Name: 'Kartick Das',
+    Received_Amount: 4000,
+    Received_Mode: 'NEFT',
+    Received_Reference: 'NEFT-ADV-555',
+    Bank_Account: '',
+    Unallocated_Amount: 4000,
+    Remarks: 'Pure advance credit',
+    File_Reference: '',
+    Created_By: 'USR001',
+    Created_At: '2026-08-01',
+    Receipt_Status: 'Confirmed',
+  };
+
+  const res = linkPaymentHistoryWithAllocations({
+    receipts: [advanceOnlyReceipt],
+    billAllocations: [],
+    invoices: [],
+    properties,
+    owners,
+    ownerships,
+  });
+
+  assert.equal(res.entries.length, 1);
+  assert.equal(res.entries[0].isConfirmed, true);
+  assert.equal(res.entries[0].allocatedAmount, 0);
+  assert.equal(res.entries[0].unallocatedAmount, 4000);
+  assert.equal(res.entries[0].linkedAllocations.length, 0);
+  assert.equal(res.summary.confirmedReceivedTotal, 4000);
+  assert.equal(res.summary.unallocatedTotal, 4000);
+});
+
+
 

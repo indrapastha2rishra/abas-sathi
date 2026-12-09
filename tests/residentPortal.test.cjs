@@ -747,3 +747,60 @@ test('Resident getModuleData supports financialYears and FY+Month filtered invoi
   assert.equal(nov2025.status, 'success');
   assert.deepEqual(nov2025.data.map((i) => i.InvoiceID), ['INV-FY25-NOV']);
 });
+
+test('Resident wrong Ownership_ID or wrong OwnerID fails closed at login and on active sessions', () => {
+  const wrongOwnLogin = createResidentHarness({
+    userRowOverride: { propertyId: 'PROP-101', ownershipId: 'OWN-WRONG-999', ownerId: 'OWNR-1' },
+    skipLogin: true,
+  });
+  const badOwnLoginRes = wrongOwnLogin.callPost({ action: 'login', societyCode: 'SO001', loginId: 'res101', password: 'ResPass#2026A' });
+  assert.equal(badOwnLoginRes.status, 'error');
+
+  const wrongOwnerLogin = createResidentHarness({
+    userRowOverride: { propertyId: 'PROP-101', ownershipId: 'OWN-101', ownerId: 'OWNR-WRONG-999' },
+    skipLogin: true,
+  });
+  const badOwnerLoginRes = wrongOwnerLogin.callPost({ action: 'login', societyCode: 'SO001', loginId: 'res101', password: 'ResPass#2026A' });
+  assert.equal(badOwnerLoginRes.status, 'error');
+
+  // Even for an already-logged-in session, if Ownership History becomes transferred/mismatched or OwnerID mismatches, data endpoints fail closed.
+  const activeHarness = createResidentHarness();
+  const ownSh = activeHarness.societySs.getSheetByName('Ownership History');
+  ownSh._data[1][2] = 'OWNR-OTHER'; // OwnerID changed on active ownership row -> session.ownerId mismatches
+  const wrongOwnerDash = activeHarness.callPost({ action: 'getRoleDashboardData', token: activeHarness.token, refresh: true });
+  assert.equal(wrongOwnerDash.status, 'error');
+  assert.match(wrongOwnerDash.message, /OwnerID does not match/i);
+
+  const wrongOwnerRec = activeHarness.callPost({ action: 'getModuleData', token: activeHarness.token, module: 'receipts', refresh: true });
+  assert.equal(wrongOwnerRec.status, 'error');
+  assert.match(wrongOwnerRec.message, /OwnerID does not match/i);
+
+  ownSh._data[1][3] = 'Transferred'; // Ownership becomes inactive
+  ownSh._data[1][2] = 'OWNR-1';
+  const inactiveOwnDash = activeHarness.callPost({ action: 'getRoleDashboardData', token: activeHarness.token, refresh: true });
+  assert.equal(inactiveOwnDash.status, 'error');
+  assert.match(inactiveOwnDash.message, /ownership mapping not found or inactive/i);
+});
+
+test('Resident with Fund Inflow permission can load resident_history modules (receipts, billWiseDetails, properties, owners, ownershipHistory, financialYears)', () => {
+  const fundInflowOnlyHarness = createResidentHarness({
+    rolePermissionRows: [
+      ['Permission_ID', 'Role', 'Module_Name', 'Can_View', 'Can_Create', 'Can_Edit', 'Can_Delete', 'Can_Approve', 'Remarks'],
+      ['RP1', 'Resident', 'Fund Inflow', true, false, false, false, false, ''],
+    ],
+  });
+  for (const mod of ['receipts', 'billWiseDetails', 'properties', 'owners', 'ownershipHistory', 'invoices', 'financialYears']) {
+    const res = fundInflowOnlyHarness.callPost({ action: 'getModuleData', token: fundInflowOnlyHarness.token, module: mod });
+    assert.equal(res.status, 'success', `Expected ${mod} to succeed under Fund Inflow permission, got: ${res.message}`);
+  }
+});
+
+test('getModuleData surfaces explicit missing column error when Fund Inflow Register lacks Transaction_ID', () => {
+  const harness = createResidentHarness();
+  const inflowSheet = harness.societySs.getSheetByName('Fund Inflow Register');
+  inflowSheet._data[0][0] = 'Bad_Txn_Col';
+  const res = harness.callPost({ action: 'getModuleData', token: harness.token, module: 'receipts' });
+  assert.equal(res.status, 'error');
+  assert.match(res.message, /Required column\(s\) missing in Fund Inflow Register: Transaction_ID/);
+});
+
