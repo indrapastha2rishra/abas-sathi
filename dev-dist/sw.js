@@ -69,7 +69,11 @@ if (!self.define) {
 }
 define(['./workbox-43e44e5a'], (function (workbox) { 'use strict';
 
-  self.skipWaiting();
+  self.addEventListener('message', event => {
+    if (event.data && event.data.type === 'SKIP_WAITING') {
+      self.skipWaiting();
+    }
+  });
   workbox.clientsClaim();
   /**
    * The precacheAndRoute() method efficiently caches and responds to
@@ -78,13 +82,14 @@ define(['./workbox-43e44e5a'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "/abas-sathi/index.html",
-    "revision": "0.d5j7pp31cig"
+    "revision": "0.kdvdo8b3908"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("/abas-sathi/index.html"), {
     allowlist: [/^\/$/],
-    denylist: [/^\/api\//, /^\/abas-sathi\/api\//]
+    denylist: [/^\/api\//, /^\/abas-sathi\/api\//, /\/version\.json(?:\?.*)?$/i]
   }));
+  workbox.registerRoute(/\/version\.json(?:\?.*)?$/i, new workbox.NetworkOnly(), 'GET');
   workbox.registerRoute(/^https:\/\/script\.google(?:usercontent)?\.com\/.*/i, new workbox.NetworkOnly(), 'GET');
   workbox.registerRoute(/\/api\/.*/i, new workbox.NetworkOnly(), 'GET');
   workbox.registerRoute(/^https:\/\/fonts\.googleapis\.com\/.*/i, new workbox.CacheFirst({
