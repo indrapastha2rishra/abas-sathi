@@ -5,16 +5,12 @@
 
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import type { UserRole } from '../../types/database';
-import { tx, translateRole } from '../../utils/i18n';
-import { ADMIN_PREVIEW_ROLES } from '../../utils/rolePreviewHelpers';
 import {
   Menu,
   Languages,
   Bell,
   UserRound,
   Home,
-  Shield,
   RefreshCw,
   CheckCircle2,
   AlertCircle,
@@ -33,7 +29,6 @@ export const Header: React.FC<Props> = ({ onToggleSidebar }) => {
     actualRole,
     isResidentMode,
     toggleResidentMode,
-    setActiveRole,
     activityRequests,
     receipts,
     setActiveTab,
@@ -125,28 +120,6 @@ export const Header: React.FC<Props> = ({ onToggleSidebar }) => {
             <Languages className="h-4 w-4 text-[#536B4D]" />
             <span className="font-bold">{language === 'en' ? 'বাংলা' : 'English'}</span>
           </button>
-
-          {actualRole === 'Admin' && (
-            <div className="flex items-center gap-1.5 rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-2.5 py-1.5">
-              <Shield className="h-3.5 w-3.5 text-[#536B4D] shrink-0" />
-              <span className="hidden lg:inline text-[11px] font-semibold text-[#29352D]/70">
-                {tx(language, 'View:', 'ভিউ:')}
-              </span>
-              <select
-                aria-label={tx(language, 'Switch Dashboard View', 'ড্যাশবোর্ড ভিউ পরিবর্তন করুন')}
-                data-testid="admin-role-switcher"
-                value={activeRole}
-                onChange={(e) => setActiveRole(e.target.value as UserRole)}
-                className="bg-transparent text-xs font-bold text-[#29352D] focus:outline-none cursor-pointer pr-1"
-              >
-                {ADMIN_PREVIEW_ROLES.map((r) => (
-                  <option key={r} value={r}>
-                    {translateRole(r, language)}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
 
           {['Committee','Accountant'].includes(actualRole) && (
             <button
