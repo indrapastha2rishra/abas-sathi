@@ -55,7 +55,12 @@ import {
   writeScopedSnapshotModules,
 } from '../utils/localDataCache';
 import { matchesFinancialYearAndMonth } from '../utils/registerPeriodFilter';
-import { filterResidentScopedRecords, type ResidentOwnershipEditableFields } from '../utils/residentPortalHelpers';
+import {
+  filterResidentScopedRecords,
+  type ActiveFinancialYearRef,
+  type ResidentFinancialSummaryData,
+  type ResidentOwnershipEditableFields,
+} from '../utils/residentPortalHelpers';
 import {
   buildPreviewScopeSegment,
   canSwitchToPreviewRole,
@@ -178,6 +183,8 @@ interface AppContextType {
   accountHeads: AccountHeadMaster[];
   propertyUtilities: PropertyUtilityDetails[];
   users: UserMaster[];
+  activeFinancialYear: ActiveFinancialYearRef | null;
+  residentFinancialSummary: ResidentFinancialSummaryData | null;
   isRefreshingData: boolean;
   isDashboardLoading: boolean;
   dataLoadError: string;
@@ -448,6 +455,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
   });
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [periodDataRevision, setPeriodDataRevision] = useState(0);
+  const [activeFinancialYear, setActiveFinancialYear] = useState<ActiveFinancialYearRef | null>(() => {
+    try {
+      const s = initialSession || {};
+      const summaryCacheKey = s.societyCode && s.user?.userId ? `abasSathiDashboardSummary:${s.societyCode}:${s.user.userId}` : '';
+      const cachedSummary = summaryCacheKey ? JSON.parse(sessionStorage.getItem(summaryCacheKey) || 'null') : null;
+      return cachedSummary?.activeFinancialYear || null;
+    } catch {
+      return null;
+    }
+  });
+  const [residentFinancialSummary, setResidentFinancialSummary] = useState<ResidentFinancialSummaryData | null>(() => {
+    try {
+      const s = initialSession || {};
+      const summaryCacheKey = s.societyCode && s.user?.userId ? `abasSathiDashboardSummary:${s.societyCode}:${s.user.userId}` : '';
+      const cachedSummary = summaryCacheKey ? JSON.parse(sessionStorage.getItem(summaryCacheKey) || 'null') : null;
+      return cachedSummary?.residentFinancialSummary || null;
+    } catch {
+      return null;
+    }
+  });
   const [isRefreshingData, setIsRefreshingData] = useState(false);
   const [isDashboardLoading, setIsDashboardLoading] = useState(false);
   const [dataLoadError, setDataLoadError] = useState('');
@@ -1209,7 +1236,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         if (activeTab === 'dashboard') {
           // Check if dashboard modules are already warm (<30s); otherwise fetch getRoleDashboardData once and populate all module caches.
           const dashCoreCandidates = activeRole === 'Resident'
-            ? ['properties','invoices','receipts','billWiseDetails','activityRequests','notices','gallery','galleryPhotos']
+            ? ['properties','owners','ownershipHistory','financialYears','invoices','receipts','billWiseDetails','activityRequests','notices','gallery','galleryPhotos']
             : ['properties','owners','ownershipHistory','tenants','rates','financialYears','invoices','receipts','billWiseDetails','expenses','activityRequests','notices','gallery','galleryPhotos','preventiveMaintenance',...(['Admin', 'Accountant'].includes(activeRole) ? ['bankAccounts'] : [])];
           const dashCoreModules = rolePermissions.length > 0
             ? dashCoreCandidates.filter((mod) => permittedRequested.includes(mod))
@@ -1236,6 +1263,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
                 if (cachedSummary.society && !cancelled) {
                   const nextSoc = buildSocietySettings(cachedSummary.society, session);
                   setSocietySettings(nextSoc);
+                }
+                if (cachedSummary.activeFinancialYear && !cancelled) {
+                  setActiveFinancialYear(cachedSummary.activeFinancialYear);
+                }
+                if (cachedSummary.residentFinancialSummary && !cancelled) {
+                  setResidentFinancialSummary(cachedSummary.residentFinancialSummary);
                 }
               }
             } catch {}
@@ -1274,6 +1307,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
                     setSocietySettings(nextSoc);
                     syncSocietyToSession(nextSoc);
                   }
+                  if (result.activeFinancialYear && !cancelled) {
+                    setActiveFinancialYear(result.activeFinancialYear);
+                  }
+                  if (result.residentFinancialSummary && !cancelled) {
+                    setResidentFinancialSummary(result.residentFinancialSummary);
+                  } else if (activeRole !== 'Resident' && !cancelled) {
+                    setResidentFinancialSummary(null);
+                  }
+                  try {
+                    sessionStorage.setItem(summaryCacheKey, JSON.stringify({
+                      at: Date.now(),
+                      summary: result.summary || {},
+                      society: result.society || {},
+                      ...(result.activeFinancialYear ? { activeFinancialYear: result.activeFinancialYear } : {}),
+                      ...(result.residentFinancialSummary ? { residentFinancialSummary: result.residentFinancialSummary } : {}),
+                    }));
+                  } catch {}
                   writeScopedSnapshotModules(scopeKey, snapshotUpdates, now);
                   dashLoadedOk = true;
                   advanceHonestSyncStep('loading');
@@ -1351,11 +1401,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
             }
             await apiCall<any>('getDashboardSummary', { viewAsResident: isResidentMode })
               .then((result) => {
-                try { sessionStorage.setItem(summaryCacheKey, JSON.stringify({ at: Date.now(), summary: result.summary || {}, society: result.society || {} })); } catch {}
+                try {
+                  sessionStorage.setItem(summaryCacheKey, JSON.stringify({
+                    at: Date.now(),
+                    summary: result.summary || {},
+                    society: result.society || {},
+                    ...(result.activeFinancialYear ? { activeFinancialYear: result.activeFinancialYear } : {}),
+                    ...(result.residentFinancialSummary ? { residentFinancialSummary: result.residentFinancialSummary } : {}),
+                  }));
+                } catch {}
                 if (result.society && !cancelled) {
                   const nextSoc = buildSocietySettings(result.society, session);
                   setSocietySettings(nextSoc);
                   syncSocietyToSession(nextSoc);
+                }
+                if (result.activeFinancialYear && !cancelled) {
+                  setActiveFinancialYear(result.activeFinancialYear);
+                }
+                if (result.residentFinancialSummary && !cancelled) {
+                  setResidentFinancialSummary(result.residentFinancialSummary);
                 }
                 console.info('ABAS SATHI dashboard summary timing', { role: activeRole, status: result.status || 'unknown' });
                 advanceHonestSyncStep('summary');
@@ -1371,16 +1435,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
           }
         } else {
           // Progressive per-module loading: each screen updates as soon as each module resolves.
+          const summaryCacheKey = currentPreviewScope
+            ? `abasSathiDashboardSummary:${session.societyCode}:${session.user?.userId}:${currentPreviewScope}`
+            : `abasSathiDashboardSummary:${session.societyCode}:${session.user?.userId}`;
+          const needsResidentFinancialSummary =
+            activeRole === 'Resident' &&
+            ['resident_bills', 'resident_pay', 'resident_history', 'resident_reports'].includes(activeTab);
+          let hasFreshResidentSummary = false;
+          if (needsResidentFinancialSummary && !isForcedRefresh) {
+            try {
+              const cachedSummary = JSON.parse(sessionStorage.getItem(summaryCacheKey) || 'null');
+              if (cachedSummary && Date.now() - Number(cachedSummary.at || 0) < 60000 && cachedSummary.residentFinancialSummary) {
+                hasFreshResidentSummary = true;
+                if (!cancelled) {
+                  if (cachedSummary.activeFinancialYear) setActiveFinancialYear(cachedSummary.activeFinancialYear);
+                  setResidentFinancialSummary(cachedSummary.residentFinancialSummary);
+                }
+              }
+            } catch {}
+          }
+          const shouldFetchResidentSummary = needsResidentFinancialSummary && !hasFreshResidentSummary;
+
           const uncachedModules = permittedRequested.filter((mod) => {
             if (isForcedRefresh) return true;
             const c = moduleDataCache.current.get(`${scopeKey}:${mod}`);
             return !c || Date.now() - c.at >= readCacheTtlMs;
           });
-          if (uncachedModules.length > 0 || isForcedRefresh) {
-            beginHonestSync(Math.max(1, uncachedModules.length), 'loading');
+          if (uncachedModules.length > 0 || isForcedRefresh || shouldFetchResidentSummary) {
+            beginHonestSync(Math.max(1, uncachedModules.length + (shouldFetchResidentSummary ? 1 : 0)), 'loading');
           }
           let capturedTabError = '';
-          const tasks = permittedRequested.map((mod) => {
+          const tasks: Array<Promise<unknown>> = permittedRequested.map((mod) => {
             const needsNetwork = isForcedRefresh || uncachedModules.includes(mod);
             if (mod === 'rolePermissions') {
               return loadPermissionsFast().finally(() => {
@@ -1402,6 +1487,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
                 }
               });
           });
+          if (shouldFetchResidentSummary) {
+            tasks.push(
+              apiCall<any>('getDashboardSummary', {
+                viewAsResident: isResidentMode,
+                ...(isForcedRefresh ? { refresh: true } : {}),
+              })
+                .then((result) => {
+                  try {
+                    sessionStorage.setItem(summaryCacheKey, JSON.stringify({
+                      at: Date.now(),
+                      summary: result.summary || {},
+                      society: result.society || {},
+                      ...(result.activeFinancialYear ? { activeFinancialYear: result.activeFinancialYear } : {}),
+                      ...(result.residentFinancialSummary ? { residentFinancialSummary: result.residentFinancialSummary } : {}),
+                    }));
+                  } catch {}
+                  if (!cancelled) {
+                    if (result.activeFinancialYear) setActiveFinancialYear(result.activeFinancialYear);
+                    if (result.residentFinancialSummary) setResidentFinancialSummary(result.residentFinancialSummary);
+                  }
+                  advanceHonestSyncStep('summary');
+                })
+                .catch(() => {
+                  advanceHonestSyncStep('summary');
+                })
+            );
+          }
           await Promise.allSettled(tasks);
           if (!cancelled) {
             if (capturedTabError) {
@@ -1843,6 +1955,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       });
       if (target.propertyId) setPreviewPropertyIdState(target.propertyId);
     }
+    setResidentFinancialSummary(null);
     setIsResidentMode(role === 'Resident' && actualRole !== 'Resident');
     setActiveRole(role);
     setActiveTab('dashboard');
@@ -1865,6 +1978,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       setCurrentUser((prev) => ({ ...prev, Ownership_ID: String(matchedOwnershipId) }));
     }
     if (!currentUser.PropertyID || (!currentUser.Ownership_ID && !matchedOwnershipId)) return false;
+    setResidentFinancialSummary(null);
     setIsResidentMode(prev => {
       const next = !prev;
       setActiveRole(next ? 'Resident' : actualRole);
@@ -1885,12 +1999,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     if (effectiveRole === 'Resident') {
       const residentAliases: Record<string, string[]> = {
         dashboard: ['Dashboard', 'Resident Portal'],
-        resident_flat: ['My Flat', 'Properties & Residents'],
-        resident_bills: ['My Bills', 'Maintenance & Invoices'],
+        resident_flat: ['My Flat', 'Properties & Residents', 'Resident Portal'],
+        resident_bills: ['My Bills', 'Maintenance & Invoices', 'Resident Portal'],
         resident_pay: ['Pay Now', 'Payments'],
-        resident_history: ['Payment History', 'Payments', 'Fund Inflow'],
-        resident_requests: ['Activity Requests'],
-        resident_notices: ['Notices & Gallery', 'Notices', 'Gallery'],
+        resident_history: ['Payment History', 'Payments', 'Fund Inflow', 'Resident Portal'],
+        resident_requests: ['Activity Requests', 'Resident Portal'],
+        resident_notices: ['Notices & Gallery', 'Notices', 'Gallery', 'Resident Portal'],
         resident_reports: ['Resident Portal', 'Reports', 'My Bills'],
       };
       const candidates = residentAliases[tab];
@@ -2537,6 +2651,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         accountHeads,
         propertyUtilities,
         users,
+        activeFinancialYear,
+        residentFinancialSummary,
         isRefreshingData,
         isDashboardLoading,
         dataLoadError,

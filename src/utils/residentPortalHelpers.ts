@@ -25,6 +25,7 @@ import {
   isExcludedInvoiceStatus,
   roundMoney,
 } from './invoiceOutstanding';
+import { matchesFinancialYearAndMonth } from './registerPeriodFilter';
 import { toReportAmount, toReportDateKey } from './reportHelpers';
 
 export const normId = (value: unknown): string => String(value ?? '').trim().toUpperCase();
@@ -295,6 +296,37 @@ export function sortActivityRequestsNewestFirst<T extends Partial<ActivityReques
   });
 }
 
+export interface ActiveFinancialYearRef {
+  fyId?: string;
+  fyName?: string;
+  startDate: string;
+  endDate: string;
+}
+
+export interface ResidentFinancialSummaryData {
+  activeFyId?: string;
+  activeFyName?: string;
+  activeFyStartDate?: string;
+  activeFyEndDate?: string;
+  previousFyOutstanding: number;
+  previousFyOpeningUnpaid?: number;
+  currentFyOutstanding: number;
+  totalOutstanding: number;
+  previousFyUnpaidCount?: number;
+  currentFyUnpaidCount?: number;
+  unpaidOrPartialCount?: number;
+  overdueCount?: number;
+  nextDueDate?: string;
+  activeFyBilled?: number;
+  activeFyPaidAgainstBills?: number;
+  activeFyConfirmedReceiptsCount?: number;
+  activeFyConfirmedReceivedTotal?: number;
+  activeFyPendingVerificationCount?: number;
+  activeFyPendingVerificationAmount?: number;
+  activeFyAdvanceCreditTotal?: number;
+  unpaidPreviousFyInvoices?: InvoiceRegister[];
+}
+
 export function summarizeResidentPortalData(params: {
   property: PropertyMaster | null;
   ownershipId?: string | null;
@@ -311,6 +343,9 @@ export function summarizeResidentPortalData(params: {
   notices: NoticeMaster[];
   gallery: GalleryMaster[];
   galleryPhotos: GalleryPhoto[];
+  activeFy?: ActiveFinancialYearRef | null;
+  residentFinancialSummary?: ResidentFinancialSummaryData | null;
+  unpaidPreviousFyInvoices?: InvoiceRegister[];
   now?: Date;
 }) {
   const now = params.now || new Date();
@@ -359,20 +394,120 @@ export function summarizeResidentPortalData(params: {
     requestedByUserId: params.userId || undefined,
   });
 
-  const billMetrics = sortResidentInvoicesNewestFirst(
-    calculateResidentInvoiceMetrics(myInvoicesRaw, myReceiptsRaw, myAllocations, now)
-  );
-  const sortedReceipts = sortResidentReceiptsNewestFirst(myReceiptsRaw);
+  const allBillMetrics = calculateResidentInvoiceMetrics(myInvoicesRaw, myReceiptsRaw, myAllocations, now);
+  const activeFy =
+    params.activeFy && params.activeFy.startDate && params.activeFy.endDate ? params.activeFy : null;
+
+  const billMetricsRaw = activeFy
+    ? allBillMetrics.filter((inv) =>
+        matchesFinancialYearAndMonth(
+          inv.Billing_Date || inv.Bill_Period_From || inv.Created_At,
+          activeFy.startDate,
+          activeFy.endDate,
+          0
+        )
+      )
+    : allBillMetrics;
+  const billMetrics = sortResidentInvoicesNewestFirst(billMetricsRaw);
+
+  const receiptsRawForList = activeFy
+    ? myReceiptsRaw.filter((rec) =>
+        matchesFinancialYearAndMonth(
+          rec.Date_Of_Received || (rec as any).Date_of_Received || (rec as any).Received_Date || rec.Created_At,
+          activeFy.startDate,
+          activeFy.endDate,
+          0
+        )
+      )
+    : myReceiptsRaw;
+  const sortedReceipts = sortResidentReceiptsNewestFirst(receiptsRawForList);
   const sortedRequests = sortActivityRequestsNewestFirst(myRequestsRaw);
 
   const totalBilled = roundMoney(billMetrics.reduce((s, i) => s + Math.max(0, toReportAmount(i.Net_Charge_Amount)), 0));
   const totalPaidAgainstBills = roundMoney(billMetrics.reduce((s, i) => s + Math.max(0, toReportAmount(i.Paid_Amount)), 0));
-  const totalOutstanding = roundMoney(billMetrics.reduce((s, i) => s + Math.max(0, toReportAmount(i.Outstanding_Amount)), 0));
+  const currentFyOutstanding = roundMoney(
+    billMetrics.reduce((s, i) => s + Math.max(0, toReportAmount(i.Outstanding_Amount)), 0)
+  );
+
+  // Preserve unpaid previous FY invoices from either server-computed unpaidPreviousFyInvoices OR full-history myInvoicesRaw
+  const activeInvoiceKeys = new Set(
+    billMetrics.map((i) => normId(i.InvoiceID || i.Invoice_Number)).filter(Boolean)
+  );
+  const prevUnpaidMap = new Map<string, { invoice: InvoiceRegister; outstanding: number; dueDate: string }>();
+  const hasServerPrevUnpaid =
+    Array.isArray(params.unpaidPreviousFyInvoices) ||
+    Array.isArray(params.residentFinancialSummary?.unpaidPreviousFyInvoices);
+
+  if (activeFy && !hasServerPrevUnpaid) {
+    allBillMetrics.forEach((inv) => {
+      const key = normId(inv.InvoiceID || inv.Invoice_Number);
+      if (!key || activeInvoiceKeys.has(key)) return;
+      if (isExcludedInvoiceStatus(inv.Invoice_Status) || normText(inv.Invoice_Status) === 'paid') return;
+      const out = roundMoney(Math.max(0, toReportAmount(inv.Outstanding_Amount)));
+      if (out <= 0) return;
+      prevUnpaidMap.set(key, {
+        invoice: inv as unknown as InvoiceRegister,
+        outstanding: out,
+        dueDate: toReportDateKey(inv.Due_Date) || '',
+      });
+    });
+  }
+
+  const rawPrevSummaryList =
+    params.unpaidPreviousFyInvoices ??
+    params.residentFinancialSummary?.unpaidPreviousFyInvoices ??
+    [];
+  const scopedPrevSummaryList = filterResidentScopedRecords(
+    rawPrevSummaryList,
+    pid,
+    effectiveOwnershipId,
+    { ownerIds: verifiedOwnerIds }
+  );
+  scopedPrevSummaryList.forEach((inv) => {
+    const key = normId(inv.InvoiceID || inv.Invoice_Number);
+    if (!key || activeInvoiceKeys.has(key) || prevUnpaidMap.has(key)) return;
+    if (isExcludedInvoiceStatus(inv.Invoice_Status)) return;
+    const out = roundMoney(
+      Math.max(0, toReportAmount((inv as any).Calculated_Outstanding ?? inv.Outstanding_Amount))
+    );
+    if (out <= 0) return;
+    prevUnpaidMap.set(key, {
+      invoice: inv,
+      outstanding: out,
+      dueDate: toReportDateKey(inv.Due_Date) || '',
+    });
+  });
+
+  const previousFyUnpaidRows = Array.from(prevUnpaidMap.values());
+  const previousFyOutstanding =
+    previousFyUnpaidRows.length > 0
+      ? roundMoney(previousFyUnpaidRows.reduce((s, r) => s + r.outstanding, 0))
+      : activeFy && params.residentFinancialSummary
+      ? roundMoney(Math.max(0, toReportAmount(params.residentFinancialSummary.previousFyOutstanding)))
+      : 0;
+  const previousFyUnpaidCount =
+    previousFyUnpaidRows.length > 0
+      ? previousFyUnpaidRows.length
+      : activeFy && params.residentFinancialSummary
+      ? Math.max(0, Number(params.residentFinancialSummary.previousFyUnpaidCount || 0))
+      : 0;
+  const previousFyOpeningUnpaid =
+    activeFy && params.residentFinancialSummary && typeof params.residentFinancialSummary.previousFyOpeningUnpaid === 'number'
+      ? roundMoney(Math.max(0, toReportAmount(params.residentFinancialSummary.previousFyOpeningUnpaid)))
+      : previousFyOutstanding;
+
+  const totalOutstanding = roundMoney(previousFyOutstanding + currentFyOutstanding);
 
   const unpaidMetrics = billMetrics.filter((i) => toReportAmount(i.Outstanding_Amount) > 0);
-  const earliestUnpaid = [...unpaidMetrics].sort((a, b) =>
-    (toReportDateKey(a.Due_Date) || '9999-12-31').localeCompare(toReportDateKey(b.Due_Date) || '9999-12-31')
-  )[0];
+  const dueDateCandidates: string[] = [
+    ...unpaidMetrics.map((i) => toReportDateKey(i.Due_Date)).filter(Boolean),
+    ...previousFyUnpaidRows.map((r) => r.dueDate).filter(Boolean),
+  ];
+  if (dueDateCandidates.length === 0 && activeFy && params.residentFinancialSummary?.nextDueDate) {
+    dueDateCandidates.push(toReportDateKey(params.residentFinancialSummary.nextDueDate));
+  }
+  const earliestUnpaidDue = dueDateCandidates.filter(Boolean).sort((a, b) => a.localeCompare(b))[0] || '';
+  const prevOverdueCount = previousFyUnpaidRows.filter((r) => r.dueDate && r.dueDate < todayKey).length;
 
   const {
     confirmedReceipts,
@@ -419,11 +554,16 @@ export function summarizeResidentPortalData(params: {
     activeGalleryEvents,
     totalBilled,
     totalPaidAgainstBills,
+    previousFyOutstanding,
+    previousFyOpeningUnpaid,
+    currentFyOutstanding,
     totalOutstanding,
-    nextDueDate: earliestUnpaid?.Due_Date || '',
+    previousFyUnpaidCount,
+    unpaidPreviousFyInvoices: previousFyUnpaidRows.map((r) => r.invoice),
+    nextDueDate: earliestUnpaidDue,
     paidBillCount: billMetrics.filter((i) => i.Invoice_Status === 'Paid').length,
-    unpaidOrPartialCount: unpaidMetrics.length,
-    overdueCount: billMetrics.filter((i) => i.Invoice_Status === 'Overdue').length,
+    unpaidOrPartialCount: unpaidMetrics.length + previousFyUnpaidCount,
+    overdueCount: billMetrics.filter((i) => i.Invoice_Status === 'Overdue').length + prevOverdueCount,
     confirmedReceiptsCount: confirmedReceipts.length,
     confirmedReceivedTotal,
     pendingVerificationCount: pendingReceipts.length,
@@ -451,7 +591,7 @@ export interface ResidentStatementRow {
 export function buildResidentStatementLedger(
   invoices: SortableInvoiceLike[],
   receipts: Array<Partial<FundInflowRegister>>,
-  options: { fromDate?: string; toDate?: string } = {}
+  options: { fromDate?: string; toDate?: string; previousBalanceOpening?: number } = {}
 ) {
   const events: Array<Omit<ResidentStatementRow, 'runningBalance'> & { sortOrder: number }> = [];
 
@@ -503,8 +643,9 @@ export function buildResidentStatementLedger(
     return a.refNo.localeCompare(b.refNo, undefined, { numeric: true, sensitivity: 'base' });
   });
 
-  let runningBalance = 0;
-  let openingBalance = 0;
+  const initialOpening = roundMoney(Math.max(0, Number(options.previousBalanceOpening || 0)));
+  let runningBalance = initialOpening;
+  let openingBalance = initialOpening;
   const fromKey = toReportDateKey(options.fromDate);
   const toKey = toReportDateKey(options.toDate);
   const rows: ResidentStatementRow[] = [];

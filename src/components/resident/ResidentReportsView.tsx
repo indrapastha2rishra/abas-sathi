@@ -12,6 +12,7 @@ import {
   summarizeResidentPortalData,
   toResidentStatementCsv,
 } from '../../utils/residentPortalHelpers';
+import { resolveActiveFinancialYearOption } from '../../utils/registerPeriodFilter';
 import {
   linkBillAllocationsWithReceipts,
   linkPaymentHistoryWithAllocations,
@@ -39,6 +40,9 @@ export const ResidentReportsView: React.FC = () => {
     notices,
     gallery,
     galleryPhotos,
+    financialYears,
+    activeFinancialYear,
+    residentFinancialSummary,
     setPreviewInvoice,
     setPreviewReceipt,
     refreshActiveData,
@@ -50,6 +54,10 @@ export const ResidentReportsView: React.FC = () => {
   const [toDate, setToDate] = useState('');
 
   const effectiveOwnershipId = residentOwnershipId ?? currentUser.Ownership_ID;
+  const residentActiveFy = useMemo(
+    () => resolveActiveFinancialYearOption(financialYears, undefined, activeFinancialYear),
+    [financialYears, activeFinancialYear]
+  );
 
   const summary = useMemo(
     () =>
@@ -68,6 +76,9 @@ export const ResidentReportsView: React.FC = () => {
         notices,
         gallery,
         galleryPhotos,
+        activeFy: residentActiveFy,
+        residentFinancialSummary,
+        unpaidPreviousFyInvoices: residentFinancialSummary?.unpaidPreviousFyInvoices,
       }),
     [
       residentProperty,
@@ -84,6 +95,8 @@ export const ResidentReportsView: React.FC = () => {
       notices,
       gallery,
       galleryPhotos,
+      residentActiveFy,
+      residentFinancialSummary,
     ]
   );
 
@@ -92,8 +105,14 @@ export const ResidentReportsView: React.FC = () => {
       buildResidentStatementLedger(summary.billMetrics, summary.sortedReceipts, {
         fromDate: fromDate || undefined,
         toDate: toDate || undefined,
+        previousBalanceOpening: summary.previousFyOpeningUnpaid,
       }),
-    [summary.billMetrics, summary.sortedReceipts, fromDate, toDate]
+    [summary.billMetrics, summary.sortedReceipts, summary.previousFyOpeningUnpaid, fromDate, toDate]
+  );
+
+  const mergedInvoicesForLinking = useMemo(
+    () => [...summary.billMetrics, ...(summary.unpaidPreviousFyInvoices || [])],
+    [summary.billMetrics, summary.unpaidPreviousFyInvoices]
   );
 
   const linkedHistory = useMemo(
@@ -101,12 +120,12 @@ export const ResidentReportsView: React.FC = () => {
       linkPaymentHistoryWithAllocations({
         receipts: summary.sortedReceipts,
         billAllocations: summary.myAllocations,
-        invoices: summary.billMetrics,
+        invoices: mergedInvoicesForLinking,
         properties: residentProperty ? [residentProperty] : [],
         owners,
         ownerships,
       }),
-    [summary.sortedReceipts, summary.myAllocations, summary.billMetrics, residentProperty, owners, ownerships]
+    [summary.sortedReceipts, summary.myAllocations, mergedInvoicesForLinking, residentProperty, owners, ownerships]
   );
 
   const linkedBillAllocations = useMemo(
@@ -114,12 +133,12 @@ export const ResidentReportsView: React.FC = () => {
       linkBillAllocationsWithReceipts({
         receipts: summary.sortedReceipts,
         billAllocations: summary.myAllocations,
-        invoices: summary.billMetrics,
+        invoices: mergedInvoicesForLinking,
         properties: residentProperty ? [residentProperty] : [],
         owners,
         ownerships,
       }),
-    [summary.sortedReceipts, summary.myAllocations, summary.billMetrics, residentProperty, owners, ownerships]
+    [summary.sortedReceipts, summary.myAllocations, mergedInvoicesForLinking, residentProperty, owners, ownerships]
   );
 
   const handleExportCsv = () => {
@@ -193,9 +212,14 @@ export const ResidentReportsView: React.FC = () => {
           <div className="mt-0.5 text-[11px] text-gray-500">{summary.confirmedReceiptsCount} {tx(language, 'receipt(s)', 'টি রসিদ')}</div>
         </div>
         <div className="rounded-2xl border border-red-100 bg-white p-4">
-          <div className="text-xs text-gray-500">{tx(language, 'Outstanding Dues', 'বকেয়া পাওনা')}</div>
+          <div className="text-xs text-gray-500">{tx(language, 'Total Outstanding Dues', 'সর্বমোট বকেয়া পাওনা')}</div>
           <div className="mt-1 text-lg font-bold text-red-700">{money(summary.totalOutstanding)}</div>
           <div className="mt-0.5 text-[11px] text-gray-500">{summary.unpaidOrPartialCount} {tx(language, 'open bill(s)', 'টি বকেয়া বিল')}</div>
+          {summary.previousFyOutstanding > 0 && (
+            <div className="mt-0.5 text-[10px] text-gray-500">
+              {tx(language, 'Prev FY', 'পূর্ববর্তী')}: {money(summary.previousFyOutstanding)} + {tx(language, 'Current FY', 'চলতি')}: {money(summary.currentFyOutstanding)}
+            </div>
+          )}
         </div>
         <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4">
           <div className="text-xs text-gray-500">{tx(language, 'Advance Credit', 'অগ্রিম স্থিতি')}</div>

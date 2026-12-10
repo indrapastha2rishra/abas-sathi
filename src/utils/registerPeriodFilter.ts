@@ -116,6 +116,56 @@ export function resolveDefaultFinancialYearId(
   return options[0].fyId;
 }
 
+export function resolveActiveFinancialYearOption(
+  financialYears: FinancialYearMaster[] = [],
+  referenceDate: Date = new Date(),
+  serverActiveFy?: { fyId?: string; fyName?: string; startDate?: string; endDate?: string } | null
+): FinancialYearOption {
+  const options = buildFinancialYearOptions(financialYears, referenceDate);
+  if (serverActiveFy && serverActiveFy.startDate && serverActiveFy.endDate) {
+    const srvStart = toReportDateKey(serverActiveFy.startDate);
+    const srvEnd = toReportDateKey(serverActiveFy.endDate);
+    const matched = options.find(
+      (opt) =>
+        (serverActiveFy.fyId && opt.fyId === serverActiveFy.fyId) ||
+        (srvStart && srvEnd && opt.startDate === srvStart && opt.endDate === srvEnd)
+    );
+    if (matched) return matched;
+    if (srvStart && srvEnd) {
+      return {
+        fyId: String(serverActiveFy.fyId || `${srvStart.slice(0, 4)}-${srvEnd.slice(2, 4)}`),
+        label: formatFinancialYearLabel({
+          Start_Date: srvStart,
+          End_Date: srvEnd,
+          FY_Name: serverActiveFy.fyName,
+          FY_ID: serverActiveFy.fyId,
+        }),
+        startDate: srvStart,
+        endDate: srvEnd,
+        isCurrent: true,
+      };
+    }
+  }
+  const isTrueFlag = (v: unknown) => ['true', '1', 'yes'].includes(String(v ?? '').trim().toLowerCase());
+  const statusOf = (fy: FinancialYearMaster) =>
+    String((fy as any).FY_Status ?? (fy as any).Status ?? '').trim().toLowerCase();
+  const activeRow =
+    (financialYears || []).find((fy) => isTrueFlag(fy.Is_Current) && statusOf(fy) !== 'closed') ||
+    (financialYears || []).find((fy) => statusOf(fy) === 'active') ||
+    (financialYears || []).find((fy) => isTrueFlag(fy.Is_Current));
+  if (activeRow) {
+    const activeId = String(activeRow.FY_ID || formatFinancialYearLabel(activeRow));
+    const matchedActive = options.find((opt) => opt.fyId === activeId);
+    if (matchedActive) return matchedActive;
+  }
+  const todayKey = formatLocalDateKey(referenceDate);
+  const byDate = options.find((opt) => opt.startDate && opt.endDate && todayKey >= opt.startDate && todayKey <= opt.endDate);
+  if (byDate) return byDate;
+  const byFlag = options.find((opt) => opt.isCurrent);
+  if (byFlag) return byFlag;
+  return options[0] || getFallbackFinancialYear(referenceDate);
+}
+
 export function resolveDefaultMonth(referenceDate: Date = new Date()): number {
   return referenceDate.getMonth() + 1;
 }

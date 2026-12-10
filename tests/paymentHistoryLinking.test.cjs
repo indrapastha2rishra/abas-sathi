@@ -522,11 +522,11 @@ test('Resident blank Ownership_ID fallback allows matching PropertyID + verified
   const recSh = societySs.getSheetByName('Fund Inflow Register');
   const allocSh = societySs.getSheetByName('Bill Wise Details');
 
-  // Legacy receipt with blank Ownership_ID belonging to current verified owner (OWNR-1) -> MUST BE VISIBLE
+  // Legacy receipt with blank Ownership_ID belonging to current verified owner (OWNR-1) within Active FY -> MUST BE VISIBLE
   recSh.appendRow([
     'TXN-LEGACY-BLANK-OID-VALID',
-    'RCT-2025-0099',
-    '2025-11-15',
+    'RCT-2026-0099',
+    '2026-05-15',
     'PROP-101',
     '',
     'OWNR-1',
@@ -540,7 +540,7 @@ test('Resident blank Ownership_ID fallback allows matching PropertyID + verified
     'Legacy owner-verified receipt',
     '',
     'USR-ADM1',
-    '2025-11-15',
+    '2026-05-15',
     'Confirmed',
   ]);
   allocSh.appendRow([
@@ -556,10 +556,32 @@ test('Resident blank Ownership_ID fallback allows matching PropertyID + verified
     2000,
     1000,
     1000,
-    '2025-11-15',
+    '2026-05-15',
     'Active',
     'USR-ADM1',
+    '2026-05-15',
+  ]);
+
+  // Prior-FY receipt for current owner (FY-2025-26) -> MUST BE EXCLUDED for Resident, INCLUDED for Staff
+  recSh.appendRow([
+    'TXN-PRIOR-FY-ONLY',
+    'RCT-2025-0088',
     '2025-11-15',
+    'PROP-101',
+    'OSH-001',
+    'OWNR-1',
+    '101',
+    'Kartick Das',
+    1500,
+    'UPI',
+    'UPI-PRIOR-88',
+    'BA-1',
+    0,
+    'Prior FY receipt',
+    '',
+    'USR-ADM1',
+    '2025-11-15',
+    'Confirmed',
   ]);
 
   // Legacy receipt on same PropertyID with blank Ownership_ID and PREVIOUS owner (OWNR-2) -> MUST BE BLOCKED
@@ -634,6 +656,7 @@ test('Resident blank Ownership_ID fallback allows matching PropertyID + verified
   assert.ok(resTxns.includes('TXN-LEGACY-101'));
   assert.ok(resTxns.includes('TXN-LEGACY-BLANK-OID-VALID'));
   assert.ok(resTxns.includes('TXN-PENDING-101'));
+  assert.ok(!resTxns.includes('TXN-PRIOR-FY-ONLY'));
   assert.ok(!resTxns.includes('TXN-LEGACY-BLANK-OID-PREV-OWNER'));
   assert.ok(!resTxns.includes('TXN-LEGACY-BLANK-OID-BLANK-OWNER'));
   assert.ok(!resTxns.includes('TXN-102-OTHER'));
@@ -648,6 +671,7 @@ test('Resident blank Ownership_ID fallback allows matching PropertyID + verified
   assert.equal(staffAll.status, 'success');
   assert.equal(staffAll.data[0].Transaction_ID, 'TXN-PENDING-101');
   assert.ok(staffAll.data.some((r) => r.Transaction_ID === 'TXN-LEGACY-BLANK-OID-VALID'));
+  assert.ok(staffAll.data.some((r) => r.Transaction_ID === 'TXN-PRIOR-FY-ONLY'));
   assert.ok(staffAll.data.some((r) => r.Transaction_ID === 'TXN-102-OTHER'));
 });
 

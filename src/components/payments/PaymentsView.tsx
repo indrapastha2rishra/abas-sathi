@@ -76,6 +76,8 @@ import {
   MONTH_OPTIONS,
   buildFinancialYearOptions,
   getMonthLabel,
+  matchesFinancialYearAndMonth,
+  resolveActiveFinancialYearOption,
   resolveDefaultFinancialYearId,
   resolveDefaultMonth,
   resolveEffectiveMonthRangeInFY,
@@ -140,6 +142,8 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
     billAllocations,
     bankAccounts,
     financialYears,
+    activeFinancialYear,
+    residentFinancialSummary,
     submitResidentPayment,
     uploadPrivateFile,
     getPrivateFile,
@@ -180,6 +184,10 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
   // Financial Year & Month filtering state for Staff Receipt Register (defaults to ALL so no historical transactions are hidden)
   const isStaffReceiptRegister = activeRole !== 'Resident' && subTab === 'receipts';
   const fyOptions = useMemo(() => buildFinancialYearOptions(financialYears), [financialYears]);
+  const residentActiveFyOption = useMemo(
+    () => resolveActiveFinancialYearOption(financialYears, undefined, activeFinancialYear),
+    [financialYears, activeFinancialYear]
+  );
   const defaultFyId = useMemo(() => resolveDefaultFinancialYearId(fyOptions), [fyOptions]);
   const defaultMonth = useMemo(() => resolveDefaultMonth(), []);
   const [selectedFyId, setSelectedFyId] = useState<string>('ALL');
@@ -444,10 +452,25 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
             filterResidentScopedRecords(receipts, effectiveResidentPropertyId, effectiveResidentOwnershipId, {
               ownerIds: effectiveResidentOwnerIds,
               allowBlankOwnershipIfOwnerMatches: true,
-            })
+            }).filter((rec) =>
+              matchesFinancialYearAndMonth(
+                rec.Date_Of_Received || (rec as any).Date_of_Received || (rec as any).Received_Date || rec.Created_At,
+                residentActiveFyOption.startDate,
+                residentActiveFyOption.endDate,
+                0
+              )
+            )
           )
         : receipts,
-    [activeRole, receipts, effectiveResidentPropertyId, effectiveResidentOwnershipId, effectiveResidentOwnerIds]
+    [
+      activeRole,
+      receipts,
+      effectiveResidentPropertyId,
+      effectiveResidentOwnershipId,
+      effectiveResidentOwnerIds,
+      residentActiveFyOption.startDate,
+      residentActiveFyOption.endDate,
+    ]
   );
   const residentScopedInvoicesRaw = useMemo(
     () =>
@@ -458,6 +481,24 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
         : invoices,
     [activeRole, invoices, effectiveResidentPropertyId, effectiveResidentOwnershipId, effectiveResidentOwnerIds]
   );
+  const residentScopedPrevUnpaidInvoices = useMemo(
+    () =>
+      activeRole === 'Resident'
+        ? filterResidentScopedRecords(
+            residentFinancialSummary?.unpaidPreviousFyInvoices || [],
+            effectiveResidentPropertyId,
+            effectiveResidentOwnershipId,
+            { ownerIds: effectiveResidentOwnerIds }
+          )
+        : [],
+    [
+      activeRole,
+      residentFinancialSummary?.unpaidPreviousFyInvoices,
+      effectiveResidentPropertyId,
+      effectiveResidentOwnershipId,
+      effectiveResidentOwnerIds,
+    ]
+  );
   const residentScopedAllocations = useMemo(
     () =>
       activeRole === 'Resident'
@@ -465,12 +506,21 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
             billAllocations,
             effectiveResidentPropertyId,
             effectiveResidentOwnershipId,
-            residentScopedInvoicesRaw,
+            [...residentScopedInvoicesRaw, ...residentScopedPrevUnpaidInvoices],
             residentScopedReceipts,
             effectiveResidentOwnerIds
           )
         : billAllocations.filter((row) => !isExcludedAllocationStatus(row as any)),
-    [activeRole, billAllocations, effectiveResidentPropertyId, effectiveResidentOwnershipId, residentScopedInvoicesRaw, residentScopedReceipts, effectiveResidentOwnerIds]
+    [
+      activeRole,
+      billAllocations,
+      effectiveResidentPropertyId,
+      effectiveResidentOwnershipId,
+      residentScopedInvoicesRaw,
+      residentScopedPrevUnpaidInvoices,
+      residentScopedReceipts,
+      effectiveResidentOwnerIds,
+    ]
   );
 
   const computedInvoices = useMemo(
@@ -478,20 +528,52 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
     [invoices, billAllocations, receipts]
   );
 
-  // Resident "Pay Now" flow state
-  const myInvoices = useMemo(
-    () =>
-      sortResidentInvoicesNewestFirst(
-        filterResidentScopedRecords(computedInvoices, effectiveResidentPropertyId, effectiveResidentOwnershipId, {
-          ownerIds: effectiveResidentOwnerIds,
-        }).filter(
-          (i) =>
-            !isExcludedInvoiceStatus(i.Invoice_Status) &&
-            toAmt(i.Calculated_Outstanding) > 0
-        )
-      ),
-    [computedInvoices, effectiveResidentPropertyId, effectiveResidentOwnershipId, effectiveResidentOwnerIds]
-  );
+  // Resident "Pay Now" flow state: combine Active FY computed bills + unpaid prior-FY carry-forward bills
+  const myInvoices = useMemo(() => {
+    const activeOutstanding = filterResidentScopedRecords(
+      computedInvoices,
+      effectiveResidentPropertyId,
+      effectiveResidentOwnershipId,
+      { ownerIds: effectiveResidentOwnerIds }
+    ).filter(
+      (i) => !isExcludedInvoiceStatus(i.Invoice_Status) && toAmt(i.Calculated_Outstanding) > 0
+    );
+
+    const seenKeys = new Set(
+      activeOutstanding
+        .map((i) => String(i.InvoiceID || i.Invoice_Number || '').trim().toUpperCase())
+        .filter(Boolean)
+    );
+
+    const carriedForward = residentScopedPrevUnpaidInvoices
+      .filter((i) => {
+        const key = String(i.InvoiceID || i.Invoice_Number || '').trim().toUpperCase();
+        if (!key || seenKeys.has(key)) return false;
+        if (isExcludedInvoiceStatus(i.Invoice_Status)) return false;
+        const due = roundMoney(Math.max(0, toAmt((i as any).Calculated_Outstanding ?? i.Outstanding_Amount)));
+        return due > 0;
+      })
+      .map((i) => {
+        const due = roundMoney(Math.max(0, toAmt((i as any).Calculated_Outstanding ?? i.Outstanding_Amount)));
+        const net = toAmt(i.Net_Charge_Amount);
+        const paid = roundMoney(Math.max(0, net - due));
+        return {
+          ...i,
+          Paid_Amount: paid,
+          Outstanding_Amount: due,
+          Calculated_Paid: paid,
+          Calculated_Outstanding: due,
+        };
+      });
+
+    return sortResidentInvoicesNewestFirst([...activeOutstanding, ...carriedForward]);
+  }, [
+    computedInvoices,
+    residentScopedPrevUnpaidInvoices,
+    effectiveResidentPropertyId,
+    effectiveResidentOwnershipId,
+    effectiveResidentOwnerIds,
+  ]);
 
   const residentReceiptSummary = useMemo(
     () => summarizeReceipts(residentScopedReceipts),
@@ -512,33 +594,45 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
   const [residentRemarks, setResidentRemarks] = useState('');
   const [residentSubmitSuccess, setResidentSubmitSuccess] = useState('');
   const [residentSubmitError, setResidentSubmitError] = useState('');
-  const [residentFyId, setResidentFyId] = useState<string>('ALL');
   const [residentMonth, setResidentMonth] = useState<number>(0);
   const [expandedTxnIds, setExpandedTxnIds] = useState<Record<string, boolean>>({});
   const [actionError, setActionError] = useState('');
   const [proofDownloadError, setProofDownloadError] = useState('');
 
   const detailMergedInvoices = useMemo(() => {
-    if (paymentDetailExtraInvoices.length === 0) return invoices;
     const map = new Map<string, InvoiceRegister>();
     invoices.forEach((inv) => {
       const k = String(inv.InvoiceID || inv.Invoice_Number || '').trim().toUpperCase();
       if (k) map.set(k, inv);
+    });
+    residentScopedPrevUnpaidInvoices.forEach((inv) => {
+      const k = String(inv.InvoiceID || inv.Invoice_Number || '').trim().toUpperCase();
+      if (k && !map.has(k)) map.set(k, inv);
     });
     paymentDetailExtraInvoices.forEach((inv) => {
       const k = String(inv.InvoiceID || inv.Invoice_Number || '').trim().toUpperCase();
       if (k && !map.has(k)) map.set(k, inv);
     });
     return Array.from(map.values());
-  }, [invoices, paymentDetailExtraInvoices]);
+  }, [invoices, residentScopedPrevUnpaidInvoices, paymentDetailExtraInvoices]);
 
   const paymentHistoryLinkData = useMemo(() => {
     const sourceReceipts = isStaffReceiptRegister ? registerReceipts : residentScopedReceipts;
     const sourceAllocations = residentScopedAllocations;
+    const residentInvoicePool =
+      residentScopedPrevUnpaidInvoices.length > 0 || paymentDetailExtraInvoices.length > 0
+        ? Array.from(
+            new Map(
+              [...residentScopedInvoicesRaw, ...residentScopedPrevUnpaidInvoices, ...paymentDetailExtraInvoices]
+                .map((inv) => [String(inv.InvoiceID || inv.Invoice_Number || '').trim().toUpperCase(), inv] as const)
+                .filter(([k]) => Boolean(k))
+            ).values()
+          )
+        : residentScopedInvoicesRaw;
     return linkPaymentHistoryWithAllocations({
       receipts: sourceReceipts,
       billAllocations: sourceAllocations,
-      invoices: activeRole === 'Resident' ? residentScopedInvoicesRaw : detailMergedInvoices,
+      invoices: activeRole === 'Resident' ? residentInvoicePool : detailMergedInvoices,
       properties,
       owners,
       ownerships,
@@ -550,6 +644,8 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
     residentScopedAllocations,
     activeRole,
     residentScopedInvoicesRaw,
+    residentScopedPrevUnpaidInvoices,
+    paymentDetailExtraInvoices,
     detailMergedInvoices,
     properties,
     owners,
@@ -602,11 +698,8 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
   }, [selectedPaymentDetail, canViewBankDetails, bankAccounts.length, ensureBankAccountsLoaded, fetchPropertyBillingHistory]);
 
   const residentFyOptForHistory = useMemo(
-    () =>
-      activeRole === 'Resident' && residentFyId !== 'ALL'
-        ? fyOptions.find((f) => f.fyId === residentFyId)
-        : undefined,
-    [activeRole, residentFyId, fyOptions]
+    () => (activeRole === 'Resident' ? residentActiveFyOption : undefined),
+    [activeRole, residentActiveFyOption]
   );
 
   const filteredPaymentHistoryEntries = useMemo(
@@ -660,7 +753,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
       unmatchedAllocationsCount: paymentHistoryLinkData.diagnostics.unmatchedAllocationsCount,
       unallocatedReceiptsCount: paymentHistoryLinkData.diagnostics.unallocatedReceiptsCount,
       activeFilters: {
-        fyId: isStaffReceiptRegister ? selectedFyId : residentFyId,
+        fyId: isStaffReceiptRegister ? selectedFyId : residentActiveFyOption.fyId,
         month: isStaffReceiptRegister ? selectedMonth : residentMonth,
         fromDate: fromDateFilter || null,
         toDate: toDateFilter || null,
@@ -686,7 +779,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
     effectiveResidentOwnerIds.length,
     selectedFyId,
     selectedMonth,
-    residentFyId,
+    residentActiveFyOption.fyId,
     residentMonth,
     fromDateFilter,
     toDateFilter,
@@ -2277,7 +2370,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
           fromDateFilter ||
           toDateFilter ||
           (isStaffReceiptRegister && (selectedFyId !== 'ALL' || selectedMonth !== 0)) ||
-          (activeRole === 'Resident' && (residentFyId !== 'ALL' || residentMonth !== 0))
+          (activeRole === 'Resident' && residentMonth !== 0)
         );
         const residentHistoryIssue = classifyResidentPaymentHistoryIssue({
           dataLoadError,
@@ -2361,20 +2454,13 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                     <label htmlFor="resident-history-fy" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
                       {tx(language, 'Financial Year', 'অর্থবছর (FY)')}
                     </label>
-                    <select
+                    <div
                       id="resident-history-fy"
-                      aria-label={tx(language, 'Financial Year', 'অর্থবছর (FY)')}
-                      value={residentFyId}
-                      onChange={(e) => setResidentFyId(e.target.value)}
+                      data-testid="resident-history-active-fy-badge"
                       className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-1.5 text-xs font-semibold text-[#29352D]"
                     >
-                      <option value="ALL">{tx(language, 'All Financial Years', 'সকল অর্থবছর')}</option>
-                      {fyOptions.map((fy) => (
-                        <option key={fy.fyId} value={fy.fyId}>
-                          {fy.label}{fy.isCurrent ? tx(language, ' (Current)', ' (চলতি)') : ''}
-                        </option>
-                      ))}
-                    </select>
+                      {residentActiveFyOption.label} {tx(language, '(Active FY)', '(সক্রিয় অর্থবছর)')}
+                    </div>
                   </div>
                   <div>
                     <label htmlFor="resident-history-month" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
@@ -2443,7 +2529,6 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                       <button
                         type="button"
                         onClick={() => {
-                          setResidentFyId('ALL');
                           setResidentMonth(0);
                           setReceiptSearch('');
                           setReceiptStatusFilter('All');

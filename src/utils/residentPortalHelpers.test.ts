@@ -14,6 +14,7 @@ import {
   validateAndNormalizeResidentOwnershipUpdate,
 } from './residentPortalHelpers';
 import { normalizeModuleRows } from './moduleRowNormalizer';
+import { resolveActiveFinancialYearOption } from './registerPeriodFilter';
 
 test('filterResidentScopedRecords strictly isolates by PropertyID and Ownership_ID', () => {
   const rows = [
@@ -355,5 +356,96 @@ test('classifyResidentPaymentHistoryIssue differentiates all empty-state and err
     'no_records'
   );
 });
+
+test('resolveActiveFinancialYearOption resolves active FY dynamically from Financial Year Master without hardcoding', () => {
+  const fyRows = [
+    { FY_ID: 'FY-2026-27', FY_Name: '2026-27', Start_Date: '2026-04-01', End_Date: '2027-03-31', Is_Current: false, FY_Status: 'Closed' as const, Created_At: '2026-04-01' },
+    { FY_ID: 'FY-2027-28', FY_Name: '2027-28', Start_Date: '2027-04-01', End_Date: '2028-03-31', Is_Current: true, FY_Status: 'Active' as const, Created_At: '2027-04-01' },
+  ];
+  const resolved = resolveActiveFinancialYearOption(fyRows, new Date('2026-06-15T00:00:00Z'));
+  assert.equal(resolved.fyId, 'FY-2027-28');
+  assert.equal(resolved.startDate, '2027-04-01');
+  assert.equal(resolved.endDate, '2028-03-31');
+  assert.equal(resolved.isCurrent, true);
+});
+
+test('summarizeResidentPortalData filters bills & receipts to Active FY while preserving cumulative previous FY outstanding (5000 + 3000 - 2000 = 6000) without double deduction', () => {
+  const activeFy = { fyId: 'FY-2026-27', label: '2026-2027', startDate: '2026-04-01', endDate: '2027-03-31' };
+  const summary = summarizeResidentPortalData({
+    property: { PropertyID: 'P-101', Flat_No: '101', Block_Tower: 'A', Floor_No: 1 } as any,
+    ownershipId: 'OWN-1',
+    ownerIds: ['OW-1'],
+    userId: 'U-1',
+    activeFy,
+    now: new Date('2026-06-15T00:00:00Z'),
+    invoices: [
+      // Active FY invoice ₹3,000
+      { InvoiceID: 'I-CUR', Invoice_Number: 'INV-26-1', PropertyID: 'P-101', Ownership_ID: 'OWN-1', Billing_Date: '2026-05-01', Due_Date: '2026-05-15', Net_Charge_Amount: 3000, Paid_Amount: 0, Outstanding_Amount: 3000, Invoice_Status: 'Unpaid' },
+      // Even if a prior FY settled invoice were present locally, Active FY scoping excludes it from Active FY billMetrics
+      { InvoiceID: 'I-PREV-PAID', Invoice_Number: 'INV-25-0', PropertyID: 'P-101', Ownership_ID: 'OWN-1', Billing_Date: '2025-07-01', Due_Date: '2025-07-15', Net_Charge_Amount: 1200, Paid_Amount: 1200, Outstanding_Amount: 0, Invoice_Status: 'Paid' },
+    ] as any,
+    // Prior FY unpaid invoice returned from server with remaining ₹3,000 (₹5,000 original − ₹2,000 current FY FIFO allocation)
+    unpaidPreviousFyInvoices: [
+      { InvoiceID: 'I-PREV-DUE', Invoice_Number: 'INV-25-9', PropertyID: 'P-101', Ownership_ID: 'OWN-1', Billing_Date: '2026-02-01', Due_Date: '2026-02-15', Net_Charge_Amount: 5000, Paid_Amount: 2000, Outstanding_Amount: 3000, Calculated_Outstanding: 3000, Invoice_Status: 'Partially Paid' } as any,
+    ],
+    receipts: [
+      // Active FY receipt paying I-PREV-DUE via FIFO
+      { Transaction_ID: 'T-CUR-1', Receipt_Number: 'RCT-26-1', PropertyID: 'P-101', Ownership_ID: 'OWN-1', Date_Of_Received: '2026-05-10', Received_Amount: 2000, Unallocated_Amount: 0, Receipt_Status: 'Confirmed' },
+      // Active FY confirmed receipt with zero allocation and unallocated advance ₹750
+      { Transaction_ID: 'T-CUR-ADV', Receipt_Number: 'RCT-26-2', PropertyID: 'P-101', Ownership_ID: 'OWN-1', Date_Of_Received: '2026-06-01', Received_Amount: 750, Unallocated_Amount: 750, Receipt_Status: 'Confirmed' },
+      // Prior FY receipt (must NOT appear in Active FY Payment History / My Receipts)
+      { Transaction_ID: 'T-PREV', Receipt_Number: 'RCT-25-1', PropertyID: 'P-101', Ownership_ID: 'OWN-1', Date_Of_Received: '2025-08-10', Received_Amount: 1200, Unallocated_Amount: 0, Receipt_Status: 'Confirmed' },
+    ] as any,
+    billAllocations: [
+      { Allocation_ID: 'A-1', Transaction_ID: 'T-CUR-1', InvoiceID: 'I-PREV-DUE', PropertyID: 'P-101', Ownership_ID: 'OWN-1', Allocated_Amount: 2000 },
+    ] as any,
+    residentFinancialSummary: {
+      previousFyOutstanding: 3000,
+      previousFyOpeningUnpaid: 5000,
+      currentFyOutstanding: 3000,
+      totalOutstanding: 6000,
+      previousFyUnpaidCount: 1,
+    },
+    activityRequests: [],
+    ownerships: [{ Ownership_ID: 'OWN-1', PropertyID: 'P-101', OwnerID: 'OW-1', Ownership_Status: 'Current' }] as any,
+    owners: [{ OwnerID: 'OW-1', Owner_Name: 'Rina Sen' }] as any,
+    tenants: [],
+    propertyUtilities: [],
+    notices: [],
+    gallery: [],
+    galleryPhotos: [],
+  });
+
+  // Active FY lists contain ONLY Active FY records
+  assert.deepEqual(summary.billMetrics.map((i) => i.InvoiceID), ['I-CUR']);
+  assert.deepEqual(summary.sortedReceipts.map((r) => r.Transaction_ID), ['T-CUR-ADV', 'T-CUR-1']);
+
+  // Zero-allocation advance receipt is preserved in Active FY totals
+  assert.equal(summary.confirmedReceivedTotal, 2750);
+  assert.equal(summary.advanceCreditTotal, 750);
+
+  // Cumulative Outstanding = 3000 (prev remaining after 2000 FIFO deduction) + 3000 (current) = 6000 (no double deduction)
+  assert.equal(summary.previousFyOutstanding, 3000);
+  assert.equal(summary.currentFyOutstanding, 3000);
+  assert.equal(summary.totalOutstanding, 6000);
+  assert.equal(summary.unpaidOrPartialCount, 2);
+  assert.equal(summary.nextDueDate, '2026-02-15');
+
+  // Statement ledger carries forward previous FY opening balance accurately
+  const ledger = buildResidentStatementLedger(
+    summary.billMetrics.map((b) => ({
+      InvoiceID: b.InvoiceID,
+      Invoice_Number: b.Invoice_Number,
+      Billing_Date: b.Billing_Date,
+      Net_Charge_Amount: b.Net_Charge_Amount,
+      Invoice_Status: b.Invoice_Status,
+    })) as any,
+    summary.sortedReceipts as any,
+    { previousBalanceOpening: summary.previousFyOpeningUnpaid }
+  );
+  // 5000 opening + 3000 billed - 2750 confirmed received = 5250 closing balance
+  assert.equal(ledger.closingBalance, 5250);
+});
+
 
 

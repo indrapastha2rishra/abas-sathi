@@ -6,22 +6,24 @@ import { LayoutDashboard, Building2, Receipt, CreditCard, Wrench, TrendingDown, 
 import { performSignOut } from '../../utils/authClient';
 import { PWAInstallButton } from './PWAInstallButton';
 import { APP_VERSION } from '../../utils/appVersion';
+import { resolveActiveFinancialYearOption } from '../../utils/registerPeriodFilter';
 
 interface Props { isOpen:boolean; onClose:()=>void; }
 type NavItem={id:string;label:string;module:string;action?:'Can_View'|'Can_Create'|'Can_Edit'|'Can_Approve';icon?:any;adminOnlyActual?:boolean;publicAbout?:boolean};
 type NavGroup={id:string;label:string;icon:any;items:NavItem[]};
 
 export const Sidebar:React.FC<Props> = ({isOpen,onClose}) => {
-  const {activeRole,actualRole,activeTab,setActiveTab,t,language,hasPermission} = useApp();
+  const {activeRole,actualRole,activeTab,setActiveTab,t,language,hasPermission,financialYears,activeFinancialYear} = useApp();
+  const activeFyOption = resolveActiveFinancialYearOption(financialYears, undefined, activeFinancialYear);
   const nav=(id:string)=>{setActiveTab(id);if(window.innerWidth<768)onClose();};
   const residentItems:(NavItem&{aliases?:string[]})[]=[
     {id:'dashboard',label:t.navDashboard,module:'Dashboard',aliases:['Resident Portal'],icon:LayoutDashboard},
-    {id:'resident_flat',label:t.navMyFlat,module:'My Flat',aliases:['Properties & Residents'],icon:Home},
-    {id:'resident_bills',label:t.navMyBills,module:'My Bills',aliases:['Maintenance & Invoices'],icon:Receipt},
+    {id:'resident_flat',label:t.navMyFlat,module:'My Flat',aliases:['Properties & Residents','Resident Portal'],icon:Home},
+    {id:'resident_bills',label:t.navMyBills,module:'My Bills',aliases:['Maintenance & Invoices','Resident Portal'],icon:Receipt},
     {id:'resident_pay',label:t.navPayNow,module:'Pay Now',aliases:['Payments'],action:'Can_Create',icon:CreditCard},
-    {id:'resident_history',label:t.navPaymentHistory,module:'Payment History',aliases:['Payments','Fund Inflow'],icon:Clock},
-    {id:'resident_requests',label:t.navActivityRequests,module:'Activity Requests',icon:Wrench},
-    {id:'resident_notices',label:t.navNoticesGallery,module:'Notices & Gallery',aliases:['Notices','Gallery'],icon:Image},
+    {id:'resident_history',label:t.navPaymentHistory,module:'Payment History',aliases:['Payments','Fund Inflow','Resident Portal'],icon:Clock},
+    {id:'resident_requests',label:t.navActivityRequests,module:'Activity Requests',aliases:['Resident Portal'],icon:Wrench},
+    {id:'resident_notices',label:t.navNoticesGallery,module:'Notices & Gallery',aliases:['Notices','Gallery','Resident Portal'],icon:Image},
     {id:'resident_reports',label:t.navMyReports,module:'Resident Portal',aliases:['Reports','My Bills'],icon:BarChart3},
     {id:'settings_about',label:tx(language,'About ABAS SATHI','ABAS SATHI সম্পর্কে'),module:'Resident Portal',publicAbout:true,icon:Info},
     ...(actualRole==='Admin'?[{id:'settings_dashboard_view',label:t.navViewDashboardAs,module:'Dashboard',icon:ShieldCheck,adminOnlyActual:true}]:[])
@@ -102,7 +104,7 @@ export const Sidebar:React.FC<Props> = ({isOpen,onClose}) => {
             <span>{t.headerSignOut}</span>
           </button>
         </div>
-        <div className="md:hidden">
+        <div>
           <PWAInstallButton
             variant="menu"
             language={language}
@@ -119,7 +121,7 @@ export const Sidebar:React.FC<Props> = ({isOpen,onClose}) => {
         >
           <p className="font-bold text-[#536B4D]">{tx(language,'Developer: Sanju Kr. Mallik','নির্মাতা: সঞ্জু কু. মল্লিক')}</p>
           <p className="text-[11px] text-[#29352D]/70">{tx(language,`Version: ${APP_VERSION}`,`সংস্করণ: ${APP_VERSION}`)}</p>
-          <p className="text-[10px] text-[#C97958] font-medium">{tx(language,'FY 2026-2027 (Active)','অর্থবছর 2026-2027 (সক্রিয়)')}</p>
+          <p className="text-[10px] text-[#C97958] font-medium">{tx(language,`FY ${activeFyOption.label} (Active)`,`অর্থবছর ${activeFyOption.label} (সক্রিয়)`)}</p>
           {activeRole!==actualRole&&<p className="text-[10px] font-semibold text-blue-700 flex items-center gap-1"><ShieldCheck size={12}/>{`${translateRole(activeRole, language)} ${tx(language,'Preview Mode','প্রিভিউ মোড')}`}</p>}
         </button>
         <div className="pt-2 border-t border-[#E8E1D4] text-center">

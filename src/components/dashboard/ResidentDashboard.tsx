@@ -6,6 +6,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { formatDateDisplay } from '../../utils/dateFormat';
 import { summarizeResidentPortalData } from '../../utils/residentPortalHelpers';
+import { resolveActiveFinancialYearOption } from '../../utils/registerPeriodFilter';
 import { linkPaymentHistoryWithAllocations } from '../../utils/paymentHistoryLinker';
 import { useApp } from '../../context/AppContext';
 import { tx, translateStatus } from '../../utils/i18n';
@@ -44,6 +45,9 @@ export const ResidentDashboard: React.FC = () => {
     notices,
     gallery,
     galleryPhotos,
+    financialYears,
+    activeFinancialYear,
+    residentFinancialSummary,
     societySettings,
     getPrivateFile,
     refreshActiveData,
@@ -57,6 +61,11 @@ export const ResidentDashboard: React.FC = () => {
     setPreviewInvoice,
     setPreviewReceipt,
   } = useApp();
+
+  const residentActiveFy = useMemo(
+    () => resolveActiveFinancialYearOption(financialYears, undefined, activeFinancialYear),
+    [financialYears, activeFinancialYear]
+  );
 
   const effectiveOwnershipId = residentOwnershipId ?? currentUser.Ownership_ID;
   const effectiveOwnerIds = useMemo(() => {
@@ -93,6 +102,9 @@ export const ResidentDashboard: React.FC = () => {
         notices,
         gallery,
         galleryPhotos,
+        activeFy: residentActiveFy,
+        residentFinancialSummary,
+        unpaidPreviousFyInvoices: residentFinancialSummary?.unpaidPreviousFyInvoices,
       }),
     [
       residentProperty,
@@ -110,6 +122,8 @@ export const ResidentDashboard: React.FC = () => {
       notices,
       gallery,
       galleryPhotos,
+      residentActiveFy,
+      residentFinancialSummary,
     ]
   );
 
@@ -146,12 +160,12 @@ export const ResidentDashboard: React.FC = () => {
       linkPaymentHistoryWithAllocations({
         receipts: summary.sortedReceipts,
         billAllocations: summary.myAllocations,
-        invoices: summary.billMetrics,
+        invoices: [...summary.billMetrics, ...(summary.unpaidPreviousFyInvoices || [])],
         properties: residentProperty ? [residentProperty] : [],
         owners,
         ownerships,
       }),
-    [summary.sortedReceipts, summary.myAllocations, summary.billMetrics, residentProperty, owners, ownerships]
+    [summary.sortedReceipts, summary.myAllocations, summary.billMetrics, summary.unpaidPreviousFyInvoices, residentProperty, owners, ownerships]
   );
 
   const nextDueDate = summary.nextDueDate
@@ -290,6 +304,11 @@ export const ResidentDashboard: React.FC = () => {
             <span className="text-2xl font-bold text-white block">
               {dataLoadError && !myProperty ? '—' : money(summary.totalOutstanding)}
             </span>
+            {!dataLoadError && summary.previousFyOutstanding > 0 && (
+              <span className="block text-[10px] text-white/80">
+                {tx(language, 'Prev FY', 'পূর্ববর্তী অর্থবছর')}: {money(summary.previousFyOutstanding)} + {tx(language, 'Current FY', 'চলতি অর্থবছর')}: {money(summary.currentFyOutstanding)}
+              </span>
+            )}
             <span className="block text-[11px] text-amber-200">
               {tx(language, 'Next Due:', 'পরবর্তী শেষ তারিখ:')} {dataLoadError && !myProperty ? tx(language, 'Unavailable', 'পাওয়া যায়নি') : nextDueDate}
               {!dataLoadError && summary.unpaidOrPartialCount > 0 ? ` (${summary.unpaidOrPartialCount} ${tx(language, summary.unpaidOrPartialCount > 1 ? 'bills' : 'bill', 'টি বিল')})` : ''}
@@ -430,7 +449,7 @@ export const ResidentDashboard: React.FC = () => {
               </div>
               <div className="space-y-2 text-xs">
                 <div className="flex justify-between py-1 border-b border-[#E8E1D4]/50">
-                  <span className="text-[#29352D]/70">{tx(language, 'Total Billed', 'মোট বিল')} ({summary.billMetrics.length}):</span>
+                  <span className="text-[#29352D]/70">{tx(language, `Total Billed (FY ${residentActiveFy.label})`, `মোট বিল (অর্থবছর ${residentActiveFy.label})`)} ({summary.billMetrics.length}):</span>
                   <span className="font-bold text-[#29352D]">{money(summary.totalBilled)}</span>
                 </div>
                 <div className="flex justify-between py-1 border-b border-[#E8E1D4]/50">
@@ -438,8 +457,15 @@ export const ResidentDashboard: React.FC = () => {
                   <span className="font-semibold text-emerald-700">{money(summary.totalPaidAgainstBills)}</span>
                 </div>
                 <div className="flex justify-between py-1 border-b border-[#E8E1D4]/50">
-                  <span className="text-[#29352D]/70">{tx(language, 'Outstanding Balance:', 'বকেয়া পরিমাণ:')}</span>
-                  <span className="font-bold text-red-700">{money(summary.totalOutstanding)}</span>
+                  <span className="text-[#29352D]/70">{tx(language, 'Total Outstanding Balance:', 'সর্বমোট বকেয়া পরিমাণ:')}</span>
+                  <span className="font-bold text-red-700 text-right">
+                    {money(summary.totalOutstanding)}
+                    {summary.previousFyOutstanding > 0 && (
+                      <span className="block text-[10px] font-normal text-gray-500">
+                        {tx(language, 'Prev FY', 'পূর্ববর্তী')}: {money(summary.previousFyOutstanding)} + {tx(language, 'Cur FY', 'চলতি')}: {money(summary.currentFyOutstanding)}
+                      </span>
+                    )}
+                  </span>
                 </div>
                 <div className="flex justify-between py-1 border-b border-[#E8E1D4]/50">
                   <span className="text-[#29352D]/70">{tx(language, 'Paid / Overdue Bills:', 'পরিশোধিত / মেয়াদোত্তীর্ণ বিল:')}</span>
@@ -543,7 +569,7 @@ export const ResidentDashboard: React.FC = () => {
             <div className="flex items-center justify-between border-b border-[#E8E1D4] pb-3 mb-4">
               <h3 className="text-sm font-bold text-[#29352D] flex items-center gap-2">
                 <Receipt className="h-4 w-4 text-[#536B4D]" />
-                {tx(language, 'Recent Bills', 'সাম্প্রতিক বিলসমূহ')}
+                {tx(language, `Recent Bills (FY ${residentActiveFy.label})`, `সাম্প্রতিক বিলসমূহ (অর্থবছর ${residentActiveFy.label})`)}
               </h3>
               <button
                 onClick={() => setActiveTab('resident_bills')}
@@ -613,7 +639,7 @@ export const ResidentDashboard: React.FC = () => {
             <div className="flex items-center justify-between border-b border-[#E8E1D4] pb-3 mb-4">
               <h3 className="text-sm font-bold text-[#29352D] flex items-center gap-2">
                 <CheckCircle2 className="h-4 w-4 text-emerald-700" />
-                {tx(language, 'Payment History & Receipts', 'পেমেন্টের ইতিহাস ও রসিদ')}
+                {tx(language, `Payment History & Receipts (FY ${residentActiveFy.label})`, `পেমেন্টের ইতিহাস ও রসিদ (অর্থবছর ${residentActiveFy.label})`)}
               </h3>
               <button
                 onClick={() => setActiveTab('resident_history')}

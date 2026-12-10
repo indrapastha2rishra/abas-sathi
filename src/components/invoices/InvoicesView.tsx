@@ -51,6 +51,8 @@ import {
   MONTH_OPTIONS,
   buildFinancialYearOptions,
   getMonthLabel,
+  matchesFinancialYearAndMonth,
+  resolveActiveFinancialYearOption,
   resolveDefaultFinancialYearId,
   resolveDefaultMonth,
   resolveEffectiveMonthRangeInFY,
@@ -86,6 +88,8 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
     ownerships,
     rates,
     financialYears,
+    activeFinancialYear,
+    residentFinancialSummary,
     societySettings,
     cancelInvoice,
     setPreviewInvoice,
@@ -148,10 +152,23 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
   const isPeriodFilteredRegister = activeSubTab === 'register';
   const isStaffInvoiceRegister = activeRole !== 'Resident' && activeSubTab === 'register';
   const fyOptions = React.useMemo(() => buildFinancialYearOptions(financialYears), [financialYears]);
+  const residentActiveFyOption = React.useMemo(
+    () => resolveActiveFinancialYearOption(financialYears, undefined, activeFinancialYear),
+    [financialYears, activeFinancialYear]
+  );
   const defaultFyId = React.useMemo(() => resolveDefaultFinancialYearId(fyOptions), [fyOptions]);
-  const defaultMonth = React.useMemo(() => resolveDefaultMonth(), []);
-  const [selectedFyId, setSelectedFyId] = useState<string>(() => resolveDefaultFinancialYearId(buildFinancialYearOptions(financialYears)));
-  const [selectedMonth, setSelectedMonth] = useState<number>(() => resolveDefaultMonth());
+  const defaultMonth = React.useMemo(
+    () => (activeRole === 'Resident' ? 0 : resolveDefaultMonth()),
+    [activeRole]
+  );
+  const [selectedFyId, setSelectedFyId] = useState<string>(() =>
+    activeRole === 'Resident'
+      ? resolveActiveFinancialYearOption(financialYears, undefined, activeFinancialYear).fyId
+      : resolveDefaultFinancialYearId(buildFinancialYearOptions(financialYears))
+  );
+  const [selectedMonth, setSelectedMonth] = useState<number>(() =>
+    activeRole === 'Resident' ? 0 : resolveDefaultMonth()
+  );
   const [registerPage, setRegisterPage] = useState<number>(1);
   const registerLimit = 50;
   const [registerInvoices, setRegisterInvoices] = useState<InvoiceRegister[]>([]);
@@ -163,14 +180,30 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
   const forceNextFetchRef = React.useRef<boolean>(false);
 
   useEffect(() => {
+    if (activeRole === 'Resident') {
+      if (selectedFyId !== residentActiveFyOption.fyId) {
+        setSelectedFyId(residentActiveFyOption.fyId);
+      }
+      return;
+    }
     if (!fyOptions.some((opt) => opt.fyId === selectedFyId)) {
       setSelectedFyId(defaultFyId);
     }
-  }, [fyOptions, selectedFyId, defaultFyId]);
+  }, [activeRole, residentActiveFyOption.fyId, fyOptions, selectedFyId, defaultFyId]);
+
+  useEffect(() => {
+    if (activeRole === 'Resident') {
+      setSelectedMonth(0);
+      setRegisterPage(1);
+    }
+  }, [activeRole]);
 
   const activeFyOption = React.useMemo(
-    () => fyOptions.find((opt) => opt.fyId === selectedFyId) || fyOptions[0],
-    [fyOptions, selectedFyId]
+    () =>
+      activeRole === 'Resident'
+        ? residentActiveFyOption
+        : fyOptions.find((opt) => opt.fyId === selectedFyId) || fyOptions[0],
+    [activeRole, residentActiveFyOption, fyOptions, selectedFyId]
   );
 
   const effectivePeriodRange = React.useMemo(
@@ -246,8 +279,8 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
   };
 
   const handleResetPeriodFilter = () => {
-    setSelectedFyId(defaultFyId);
-    setSelectedMonth(defaultMonth);
+    setSelectedFyId(activeRole === 'Resident' ? residentActiveFyOption.fyId : defaultFyId);
+    setSelectedMonth(activeRole === 'Resident' ? 0 : defaultMonth);
     setSearchTerm('');
     setStatusFilter('All');
     setRegisterPage(1);
@@ -277,8 +310,8 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
     return null;
   };
 
-  // Resident scope: only the authenticated flat & ownership for the selected FY & Month.
-  // Payment/outstanding values come strictly from confirmed Fund Inflow + Bill Wise Details.
+  // Resident scope: only the authenticated flat & ownership for the Active Financial Year.
+  // Payment/outstanding adjustments come strictly from confirmed Fund Inflow + Bill Wise Details.
   const residentScopedInvoices = React.useMemo(
     () =>
       activeRole === 'Resident'
@@ -286,9 +319,25 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
             registerInvoices,
             residentProperty?.PropertyID || currentUser.PropertyID,
             effectiveResidentOwnershipId
+          ).filter((inv) =>
+            matchesFinancialYearAndMonth(
+              inv.Billing_Date || inv.Bill_Period_From || inv.Created_At,
+              residentActiveFyOption.startDate,
+              residentActiveFyOption.endDate,
+              0
+            )
           )
         : invoices,
-    [activeRole, registerInvoices, residentProperty?.PropertyID, currentUser.PropertyID, effectiveResidentOwnershipId, invoices]
+    [
+      activeRole,
+      registerInvoices,
+      residentProperty?.PropertyID,
+      currentUser.PropertyID,
+      effectiveResidentOwnershipId,
+      residentActiveFyOption.startDate,
+      residentActiveFyOption.endDate,
+      invoices,
+    ]
   );
   const residentScopedReceipts = React.useMemo(
     () =>
@@ -481,19 +530,29 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                   </label>
                   <div className="relative">
                     <Calendar className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-[#536B4D]" />
-                    <select
-                      id="invoice-fy-filter"
-                      aria-label={tx(language, 'Financial Year', 'অর্থবছর')}
-                      value={activeFyOption?.fyId || ''}
-                      onChange={(e) => handleFyChange(e.target.value)}
-                      className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] pl-8 pr-3 py-2 text-xs font-semibold text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
-                    >
-                      {fyOptions.map((fy) => (
-                        <option key={fy.fyId} value={fy.fyId}>
-                          {fy.label}{fy.isCurrent ? tx(language, ' (Current)', ' (চলতি)') : ''}
-                        </option>
-                      ))}
-                    </select>
+                    {activeRole === 'Resident' ? (
+                      <div
+                        id="invoice-fy-filter"
+                        data-testid="resident-active-fy-badge"
+                        className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] pl-8 pr-3 py-2 text-xs font-semibold text-[#29352D]"
+                      >
+                        {residentActiveFyOption.label} {tx(language, '(Active FY)', '(সক্রিয় অর্থবছর)')}
+                      </div>
+                    ) : (
+                      <select
+                        id="invoice-fy-filter"
+                        aria-label={tx(language, 'Financial Year', 'অর্থবছর')}
+                        value={activeFyOption?.fyId || ''}
+                        onChange={(e) => handleFyChange(e.target.value)}
+                        className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] pl-8 pr-3 py-2 text-xs font-semibold text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
+                      >
+                        {fyOptions.map((fy) => (
+                          <option key={fy.fyId} value={fy.fyId}>
+                            {fy.label}{fy.isCurrent ? tx(language, ' (Current)', ' (চলতি)') : ''}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </div>
                 </div>
 
@@ -508,6 +567,9 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                     onChange={(e) => handleMonthChange(Number(e.target.value))}
                     className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-semibold text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
                   >
+                    {activeRole === 'Resident' && (
+                      <option value={0}>{tx(language, 'All Months', 'সকল মাস')}</option>
+                    )}
                     {MONTH_OPTIONS.map((m) => (
                       <option key={m.value} value={m.value}>
                         {language === 'bn' ? m.bnLabel : m.label}
@@ -566,13 +628,23 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
             {activeRole === 'Resident' && (() => {
               const totalBilled = roundMoney(residentMetrics.reduce((s, inv) => s + toInvoiceAmount(inv.Net_Charge_Amount), 0));
               const totalPaid = roundMoney(residentMetrics.reduce((s, inv) => s + toInvoiceAmount(inv.Paid_Amount), 0));
-              const totalDue = roundMoney(residentMetrics.reduce((s, inv) => s + toInvoiceAmount(inv.Outstanding_Amount), 0));
-              const unpaidCount = residentMetrics.filter((inv) => toInvoiceAmount(inv.Outstanding_Amount) > 0).length;
+              const periodDue = roundMoney(residentMetrics.reduce((s, inv) => s + toInvoiceAmount(inv.Outstanding_Amount), 0));
+              const previousFyDue = roundMoney(Math.max(0, Number(residentFinancialSummary?.previousFyOutstanding || 0)));
+              const currentFyDue =
+                residentFinancialSummary && selectedMonth !== 0
+                  ? roundMoney(Math.max(0, Number(residentFinancialSummary.currentFyOutstanding || 0)))
+                  : periodDue;
+              const totalDue = roundMoney(previousFyDue + currentFyDue);
+              const previousUnpaidCount = Math.max(0, Number(residentFinancialSummary?.previousFyUnpaidCount || 0));
+              const unpaidCount = residentMetrics.filter((inv) => toInvoiceAmount(inv.Outstanding_Amount) > 0).length + previousUnpaidCount;
+              const totalBillCount = residentMetrics.length + previousUnpaidCount;
               const canPay = (hasPermission('Pay Now', 'Can_View') && hasPermission('Pay Now', 'Can_Create')) || (hasPermission('Payments', 'Can_View') && hasPermission('Payments', 'Can_Create'));
               return (
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                   <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4">
-                    <p className="text-xs text-gray-500">{tx(language, 'Total Billed', 'মোট বিল')}</p>
+                    <p className="text-xs text-gray-500">
+                      {tx(language, `Total Billed (FY ${residentActiveFyOption.label})`, `মোট বিল (অর্থবছর ${residentActiveFyOption.label})`)}
+                    </p>
                     <p className="mt-1 text-lg font-bold text-[#29352D]">₹{totalBilled.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</p>
                   </div>
                   <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4">
@@ -581,8 +653,13 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                   </div>
                   <div className="rounded-2xl border border-red-100 bg-white p-4 flex items-center justify-between gap-2">
                     <div>
-                      <p className="text-xs text-gray-500">{tx(language, 'Outstanding Dues', 'বকেয়া পরিমাণ')}</p>
+                      <p className="text-xs text-gray-500">{tx(language, 'Total Outstanding Dues', 'সর্বমোট বকেয়া')}</p>
                       <p className="mt-1 text-lg font-bold text-red-700">₹{totalDue.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</p>
+                      {previousFyDue > 0 && (
+                        <p className="mt-0.5 text-[10px] text-gray-500">
+                          {tx(language, 'Prev FY', 'পূর্ববর্তী অর্থবছর')}: ₹{previousFyDue.toLocaleString('en-IN', { maximumFractionDigits: 2 })} + {tx(language, 'Current FY', 'চলতি অর্থবছর')}: ₹{currentFyDue.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
+                        </p>
+                      )}
                     </div>
                     {canPay && totalDue > 0 && (
                       <button
@@ -598,7 +675,7 @@ export const InvoicesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                   <div className="rounded-2xl border border-[#E8E1D4] bg-white p-4">
                     <p className="text-xs text-gray-500">{tx(language, 'Unpaid / Overdue Bills', 'অপরিশোধিত / মেয়াদোত্তীর্ণ বিল')}</p>
                     <p className="mt-1 text-lg font-bold text-amber-700">
-                      {unpaidCount} {tx(language, 'of', '/')} {residentMetrics.length}
+                      {unpaidCount} {tx(language, 'of', '/')} {totalBillCount}
                     </p>
                   </div>
                 </div>

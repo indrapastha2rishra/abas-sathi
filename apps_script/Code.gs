@@ -557,6 +557,20 @@ function getModuleData_(session, body) {
     let records = viewSession.role==="Resident"
       ? residentModuleRecords_(viewSession,key,ss,sheet)
       : cachedMasterSheetObjects_(ss, session.societyCode, sheet.getName(), bypassCache);
+    if (viewSession.role === "Resident" && ["invoices", "receipts", "billWiseDetails"].includes(key)) {
+      const activeFy = resolveActiveFinancialYear_(ss, session.societyCode, null, bypassCache);
+      if (key === "billWiseDetails") {
+        const resInvSheet = ss.getSheetByName("Invoice_Register") || ss.getSheetByName("Invoice Register");
+        const resRecSheet = ss.getSheetByName("Fund Inflow Register");
+        const allResInvoices = resInvSheet ? residentModuleRecords_(viewSession, "invoices", ss, resInvSheet) : [];
+        const allResReceipts = resRecSheet ? residentModuleRecords_(viewSession, "receipts", ss, resRecSheet) : [];
+        const activeResInvoices = filterResidentRecordsByActiveFy_("invoices", allResInvoices, activeFy);
+        const activeResReceipts = filterResidentRecordsByActiveFy_("receipts", allResReceipts, activeFy);
+        records = filterResidentRecordsByActiveFy_("billWiseDetails", records, activeFy, activeResInvoices, activeResReceipts);
+      } else {
+        records = filterResidentRecordsByActiveFy_(key, records, activeFy);
+      }
+    }
     const preFilterCount = records.length;
     if (search) records = records.filter(row => Object.keys(row).some(k => String(row[k] == null ? "" : row[k]).toLowerCase().includes(search)));
     if (body.status != null && body.status !== "") records = records.filter(r => String((key === "billWiseDetails" ? rowField_(r, ["Allocation_Status", "Status"]) : rowField_(r, [statusField, "Status"])) || "") === String(body.status));
@@ -564,9 +578,9 @@ function getModuleData_(session, body) {
     if (body.ownerId != null && String(body.ownerId).trim() !== "") records = records.filter(r => String(rowField_(r,["OwnerID","Owner_ID","Owner ID"]) || "").trim().toUpperCase() === String(body.ownerId).trim().toUpperCase());
     if (paymentModeFilter && paymentModeFilter !== "All") records = records.filter(r => String(rowField_(r,["Received_Mode","Payment_Mode","Mode"]) || "").trim().toLowerCase() === paymentModeFilter.toLowerCase());
     if (receiptNumberFilter) records = records.filter(r => String(rowField_(r,["Receipt_Number","Receipt_No","ReceiptNo"]) || "").trim().toLowerCase().includes(receiptNumberFilter));
-    const dateOfRecord_ = r => (key === "billWiseDetails" || key === "receipts")
+    const dateOfRecord_ = r => residentFinancialRecordDateKey_(key, r) || (key === "billWiseDetails" || key === "receipts"
       ? rowField_(r, [dateField, "Date_of_Received", "Date_Of_Receipt", "Receipt_Date", "Received_Date", "AllocationDate", "Allocated_Date", "Created_At"])
-      : rowField_(r, [dateField]);
+      : rowField_(r, [dateField]));
     if (effectiveFrom) records = records.filter(r => { const k = fundDateKey_(dateOfRecord_(r)); return k && k >= effectiveFrom; });
     if (effectiveTo) records = records.filter(r => { const k = fundDateKey_(dateOfRecord_(r)); return k && k <= effectiveTo; });
     if (targetMonth >= 1 && targetMonth <= 12) records = records.filter(r => { const k = fundDateKey_(dateOfRecord_(r)); return k && k.length >= 7 && Number(k.slice(5, 7)) === targetMonth; });
@@ -1999,7 +2013,7 @@ const RESIDENT_PERMISSION_ALIASES_ = {
   notices: ["Notices", "Notices & Gallery", "Resident Portal"],
   gallery: ["Gallery", "Notices & Gallery", "Resident Portal"],
   galleryPhotos: ["Gallery", "Notices & Gallery", "Resident Portal"],
-  financialYears: ["Financial Year Management", "My Bills", "Payment History", "Fund Inflow", "Maintenance & Invoices", "Resident Portal"]
+  financialYears: ["Financial Year Management", "My Bills", "Pay Now", "Payment History", "Fund Inflow", "Maintenance & Invoices", "Resident Portal"]
 };
 function hasModuleReadPermission_(session, key, effectiveRole) {
   const role = effectiveRole || session.role;
@@ -2046,6 +2060,234 @@ function hasModuleReadPermission_(session, key, effectiveRole) {
     }
   }
   return false;
+}
+
+function resolveActiveFinancialYear_(ss, societyCode, preYears, bypassCache) {
+  let years = Array.isArray(preYears) ? preYears : [];
+  if (!years.length && ss) {
+    const sh = ss.getSheetByName("Financial Year Master");
+    if (sh) {
+      years = cachedMasterSheetObjects_(ss, societyCode, "Financial Year Master", Boolean(bypassCache));
+    }
+  }
+  if (!years.length) return null;
+  const today = fundTodayKey_();
+  const isTrue = v => ["true", "1", "yes"].includes(String(v == null ? "" : v).trim().toLowerCase());
+  const fyStatusOf = x => String(x.FY_Status || x.Status || "").trim().toLowerCase();
+  const fy = years.find(x => isTrue(x.Is_Current) && fyStatusOf(x) !== "closed")
+    || years.find(x => fyStatusOf(x) === "active")
+    || years.find(x => isTrue(x.Is_Current))
+    || years.find(x => {
+      const s = fundDateKey_(x.Start_Date);
+      const e = fundDateKey_(x.End_Date);
+      return Boolean(s && e && s <= today && e >= today && fyStatusOf(x) !== "closed");
+    })
+    || years.find(x => {
+      const s = fundDateKey_(x.Start_Date);
+      const e = fundDateKey_(x.End_Date);
+      return Boolean(s && e && s <= today && e >= today);
+    })
+    || years.slice().sort((a, b) => fundDateKey_(b.Start_Date).localeCompare(fundDateKey_(a.Start_Date)))[0];
+  if (!fy) return null;
+  const startDate = fundDateKey_(fy.Start_Date);
+  const endDate = fundDateKey_(fy.End_Date);
+  const fyId = String(fy.FY_ID || "").trim();
+  const fyName = String(fy.FY_Name || fyId || "").trim();
+  return { fy, fyId, fyName, startDate, endDate };
+}
+
+function residentFinancialRecordDateKey_(key, row) {
+  if (!row) return "";
+  if (key === "invoices") {
+    return fundDateKey_(rowField_(row, ["Billing_Date", "BillingDate", "Bill_Period_From", "Created_At"]));
+  }
+  if (key === "receipts") {
+    return fundDateKey_(rowField_(row, ["Date_Of_Received", "Date_of_Received", "Date_Of_Receipt", "Receipt_Date", "Received_Date", "Created_At"]));
+  }
+  if (key === "billWiseDetails") {
+    return fundDateKey_(rowField_(row, ["Allocation_Date", "AllocationDate", "Allocated_Date", "Created_At"]));
+  }
+  return "";
+}
+
+function isDateKeyInFy_(dateKey, activeFy) {
+  if (!activeFy || (!activeFy.startDate && !activeFy.endDate)) return true;
+  if (!dateKey) return false;
+  if (activeFy.startDate && dateKey < activeFy.startDate) return false;
+  if (activeFy.endDate && dateKey > activeFy.endDate) return false;
+  return true;
+}
+
+function filterResidentRecordsByActiveFy_(key, rows, activeFy, activeInvoices, activeReceipts) {
+  const list = Array.isArray(rows) ? rows : [];
+  if (!activeFy || (!activeFy.startDate && !activeFy.endDate)) return list;
+  if (key === "invoices" || key === "receipts") {
+    return list.filter(r => isDateKeyInFy_(residentFinancialRecordDateKey_(key, r), activeFy));
+  }
+  if (key === "billWiseDetails") {
+    const norm = v => String(v == null ? "" : v).trim().toUpperCase();
+    const activeTxnSet = new Set();
+    const activeRecNoSet = new Set();
+    (activeReceipts || []).forEach(r => {
+      const txnId = norm(rowField_(r, ["Transaction_ID", "TransactionID", "Txn_ID"]));
+      const recNo = norm(rowField_(r, ["Receipt_Number", "Receipt_No", "ReceiptNo"]));
+      if (txnId) activeTxnSet.add(txnId);
+      if (recNo) activeRecNoSet.add(recNo);
+    });
+    const activeInvIdSet = new Set();
+    const activeInvNumSet = new Set();
+    (activeInvoices || []).forEach(inv => {
+      const invId = norm(rowField_(inv, ["InvoiceID", "Invoice_ID"]));
+      const invNum = norm(rowField_(inv, ["Invoice_Number", "Invoice_No"]));
+      if (invId) activeInvIdSet.add(invId);
+      if (invNum) activeInvNumSet.add(invNum);
+    });
+    return list.filter(b => {
+      const txnId = norm(rowField_(b, ["Transaction_ID", "TransactionID", "Txn_ID"]));
+      const recNo = norm(rowField_(b, ["Receipt_Number", "Receipt_No", "ReceiptNo"]));
+      const invId = norm(rowField_(b, ["InvoiceID", "Invoice_ID"]));
+      const invNum = norm(rowField_(b, ["Invoice_Number", "Invoice_No"]));
+      if (txnId && activeTxnSet.has(txnId)) return true;
+      if (recNo && activeRecNoSet.has(recNo)) return true;
+      if (txnId && activeRecNoSet.has(txnId)) return true;
+      if (invId && activeInvIdSet.has(invId)) return true;
+      if (invNum && activeInvNumSet.has(invNum)) return true;
+      if (!txnId && !invId && !invNum) {
+        return isDateKeyInFy_(residentFinancialRecordDateKey_("billWiseDetails", b), activeFy);
+      }
+      return false;
+    });
+  }
+  return list;
+}
+
+function computeResidentFinancialSummary_(allInvoices, allReceipts, allAllocations, activeFy) {
+  const invoicesList = Array.isArray(allInvoices) ? allInvoices : [];
+  const receiptsList = Array.isArray(allReceipts) ? allReceipts : [];
+  const allocList = Array.isArray(allAllocations) ? allAllocations : [];
+  const todayKey = fundTodayKey_();
+  const dueDetails = invoiceDueDetails_(invoicesList, receiptsList, allocList);
+
+  let previousFyOutstanding = 0;
+  let currentFyOutstanding = 0;
+  let previousFyUnpaidCount = 0;
+  let currentFyUnpaidCount = 0;
+  let overdueCount = 0;
+  let activeFyTotalBilled = 0;
+  let activeFyPaidAgainstBills = 0;
+  let activeFyInvoiceCount = 0;
+  let earliestDueKey = "";
+  let nextDueDate = "";
+  const unpaidPreviousFyInvoices = [];
+  const prevInvoicesOnly = [];
+
+  dueDetails.forEach(item => {
+    const invDateKey = residentFinancialRecordDateKey_("invoices", item.inv);
+    const inActive = isDateKeyInFy_(invDateKey, activeFy);
+    if (!item.excluded) {
+      if (inActive) {
+        activeFyInvoiceCount++;
+        activeFyTotalBilled = fundMoney_(activeFyTotalBilled + item.net);
+        activeFyPaidAgainstBills = fundMoney_(activeFyPaidAgainstBills + item.paid);
+        currentFyOutstanding = fundMoney_(currentFyOutstanding + item.due);
+        if (item.due > 0) currentFyUnpaidCount++;
+      } else {
+        prevInvoicesOnly.push(item.inv);
+        previousFyOutstanding = fundMoney_(previousFyOutstanding + item.due);
+        if (item.due > 0) {
+          previousFyUnpaidCount++;
+          const dueKey = fundDateKey_(item.inv.Due_Date);
+          const derivedStatus = item.paid > 0
+            ? "Partially Paid"
+            : (dueKey && dueKey < todayKey ? "Overdue" : (item.inv.Invoice_Status || "Unpaid"));
+          unpaidPreviousFyInvoices.push(Object.assign({}, item.inv, {
+            Paid_Amount: item.paid,
+            Outstanding_Amount: item.due,
+            Calculated_Outstanding: item.due,
+            Invoice_Status: derivedStatus
+          }));
+        }
+      }
+      if (item.due > 0) {
+        const dueKey = fundDateKey_(item.inv.Due_Date);
+        if (dueKey && dueKey < todayKey) overdueCount++;
+        if (dueKey && (!earliestDueKey || dueKey < earliestDueKey)) {
+          earliestDueKey = dueKey;
+          nextDueDate = String(item.inv.Due_Date || dueKey);
+        } else if (!dueKey && !nextDueDate && item.inv.Due_Date) {
+          nextDueDate = String(item.inv.Due_Date);
+        }
+      }
+    }
+  });
+
+  // Compute unpaid balance of prior-FY invoices BEFORE Active FY receipts (for Statement of Account Opening Balance).
+  const nonActiveReceipts = activeFy
+    ? receiptsList.filter(r => !isDateKeyInFy_(residentFinancialRecordDateKey_("receipts", r), activeFy))
+    : [];
+  const norm = v => String(v == null ? "" : v).trim().toUpperCase();
+  const nonActiveTxnSet = new Set(nonActiveReceipts.map(r => norm(rowField_(r, ["Transaction_ID", "TransactionID", "Txn_ID"]))).filter(Boolean));
+  const nonActiveAllocs = activeFy
+    ? allocList.filter(b => {
+        const txnId = norm(rowField_(b, ["Transaction_ID", "TransactionID", "Txn_ID"]));
+        if (txnId && nonActiveTxnSet.has(txnId)) return true;
+        if (!txnId) {
+          const dk = residentFinancialRecordDateKey_("billWiseDetails", b);
+          return dk && !isDateKeyInFy_(dk, activeFy);
+        }
+        return false;
+      })
+    : [];
+  const previousFyOpeningUnpaid = fundMoney_(
+    invoiceDueDetails_(prevInvoicesOnly, nonActiveReceipts, nonActiveAllocs)
+      .reduce((sum, item) => sum + (item.excluded ? 0 : item.due), 0)
+  );
+
+  const activeReceipts = filterResidentRecordsByActiveFy_("receipts", receiptsList, activeFy);
+  let activeFyConfirmedReceiptsCount = 0;
+  let activeFyConfirmedReceivedTotal = 0;
+  let activeFyPendingVerificationCount = 0;
+  let activeFyPendingVerificationAmount = 0;
+  let activeFyAdvanceCreditTotal = 0;
+  activeReceipts.forEach(r => {
+    const st = String(r.Receipt_Status || r.Status || "").trim().toLowerCase();
+    const amt = Math.max(0, fundMoney_(r.Received_Amount));
+    if (st === "confirmed") {
+      activeFyConfirmedReceiptsCount++;
+      activeFyConfirmedReceivedTotal = fundMoney_(activeFyConfirmedReceivedTotal + amt);
+      activeFyAdvanceCreditTotal = fundMoney_(activeFyAdvanceCreditTotal + Math.max(0, fundMoney_(r.Unallocated_Amount)));
+    } else if (st === "pending verification") {
+      activeFyPendingVerificationCount++;
+      activeFyPendingVerificationAmount = fundMoney_(activeFyPendingVerificationAmount + amt);
+    }
+  });
+
+  const totalOutstanding = fundMoney_(previousFyOutstanding + currentFyOutstanding);
+  return {
+    activeFyId: activeFy ? activeFy.fyId : "",
+    activeFyName: activeFy ? activeFy.fyName : "",
+    activeFyStartDate: activeFy ? activeFy.startDate : "",
+    activeFyEndDate: activeFy ? activeFy.endDate : "",
+    previousFyOutstanding: previousFyOutstanding,
+    previousFyOpeningUnpaid: previousFyOpeningUnpaid,
+    currentFyOutstanding: currentFyOutstanding,
+    totalOutstanding: totalOutstanding,
+    previousFyUnpaidCount: previousFyUnpaidCount,
+    currentFyUnpaidCount: currentFyUnpaidCount,
+    unpaidOrPartialCount: previousFyUnpaidCount + currentFyUnpaidCount,
+    overdueCount: overdueCount,
+    nextDueDate: nextDueDate,
+    activeFyInvoiceCount: activeFyInvoiceCount,
+    activeFyTotalBilled: activeFyTotalBilled,
+    activeFyPaidAgainstBills: activeFyPaidAgainstBills,
+    activeFyReceiptsCount: activeReceipts.length,
+    activeFyConfirmedReceiptsCount: activeFyConfirmedReceiptsCount,
+    activeFyConfirmedReceivedTotal: activeFyConfirmedReceivedTotal,
+    activeFyPendingVerificationCount: activeFyPendingVerificationCount,
+    activeFyPendingVerificationAmount: activeFyPendingVerificationAmount,
+    activeFyAdvanceCreditTotal: activeFyAdvanceCreditTotal,
+    unpaidPreviousFyInvoices: unpaidPreviousFyInvoices
+  };
 }
 
 function getDashboardData_(session,body) {
@@ -2115,12 +2357,42 @@ function getDashboardData_(session,body) {
       .map(r => Object.assign({}, r, { Role: normalizeRole_(r.Role) || String(r.Role || "").trim() }));
 
     const sumProps = Array.isArray(data.properties) ? data.properties : [];
+    const allInvoices = Array.isArray(data.invoices) ? data.invoices : [];
+    const allReceipts = Array.isArray(data.receipts) ? data.receipts : [];
+    const allBills = Array.isArray(data.billWiseDetails) ? data.billWiseDetails : [];
+    const sumRequests = Array.isArray(data.activityRequests) ? data.activityRequests : [];
+
+    let activeFinancialYearMeta = null;
+    let residentFinancialSummary = null;
+    if (role === "Resident") {
+      const activeFy = resolveActiveFinancialYear_(ss, session.societyCode, data.financialYears, bypassCache);
+      if (activeFy) {
+        activeFinancialYearMeta = {
+          fyId: activeFy.fyId,
+          fyName: activeFy.fyName,
+          startDate: activeFy.startDate,
+          endDate: activeFy.endDate
+        };
+      }
+      residentFinancialSummary = computeResidentFinancialSummary_(allInvoices, allReceipts, allBills, activeFy);
+      if (Array.isArray(data.invoices)) {
+        data.invoices = filterResidentRecordsByActiveFy_("invoices", allInvoices, activeFy);
+      }
+      if (Array.isArray(data.receipts)) {
+        data.receipts = filterResidentRecordsByActiveFy_("receipts", allReceipts, activeFy);
+      }
+      if (Array.isArray(data.billWiseDetails)) {
+        data.billWiseDetails = filterResidentRecordsByActiveFy_("billWiseDetails", allBills, activeFy, data.invoices || [], data.receipts || []);
+      }
+    }
+
     const sumInvoices = Array.isArray(data.invoices) ? data.invoices : [];
     const sumReceipts = Array.isArray(data.receipts) ? data.receipts : [];
     const sumBills = Array.isArray(data.billWiseDetails) ? data.billWiseDetails : [];
-    const sumRequests = Array.isArray(data.activityRequests) ? data.activityRequests : [];
     const paidReceipts = sumReceipts.filter(r => String(r.Receipt_Status || r.Status || "").trim().toLowerCase() === "confirmed");
-    const outstanding = invoiceDueDetails_(sumInvoices, sumReceipts, sumBills).reduce((sum, item) => sum + (item.excluded ? 0 : item.due), 0);
+    const outstanding = role === "Resident" && residentFinancialSummary
+      ? residentFinancialSummary.totalOutstanding
+      : invoiceDueDetails_(sumInvoices, sumReceipts, sumBills).reduce((sum, item) => sum + (item.excluded ? 0 : item.due), 0);
     const summary = {
       totalProperties: sumProps.length,
       occupiedProperties: sumProps.filter(r => String(r.Occupancy_Status || "").trim().toLowerCase() !== "vacant").length,
@@ -2153,6 +2425,8 @@ function getDashboardData_(session,body) {
       rolePermissions:scopedPermissions,
       society:liveSocietyPublic_(viewSession),
       summary:summary,
+      ...(activeFinancialYearMeta ? { activeFinancialYear: activeFinancialYearMeta } : {}),
+      ...(residentFinancialSummary ? { residentFinancialSummary: residentFinancialSummary } : {}),
       ...(fundBalanceSummary ? { fundBalanceSummary: fundBalanceSummary } : {}),
       generatedAt:new Date().toISOString(),
       source:"live-google-sheets",
@@ -2197,9 +2471,35 @@ function getDashboardSummary_(session, body) {
     const receipts = hasModuleReadPermission_(viewSession,"receipts",viewSession.role)?(viewSession.role==="Resident"?residentModuleRecords_(viewSession,"receipts",ss,receiptSheet):read("Fund Inflow Register")):[];
     const requests = hasModuleReadPermission_(viewSession,"activityRequests",viewSession.role)?(viewSession.role==="Resident"?residentModuleRecords_(viewSession,"activityRequests",ss,requestSheet):read("Activity Request Register")):[];
     const billWiseRows = hasModuleReadPermission_(viewSession,"billWiseDetails",viewSession.role)?(viewSession.role==="Resident"?residentModuleRecords_(viewSession,"billWiseDetails",ss,ss.getSheetByName("Bill Wise Details")):read("Bill Wise Details")):[];
-    const paid = receipts.filter(r => String(r.Receipt_Status || r.Status || "").trim().toLowerCase() === "confirmed");
-    const outstanding = invoiceDueDetails_(invoices, receipts, billWiseRows).reduce((sum,item) => sum + (item.excluded ? 0 : item.due), 0);
-    const payload={status:"success",society:liveSocietyPublic_(viewSession),summary:{totalProperties:properties.length,occupiedProperties:properties.filter(r=>String(r.Occupancy_Status||"").trim().toLowerCase()!=="vacant").length,totalInvoices:invoices.length,confirmedReceipts:paid.length,confirmedCollection:fundMoney_(paid.reduce((s,r)=>s+Math.max(0,fundMoney_(r.Received_Amount)),0)),outstandingMaintenance:fundMoney_(outstanding),pendingRequests:requests.filter(r=>String(r.Request_Status||"").trim().toLowerCase()==="pending").length,recentActivity:requests.slice(-5).reverse()}};
+    let activeFinancialYearMeta = null;
+    let residentFinancialSummary = null;
+    let summaryInvoices = invoices;
+    let summaryReceipts = receipts;
+    if (viewSession.role === "Resident") {
+      const activeFy = resolveActiveFinancialYear_(ss, viewSession.societyCode, null, Boolean(body && body.refresh));
+      if (activeFy) {
+        activeFinancialYearMeta = {
+          fyId: activeFy.fyId,
+          fyName: activeFy.fyName,
+          startDate: activeFy.startDate,
+          endDate: activeFy.endDate
+        };
+      }
+      residentFinancialSummary = computeResidentFinancialSummary_(invoices, receipts, billWiseRows, activeFy);
+      summaryInvoices = filterResidentRecordsByActiveFy_("invoices", invoices, activeFy);
+      summaryReceipts = filterResidentRecordsByActiveFy_("receipts", receipts, activeFy);
+    }
+    const paid = summaryReceipts.filter(r => String(r.Receipt_Status || r.Status || "").trim().toLowerCase() === "confirmed");
+    const outstanding = viewSession.role === "Resident" && residentFinancialSummary
+      ? residentFinancialSummary.totalOutstanding
+      : invoiceDueDetails_(invoices, receipts, billWiseRows).reduce((sum,item) => sum + (item.excluded ? 0 : item.due), 0);
+    const payload={
+      status:"success",
+      society:liveSocietyPublic_(viewSession),
+      ...(activeFinancialYearMeta ? { activeFinancialYear: activeFinancialYearMeta } : {}),
+      ...(residentFinancialSummary ? { residentFinancialSummary: residentFinancialSummary } : {}),
+      summary:{totalProperties:properties.length,occupiedProperties:properties.filter(r=>String(r.Occupancy_Status||"").trim().toLowerCase()!=="vacant").length,totalInvoices:summaryInvoices.length,confirmedReceipts:paid.length,confirmedCollection:fundMoney_(paid.reduce((s,r)=>s+Math.max(0,fundMoney_(r.Received_Amount)),0)),outstandingMaintenance:fundMoney_(outstanding),pendingRequests:requests.filter(r=>String(r.Request_Status||"").trim().toLowerCase()==="pending").length,recentActivity:requests.slice(-5).reverse()}
+    };
     cachePutChunked_(cache,cacheKey,JSON.stringify(payload),30);
     return json_(payload);
   } finally {

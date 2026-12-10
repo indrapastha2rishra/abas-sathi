@@ -5,7 +5,7 @@
 
 import React from 'react';
 import { useApp } from '../../context/AppContext';
-import { LayoutDashboard, Receipt, CreditCard, Wrench, Bell } from 'lucide-react';
+import { LayoutDashboard, ReceiptIndianRupee, CreditCard, Wrench, Bell } from 'lucide-react';
 
 export const MobileBottomNav: React.FC = () => {
   const { activeRole, activeTab, setActiveTab, t } = useApp();
@@ -15,7 +15,7 @@ export const MobileBottomNav: React.FC = () => {
 
   const items = [
     { id: 'dashboard', label: t.navHomeMobile, icon: LayoutDashboard },
-    { id: 'resident_bills', label: t.navBillsMobile, icon: Receipt },
+    { id: 'resident_bills', label: t.navBillsMobile, icon: ReceiptIndianRupee },
     { id: 'resident_pay', label: t.navPayNow, icon: CreditCard, highlight: true },
     { id: 'resident_requests', label: t.navRequestsMobile, icon: Wrench },
     { id: 'resident_notices', label: t.navNoticesMobile, icon: Bell },

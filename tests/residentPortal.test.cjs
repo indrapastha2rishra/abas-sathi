@@ -734,7 +734,7 @@ test('Resident getModuleData supports financialYears and FY+Month filtered invoi
   assert.equal(oct2026.status, 'success');
   assert.deepEqual(oct2026.data.map((i) => i.InvoiceID), ['INV-OCT']);
 
-  // Nov 2025 in FY-2025-26
+  // Nov 2025 in FY-2025-26: Resident getModuleData is restricted to Active FY only and must return []
   const nov2025 = harness.callPost({
     action: 'getModuleData',
     token: harness.token,
@@ -745,7 +745,19 @@ test('Resident getModuleData supports financialYears and FY+Month filtered invoi
     toDate: '2026-03-31',
   });
   assert.equal(nov2025.status, 'success');
-  assert.deepEqual(nov2025.data.map((i) => i.InvoiceID), ['INV-FY25-NOV']);
+  assert.deepEqual(nov2025.data, []);
+
+  // Resident getModuleData for receipts in prior FY must also return []
+  const recPriorFy = harness.callPost({
+    action: 'getModuleData',
+    token: harness.token,
+    module: 'receipts',
+    fyId: 'FY-2025-26',
+    fromDate: '2025-04-01',
+    toDate: '2026-03-31',
+  });
+  assert.equal(recPriorFy.status, 'success');
+  assert.deepEqual(recPriorFy.data, []);
 });
 
 test('Resident wrong Ownership_ID or wrong OwnerID fails closed at login and on active sessions', () => {
@@ -803,4 +815,110 @@ test('getModuleData surfaces explicit missing column error when Fund Inflow Regi
   assert.equal(res.status, 'error');
   assert.match(res.message, /Required column\(s\) missing in Fund Inflow Register: Transaction_ID/);
 });
+
+test('Resident Active FY filtering restricts invoices/receipts to Active FY while preserving exact previous FY unpaid & FIFO benchmark (5000 + 3000 - 2000 = 6000) and staff full-FY access', () => {
+  const harness = createResidentHarness({ clearInvoicesAndReceipts: true });
+  const invSh = harness.societySs.getSheetByName('Invoice_Register');
+  const recSh = harness.societySs.getSheetByName('Fund Inflow Register');
+  const allocSh = harness.societySs.getSheetByName('Bill Wise Details');
+
+  // Previous FY (FY-2025-26):
+  // - Paid invoice (must be excluded from Active FY My Bill AND zero outstanding)
+  invSh.appendRow(['INV-25-PAID', 'INV-2025-001', 'PROP-101', 'OWN-101', 'OWNR-1', '2025-08-01', 1500, 1500, 0, 'Paid']);
+  // - Cancelled invoice (must be excluded from Active FY AND excluded from outstanding)
+  invSh.appendRow(['INV-25-CANC', 'INV-2025-002', 'PROP-101', 'OWN-101', 'OWNR-1', '2025-09-01', 900, 0, 900, 'Cancelled']);
+  // - Unpaid invoice ₹5,000 from previous FY
+  invSh.appendRow(['INV-25-DUE', 'INV-2025-003', 'PROP-101', 'OWN-101', 'OWNR-1', '2026-02-01', 5000, 0, 5000, 'Unpaid']);
+  // - Other flat prior FY unpaid invoice (strict isolation check)
+  invSh.appendRow(['INV-25-OTHER', 'INV-2025-999', 'PROP-102', 'OWN-102', 'OWNR-2', '2026-02-01', 8000, 0, 8000, 'Unpaid']);
+
+  // Previous FY Confirmed payment paying INV-25-PAID (must NOT appear in Resident Payment History / My Receipts)
+  recSh.appendRow(['TXN-25-PAID', 'RCT-2025-001', '2025-08-10', 'PROP-101', 'OWN-101', 'OWNR-1', '101', 'Rina Sen', 1500, 'UPI', 'UPI-25-1', 'BA-1', 0, 'Prev FY paid', '', 'USR-ADM1', '2025-08-10', 'Confirmed']);
+  allocSh.appendRow(['ALL-25-PAID', 'TXN-25-PAID', 'INV-25-PAID', 'PROP-101', 'OWN-101', 1500]);
+
+  // Active FY (FY-2026-27):
+  // - Current FY invoice ₹3,000
+  invSh.appendRow(['INV-26-CUR', 'INV-2026-001', 'PROP-101', 'OWN-101', 'OWNR-1', '2026-05-01', 3000, 0, 3000, 'Unpaid']);
+  // - Current FY payment ₹2,000 allocated FIFO to INV-25-DUE (prior FY unpaid bill)
+  recSh.appendRow(['TXN-26-FIFO', 'RCT-2026-001', '2026-05-10', 'PROP-101', 'OWN-101', 'OWNR-1', '101', 'Rina Sen', 2000, 'NEFT', 'NEFT-26-1', 'BA-1', 0, 'FIFO payment', '', 'USR-ADM1', '2026-05-10', 'Confirmed']);
+  allocSh.appendRow(['ALL-26-FIFO', 'TXN-26-FIFO', 'INV-25-DUE', 'PROP-101', 'OWN-101', 2000]);
+  // - Current FY Confirmed receipt with ZERO allocation and full unallocated advance ₹500
+  recSh.appendRow(['TXN-26-ADV', 'RCT-2026-002', '2026-06-05', 'PROP-101', 'OWN-101', 'OWNR-1', '101', 'Rina Sen', 500, 'UPI', 'UPI-26-2', 'BA-1', 500, 'Advance only', '', 'USR-ADM1', '2026-06-05', 'Confirmed']);
+
+  const dash = harness.callPost({ action: 'getRoleDashboardData', token: harness.token, refresh: true });
+  assert.equal(dash.status, 'success');
+  assert.equal(dash.activeFinancialYear.fyId, 'FY-2026-27');
+
+  // Active FY only in My Bill & Payment History
+  assert.deepEqual(dash.data.invoices.map((i) => i.InvoiceID), ['INV-26-CUR']);
+  assert.deepEqual(dash.data.receipts.map((r) => r.Transaction_ID).sort(), ['TXN-26-ADV', 'TXN-26-FIFO']);
+  // Cross-FY Transaction_ID link stays intact in billWiseDetails so receipt PDF & bill details work
+  assert.deepEqual(dash.data.billWiseDetails.map((a) => a.Transaction_ID), ['TXN-26-FIFO']);
+
+  // Benchmark Outstanding: 5000 (Prev FY) + 3000 (Current FY) - 2000 (FIFO allocation) = 6000
+  assert.equal(dash.summary.outstandingMaintenance, 6000);
+  assert.equal(dash.residentFinancialSummary.totalOutstanding, 6000);
+  assert.equal(dash.residentFinancialSummary.previousFyOutstanding, 3000);
+  assert.equal(dash.residentFinancialSummary.currentFyOutstanding, 3000);
+  assert.equal(dash.residentFinancialSummary.previousFyUnpaidCount, 1);
+  assert.equal(dash.residentFinancialSummary.unpaidPreviousFyInvoices.length, 1);
+  assert.equal(dash.residentFinancialSummary.unpaidPreviousFyInvoices[0].InvoiceID, 'INV-25-DUE');
+  assert.equal(dash.residentFinancialSummary.unpaidPreviousFyInvoices[0].Calculated_Outstanding, 3000);
+
+  // Dashboard summary endpoint matches exact 6000 figure
+  const sumRes = harness.callPost({ action: 'getDashboardSummary', token: harness.token, refresh: true });
+  assert.equal(sumRes.status, 'success');
+  assert.equal(sumRes.summary.outstandingMaintenance, 6000);
+  assert.equal(sumRes.residentFinancialSummary.totalOutstanding, 6000);
+
+  // Resident getModuleData only exposes Active FY invoices & receipts (including zero-allocation confirmed advance receipt)
+  const modInv = harness.callPost({ action: 'getModuleData', token: harness.token, module: 'invoices', refresh: true });
+  assert.deepEqual(modInv.data.map((i) => i.InvoiceID), ['INV-26-CUR']);
+  const modRec = harness.callPost({ action: 'getModuleData', token: harness.token, module: 'receipts', refresh: true });
+  assert.deepEqual(modRec.data.map((r) => r.Transaction_ID).sort(), ['TXN-26-ADV', 'TXN-26-FIFO']);
+
+  // Staff (Admin) still sees ALL FY invoices & receipts unchanged
+  const admLogin = harness.callPost({ action: 'login', societyCode: 'SO001', loginId: 'admin01', password: 'AdminPass#2026A' });
+  assert.equal(admLogin.status, 'success');
+  const admInv = harness.callPost({ action: 'getModuleData', token: admLogin.token, module: 'invoices', refresh: true });
+  assert.ok(admInv.data.some((i) => i.InvoiceID === 'INV-25-PAID'));
+  assert.ok(admInv.data.some((i) => i.InvoiceID === 'INV-25-DUE'));
+  assert.ok(admInv.data.some((i) => i.InvoiceID === 'INV-26-CUR'));
+  const admRec = harness.callPost({ action: 'getModuleData', token: admLogin.token, module: 'receipts', refresh: true });
+  assert.ok(admRec.data.some((r) => r.Transaction_ID === 'TXN-25-PAID'));
+  assert.ok(admRec.data.some((r) => r.Transaction_ID === 'TXN-26-FIFO'));
+});
+
+test('Active Financial Year resolves dynamically from Financial Year Master without hardcoding FY 2026-27', () => {
+  const harness = createResidentHarness({
+    clearInvoicesAndReceipts: true,
+    financialYearRows: [
+      ['FY_ID', 'FY_Name', 'Start_Date', 'End_Date', 'Is_Current'],
+      ['FY-2026-27', '2026-27', '2026-04-01', '2027-03-31', false],
+      ['FY-2027-28', '2027-28', '2027-04-01', '2028-03-31', true],
+    ],
+  });
+  const invSh = harness.societySs.getSheetByName('Invoice_Register');
+  const recSh = harness.societySs.getSheetByName('Fund Inflow Register');
+  const allocSh = harness.societySs.getSheetByName('Bill Wise Details');
+
+  // Prior FY-2026-27 partial bill (4000 billed, 1500 allocated via Bill Wise Details = 2500 outstanding) + prior receipt
+  invSh.appendRow(['INV-26-PART', 'INV-2026-100', 'PROP-101', 'OWN-101', 'OWNR-1', '2027-01-15', 4000, 1500, 2500, 'Partially Paid']);
+  recSh.appendRow(['TXN-26-OLD', 'RCT-2026-100', '2027-01-20', 'PROP-101', 'OWN-101', 'OWNR-1', '101', 'Rina Sen', 1500, 'UPI', 'UPI-26-100', 'BA-1', 0, 'Prior FY partial', '', 'USR-ADM1', '2027-01-20', 'Confirmed']);
+  allocSh.appendRow(['ALL-26-OLD', 'TXN-26-OLD', 'INV-26-PART', 'PROP-101', 'OWN-101', 1500]);
+
+  // New Active FY-2027-28 bill + receipt
+  invSh.appendRow(['INV-27-CUR', 'INV-2027-001', 'PROP-101', 'OWN-101', 'OWNR-1', '2027-04-05', 3000, 0, 3000, 'Unpaid']);
+  recSh.appendRow(['TXN-27-CUR', 'RCT-2027-001', '2027-04-12', 'PROP-101', 'OWN-101', 'OWNR-1', '101', 'Rina Sen', 1000, 'UPI', 'UPI-27-001', 'BA-1', 1000, 'Active FY unallocated', '', 'USR-ADM1', '2027-04-12', 'Confirmed']);
+
+  const dash = harness.callPost({ action: 'getRoleDashboardData', token: harness.token, refresh: true });
+  assert.equal(dash.status, 'success');
+  assert.equal(dash.activeFinancialYear.fyId, 'FY-2027-28');
+  assert.deepEqual(dash.data.invoices.map((i) => i.InvoiceID), ['INV-27-CUR']);
+  assert.deepEqual(dash.data.receipts.map((r) => r.Transaction_ID), ['TXN-27-CUR']);
+  assert.equal(dash.residentFinancialSummary.previousFyOutstanding, 2500);
+  assert.equal(dash.residentFinancialSummary.currentFyOutstanding, 3000);
+  assert.equal(dash.residentFinancialSummary.totalOutstanding, 5500);
+});
+
 
