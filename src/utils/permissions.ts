@@ -15,7 +15,7 @@ export interface RolePermissionRecord {
 
 export const PERMISSION_MODULES = [
   'Dashboard','Properties & Residents','Owner Management','Ownership History','Tenant Management',
-  'Maintenance & Invoices','Payments','Fund Inflow','Bill Wise Details','Expenses','Activity Requests',
+  'Maintenance & Invoices','Payments','Fund Inflow','Bill Wise Details','Expenses','Expenses Register','Activity Requests',
   'Notices','Gallery','Preventive Maintenance','Reports','Financial Year Management','Account Heads',
   'Bank Accounts','User Management','Role Permission Management','Settings','Audit Log',
   'Financial Transactions','My Flat','My Bills','Pay Now','Payment History','Notices & Gallery','Resident Portal'
@@ -44,9 +44,49 @@ export const actionForTab = (tab: string): PermissionAction => {
   return 'Can_View';
 };
 const toBool = (value: unknown) => value === true || String(value ?? '').trim().toLowerCase() === 'true' || String(value ?? '').trim() === '1';
+const ACTION_SHORT_ALIAS: Record<PermissionAction, string> = {
+  Can_View: 'View',
+  Can_Create: 'Create',
+  Can_Edit: 'Edit',
+  Can_Delete: 'Delete',
+  Can_Approve: 'Approve',
+};
+
+export function readPermissionFlag(row: RolePermissionRecord | undefined, action: PermissionAction): boolean {
+  if (!row) return false;
+  const primary = row[action];
+  if (primary !== undefined && primary !== null && String(primary).trim() !== '') {
+    return toBool(primary);
+  }
+  const aliasKey = ACTION_SHORT_ALIAS[action];
+  const fallback = (row as Record<string, unknown>)[aliasKey];
+  return toBool(fallback);
+}
 
 export function permissionGranted(rows: RolePermissionRecord[], role: UserRole | string, moduleName: string, action: PermissionAction = 'Can_View') {
   if (!role || !moduleName) return false;
   const row = rows.find(r => String(r.Role || '').trim().toLowerCase() === String(role).trim().toLowerCase() && String(r.Module_Name || '').trim().toLowerCase() === moduleName.trim().toLowerCase());
-  return row ? toBool(row[action]) : false; // missing records default deny
+  return readPermissionFlag(row, action); // missing records default deny
+}
+
+const EXPENSE_REGISTER_MODULE_NAMES = new Set(['expenses register', 'expense register']);
+
+export const normalizePermissionModuleKey = (moduleName: unknown): string =>
+  String(moduleName ?? '').trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
+
+export function hasExpenseRegisterPermission(
+  rows: RolePermissionRecord[],
+  role: UserRole | string,
+  action: PermissionAction = 'Can_View'
+): boolean {
+  const cleanRole = String(role || '').trim().toLowerCase();
+  if (!cleanRole || cleanRole === 'resident') return false;
+  const roleRows = rows.filter((r) => String(r.Role || '').trim().toLowerCase() === cleanRole);
+  const explicitRow =
+    roleRows.find((r) => normalizePermissionModuleKey(r.Module_Name) === 'expenses register') ||
+    roleRows.find((r) => EXPENSE_REGISTER_MODULE_NAMES.has(normalizePermissionModuleKey(r.Module_Name)));
+  if (explicitRow) {
+    return readPermissionFlag(explicitRow, action);
+  }
+  return permissionGranted(rows, role, 'Expenses', action);
 }

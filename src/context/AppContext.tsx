@@ -43,7 +43,8 @@ import { authRequest, BackendRequestError } from '../utils/authClient';
 import { normalizeAuthRole } from '../utils/authValidation';
 import { computeInvoiceOutstandingBills, roundMoney, toInvoiceAmount } from '../utils/invoiceOutstanding';
 import { normalizeModuleRows } from '../utils/moduleRowNormalizer';
-import { permissionGranted, moduleForTab, actionForTab, type PermissionAction, type RolePermissionRecord } from '../utils/permissions';
+import type { EditableExpensePatch } from '../utils/expenseEditHelpers';
+import { hasExpenseRegisterPermission, permissionGranted, moduleForTab, actionForTab, type PermissionAction, type RolePermissionRecord } from '../utils/permissions';
 import {
   buildScopeKey,
   clearAllUserDataCaches,
@@ -291,6 +292,7 @@ interface AppContextType {
   }>;
 
   addExpense: (params: Omit<ExpenseRegister, 'Expense_ID' | 'Voucher_No' | 'Created_At' | 'Created_By' | 'Approved_At' | 'Approved_By' | 'Cancelled_At' | 'Cancelled_By' | 'Cancellation_Reason'>) => Promise<ExpenseRegister>;
+  updateExpense: (expenseId: string, params: EditableExpensePatch) => Promise<ExpenseRegister>;
 
   approveExpense: (expenseId: string) => Promise<void>;
   markExpensePaid: (expenseId: string, expenseRecord?: ExpenseRegister) => Promise<void>;
@@ -664,7 +666,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     const idempotentActions = new Set([
       'createRecord','updateRecord','cancelRecord','generateInvoice','generateInvoicesBatch','cancelInvoice',
       'submitPayment','confirmPayment','rejectPayment','allocatePayment','recordConfirmedPayment','createExpense',
-      'approveExpense','markExpensePaid','cancelExpense',
+      'updateExpense','approveExpense','markExpensePaid','cancelExpense',
       'postOpeningBalances','finalizeYearEndClosing'
     ]);
     const heavyReadActions = new Set(['getDashboardSummary','getRoleDashboardData','getDashboardData','getReports','getFundBalanceSummary','getYearEndClosingPreview']);
@@ -700,7 +702,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
           moduleDataCache.current.clear();
           invalidateScopedSnapshotModules(scopeKey);
           clearPeriodPageCache();
-          if (['generateInvoice', 'generateInvoicesBatch', 'cancelInvoice', 'submitPayment', 'confirmPayment', 'rejectPayment', 'allocatePayment', 'recordConfirmedPayment', 'createExpense', 'approveExpense', 'markExpensePaid', 'cancelExpense'].includes(action)) {
+          if (['generateInvoice', 'generateInvoicesBatch', 'cancelInvoice', 'submitPayment', 'confirmPayment', 'rejectPayment', 'allocatePayment', 'recordConfirmedPayment', 'createExpense', 'updateExpense', 'approveExpense', 'markExpensePaid', 'cancelExpense'].includes(action)) {
             setPeriodDataRevision((v) => v + 1);
           }
         }
@@ -887,7 +889,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       payments_advances: ['receipts','invoices','billWiseDetails','properties','owners','ownershipHistory',...(['Admin','Accountant'].includes(activeRole) ? ['bankAccounts'] : [])], resident_flat: ['properties','owners','ownershipHistory','propertyUtilityDetails','tenants'],
       resident_bills: ['financialYears','properties','owners','ownershipHistory','receipts','billWiseDetails'], resident_pay: ['invoices','properties','owners','ownershipHistory','receipts','billWiseDetails'], resident_history: ['financialYears','properties','owners','ownershipHistory','receipts','billWiseDetails','invoices'],
       resident_requests: ['activityRequests','properties','ownershipHistory'], requests_all: ['activityRequests','properties'], requests_pending: ['activityRequests','properties'],
-      expenses_add: ['expenseCategories','bankAccounts'], expenses_register: ['financialYears','expenseCategories','bankAccounts'],
+      expenses_add: ['expenseCategories','bankAccounts','properties'], expenses_register: ['financialYears','expenseCategories','bankAccounts','properties'],
       expenses_categories: ['expenseCategories','expenses','bankAccounts'],
       reports_monthly: ['invoices','receipts','expenses','properties','owners','billWiseDetails','bankAccounts','financialYears'],
       reports_fy: ['invoices','receipts','expenses','properties','owners','billWiseDetails','bankAccounts','financialYears','rates'],
@@ -1020,6 +1022,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
           }
           const modName = permModuleMap[key];
           if (!modName) return true;
+          if (key === 'expenses' || key === 'expenseCategories') {
+            if (hasExpenseRegisterPermission(permRows, effectiveRoleForLoad, 'Can_View')) return true;
+          }
           if (permissionGranted(permRows, effectiveRoleForLoad, modName, 'Can_View')) return true;
           if (key === 'receipts' && permissionGranted(permRows, effectiveRoleForLoad, 'Fund Inflow', 'Can_View')) return true;
           const hasReportOrMaintView =
@@ -2013,6 +2018,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         return candidates.some((m) => hasPermission(m, 'Can_View') && hasPermission(m, reqAction));
       }
     }
+    if (tab === 'expenses_register') {
+      return (
+        hasPermission('Expenses', 'Can_View') ||
+        hasExpenseRegisterPermission(rolePermissions, effectiveRole, 'Can_View')
+      );
+    }
     const moduleName = moduleForTab(tab);
     return moduleName ? hasPermission(moduleName, 'Can_View') && hasPermission(moduleName, actionForTab(tab)) : false;
   };
@@ -2106,6 +2117,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
           String(r.Transaction_ID || '').trim().toUpperCase() === String(relatedRecordId).trim().toUpperCase()
             ? { ...r, File_Reference: String(result.data.fileId) }
             : r
+        )
+      );
+    }
+    if (relatedModule === 'expenses' && relatedRecordId) {
+      setExpenses((prev) =>
+        prev.map((exp) =>
+          String(exp.Expense_ID || '').trim().toUpperCase() === String(relatedRecordId).trim().toUpperCase()
+            ? { ...exp, File_Reference: String(result.data.fileId) }
+            : exp
         )
       );
     }
@@ -2518,7 +2538,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       Cancelled_By: null, Cancelled_At: null, Cancellation_Reason: null,
     };
     setExpenses(prev => [created, ...prev]);
+    clearPeriodPageCache();
+    setPeriodDataRevision((v) => v + 1);
     return created;
+  };
+
+  const updateExpense = async (
+    expenseId: string,
+    params: EditableExpensePatch
+  ): Promise<ExpenseRegister> => {
+    const cleanId = String(expenseId || '').trim();
+    if (!cleanId) throw new Error('Expense_ID is required.');
+    const result: any = await apiCall('updateExpense', { expenseId: cleanId, record: params });
+    const rawServer = result?.data?.expense ? normalizeModuleRows([result.data.expense])[0] : null;
+    const existing = expenses.find((e) => String(e.Expense_ID || '').trim() === cleanId);
+    const updated = {
+      ...(existing || {}),
+      ...params,
+      ...(rawServer || {}),
+      Expense_ID: existing?.Expense_ID || result?.data?.expenseId || cleanId,
+      Voucher_No: existing?.Voucher_No || result?.data?.voucherNo || rawServer?.Voucher_No || '',
+    } as ExpenseRegister;
+    setExpenses((prev) => {
+      const hasMatch = prev.some((e) => String(e.Expense_ID || '').trim() === cleanId);
+      return hasMatch
+        ? prev.map((e) => (String(e.Expense_ID || '').trim() === cleanId ? updated : e))
+        : [updated, ...prev];
+    });
+    clearPeriodPageCache();
+    setPeriodDataRevision((v) => v + 1);
+    return updated;
   };
 
   // Existing UI action is labelled "Approve & Pay"; backend performs the guarded
@@ -2527,6 +2576,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     await apiCall('approveExpense', { expenseId });
     const now = new Date().toISOString();
     setExpenses(prev => prev.map(e => e.Expense_ID === expenseId ? { ...e, Expense_Status: 'Approved', Approved_By: currentUser.Full_Name, Approved_At: now } : e));
+    clearPeriodPageCache();
+    setPeriodDataRevision((v) => v + 1);
   };
 
   const markExpensePaid = async (expenseId: string, expenseRecord?: ExpenseRegister): Promise<void> => {
@@ -2541,6 +2592,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       return exists ? prev.map(e => e.Expense_ID === expenseId ? updated : e) : [updated, ...prev];
     });
     setBankAccounts(prev => prev.map(b => b.BankAccount_ID === expense.Bank_Account ? { ...b, Current_Balance: roundMoney(toInvoiceAmount(b.Current_Balance) - toInvoiceAmount(expense.Payment_Amount)) } : b));
+    clearPeriodPageCache();
+    setPeriodDataRevision((v) => v + 1);
   };
 
   // Activity Requests — server-persisted.
@@ -2676,6 +2729,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         confirmAndAllocatePayment,
         recordConfirmedPayment,
         addExpense,
+        updateExpense,
         approveExpense,
         markExpensePaid,
         createActivityRequest,

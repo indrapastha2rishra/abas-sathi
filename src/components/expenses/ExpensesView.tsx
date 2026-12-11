@@ -27,11 +27,23 @@ import {
   ChevronLeft,
   ChevronRight,
   Loader2,
+  Pencil,
+  X,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   tx,
   translateStatus,
 } from '../../utils/i18n';
+import {
+  buildEditableExpensePatch,
+  canEditExpenseStatus,
+  formatBankAccountOptionLabel,
+  hasExpenseEditPermission,
+  normalizeExpenseStatus,
+  toExpenseDateInputValue,
+  validateExpenseEditInput,
+} from '../../utils/expenseEditHelpers';
 import { ExpenseRegister, PaymentMode } from '../../types/database';
 
 interface Props {
@@ -40,17 +52,21 @@ interface Props {
 
 export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
   const {
+    expenses,
     expenseCategories,
     bankAccounts,
+    properties,
     financialYears,
     periodDataRevision,
     fetchModulePeriodPage,
     addExpense,
+    updateExpense,
     approveExpense,
     markExpensePaid,
     uploadPrivateFile,
     setPreviewVoucher,
     activeRole,
+    rolePermissions,
     setActiveTab,
     canAccessTab,
     hasPermission,
@@ -59,12 +75,53 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
   } = useApp();
 
   const [activeSubTab, setActiveSubTab] = useState<'register' | 'add' | 'categories' | 'pending'>(initialTab);
+  const [editingExpense, setEditingExpense] = useState<ExpenseRegister | null>(null);
+  const [editReturnTab, setEditReturnTab] = useState<'register' | 'pending'>('register');
+  const redirectTimerRef = useRef<number | null>(null);
+
+  const clearRedirectTimer = () => {
+    if (redirectTimerRef.current !== null) {
+      window.clearTimeout(redirectTimerRef.current);
+      redirectTimerRef.current = null;
+    }
+  };
 
   useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current !== null) {
+        window.clearTimeout(redirectTimerRef.current);
+        redirectTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    clearRedirectTimer();
     setActiveSubTab(initialTab);
+    setEditingExpense(null);
+    setConfirmSaveOpen(false);
+    setFormError('');
+    setFormSuccess('');
+    setPaymentDate('');
+    setPayee('');
+    setParticulars('');
+    setAmount('');
+    setMode('NEFT');
+    setReference('');
+    setPropertyId('Common');
+    setRemarks('');
+    setFileReference('');
+    setVoucherFile(null);
   }, [initialTab]);
 
   const handleSelectSubTab = (nextTab: 'register' | 'add' | 'categories' | 'pending') => {
+    clearRedirectTimer();
+    if (nextTab !== 'add') {
+      setEditingExpense(null);
+      setConfirmSaveOpen(false);
+    } else if (activeSubTab !== 'add') {
+      resetFormForCreate();
+    }
     setActiveSubTab(nextTab);
     const navTabMap: Partial<Record<'register' | 'add' | 'categories' | 'pending', string>> = {
       add: 'expenses_add',
@@ -168,6 +225,10 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
   ]);
 
   const canApproveExpenses = hasPermission('Expenses', 'Can_Approve');
+  const canEditExpenses = useMemo(
+    () => hasExpenseEditPermission(rolePermissions, activeRole),
+    [rolePermissions, activeRole]
+  );
 
   useEffect(() => {
     if (!canApproveExpenses && activeSubTab !== 'pending') return;
@@ -212,6 +273,7 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
   };
 
   // Form State
+  const [paymentDate, setPaymentDate] = useState('');
   const [category, setCategory] = useState(expenseCategories[0]?.Category_Name || 'Security');
   const [subcategory, setSubcategory] = useState(expenseCategories[0]?.Subcategory_Name || '');
   const [payee, setPayee] = useState('');
@@ -220,29 +282,252 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
   const [mode, setMode] = useState<PaymentMode>('NEFT');
   const [reference, setReference] = useState('');
   const [bankAccount, setBankAccount] = useState(bankAccounts[0]?.BankAccount_ID || 'BANK-SBI-01');
+  const [propertyId, setPropertyId] = useState('Common');
   const [remarks, setRemarks] = useState('');
+  const [fileReference, setFileReference] = useState('');
   const [formSuccess, setFormSuccess] = useState('');
   const [formError, setFormError] = useState('');
   const [actionError, setActionError] = useState('');
+  const [actionSuccess, setActionSuccess] = useState('');
   const [voucherFile, setVoucherFile] = useState<File|null>(null);
   const [savingExpense, setSavingExpense] = useState(false);
+  const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
+
+  const resetFormForCreate = () => {
+    clearRedirectTimer();
+    setEditingExpense(null);
+    setConfirmSaveOpen(false);
+    setFormError('');
+    setFormSuccess('');
+    setPaymentDate('');
+    setCategory(expenseCategories.find((c) => c.Status !== 'Inactive')?.Category_Name || expenseCategories[0]?.Category_Name || 'Security');
+    setSubcategory(expenseCategories.find((c) => c.Status !== 'Inactive')?.Subcategory_Name || expenseCategories[0]?.Subcategory_Name || '');
+    setPayee('');
+    setParticulars('');
+    setAmount('');
+    setMode('NEFT');
+    setReference('');
+    setBankAccount(bankAccounts.find((b) => b.Status === 'Active')?.BankAccount_ID || bankAccounts[0]?.BankAccount_ID || 'BANK-SBI-01');
+    setPropertyId('Common');
+    setRemarks('');
+    setFileReference('');
+    setVoucherFile(null);
+  };
+
+  const handleStartEditExpense = (exp: ExpenseRegister) => {
+    clearRedirectTimer();
+    setActionError('');
+    setActionSuccess('');
+    if (!canEditExpenses) {
+      setActionError(
+        tx(
+          language,
+          'You do not have Edit permission for Expense Register in Role_Permission.',
+          'রোল পারমিশনে আপনার এক্সপেন্স রেজিস্টার সম্পাদনা করার অনুমতি নেই।'
+        )
+      );
+      return;
+    }
+    if (!canEditExpenseStatus(exp.Expense_Status)) {
+      const normalized = normalizeExpenseStatus(exp.Expense_Status) || exp.Expense_Status;
+      setActionError(
+        normalized === 'Paid'
+          ? tx(
+              language,
+              'Paid expenses cannot be edited directly. Use an authorized correction or reversal process.',
+              'পরিশোধিত খরচ সরাসরি সম্পাদনা করা যায় না। অনুমোদিত সংশোধন/রিভার্সাল প্রক্রিয়া অনুসরণ করুন।'
+            )
+          : tx(
+              language,
+              `Expenses with status "${normalized}" cannot be edited.`,
+              `"${translateStatus(normalized, language)}" অবস্থার খরচ সম্পাদনা করা যায় না।`
+            )
+      );
+      return;
+    }
+
+    setEditingExpense(exp);
+    setEditReturnTab(activeSubTab === 'pending' ? 'pending' : 'register');
+    setConfirmSaveOpen(false);
+    setFormError('');
+    setFormSuccess('');
+    setPaymentDate(toExpenseDateInputValue(exp.Payment_Date));
+    setCategory(String(exp.Expense_Category || ''));
+    setSubcategory(String(exp.Expense_Subcategory || ''));
+    setPayee(String(exp.Payee_Name || ''));
+    setParticulars(String(exp.Particulars || ''));
+    setAmount(toInvoiceAmount(exp.Payment_Amount) || '');
+    setMode((String(exp.Payment_Mode || 'NEFT') as PaymentMode) || 'NEFT');
+    setReference(String(exp.Payment_Reference || ''));
+    setBankAccount(String(exp.Bank_Account || ''));
+    setPropertyId(String(exp.PropertyID || '').trim() || 'Common');
+    setRemarks(String(exp.Remarks || ''));
+    setFileReference(String(exp.File_Reference || ''));
+    setVoucherFile(null);
+    setActiveSubTab('add');
+  };
+
+  const handleCancelEdit = () => {
+    const returnTab = editingExpense ? editReturnTab : 'register';
+    resetFormForCreate();
+    handleSelectSubTab(returnTab);
+  };
 
   useEffect(() => {
+    if (editingExpense) return;
     if (bankAccounts.length && !bankAccounts.some(b => b.BankAccount_ID === bankAccount)) setBankAccount(bankAccounts[0].BankAccount_ID);
-  }, [bankAccounts, bankAccount]);
+  }, [bankAccounts, bankAccount, editingExpense]);
   useEffect(() => {
+    if (editingExpense) return;
     if (expenseCategories.length && !expenseCategories.some(c => c.Category_Name === category)) {
       setCategory(expenseCategories[0].Category_Name);
       setSubcategory(expenseCategories[0].Subcategory_Name || '');
     }
-  }, [expenseCategories, category]);
+  }, [expenseCategories, category, editingExpense]);
 
-  const handleCreateExpense = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!amount || Number(amount) <= 0 || savingExpense) return;
+  const buildCurrentEditPayload = () => ({
+    Payment_Date: paymentDate,
+    Expense_Category: category,
+    Expense_Subcategory: subcategory,
+    Payee_Name: payee,
+    Particulars: particulars,
+    Payment_Amount: amount === '' ? 0 : Number(amount),
+    Payment_Mode: mode,
+    Payment_Reference: reference,
+    Bank_Account: bankAccount,
+    PropertyID: propertyId,
+    Remarks: remarks,
+    File_Reference: fileReference,
+  });
+
+  const handleConfirmAndSaveEdit = async () => {
+    if (!editingExpense || savingExpense) return;
+    if (!canEditExpenses) {
+      setFormError(
+        tx(
+          language,
+          'Permission denied: Edit access is not enabled for your role in Role_Permission.',
+          'অনুমতি নেই: আপনার রোলের জন্য সম্পাদনা অনুমতি সক্রিয় নয়।'
+        )
+      );
+      setConfirmSaveOpen(false);
+      return;
+    }
+
+    const payload = buildCurrentEditPayload();
+    const validation = validateExpenseEditInput({
+      expense: editingExpense,
+      payload,
+      existingExpenses: allKnownExpenses,
+      expenseCategories,
+      bankAccounts,
+      properties,
+    });
+
+    if (!validation.valid && !(voucherFile && validation.error === 'No changes detected in this expense record.')) {
+      setFormError(validation.error);
+      setConfirmSaveOpen(false);
+      return;
+    }
+
     setSavingExpense(true);
     setFormError('');
     setActionError('');
+    setActionSuccess('');
+    try {
+      let latestExpense = editingExpense;
+      if (validation.changedFields.length > 0) {
+        latestExpense = await updateExpense(editingExpense.Expense_ID, validation.patch);
+      }
+      if (voucherFile) {
+        try {
+          const uploadRes = await uploadPrivateFile(
+            voucherFile,
+            'Expense Voucher',
+            undefined,
+            undefined,
+            'expenses',
+            editingExpense.Expense_ID
+          );
+          if (uploadRes?.fileId) {
+            latestExpense = { ...latestExpense, File_Reference: String(uploadRes.fileId) };
+            setFileReference(String(uploadRes.fileId));
+          }
+        } catch (uploadError: any) {
+          setActionError(
+            tx(
+              language,
+              `Expense ${editingExpense.Voucher_No} was updated, but voucher upload failed: ${uploadError?.message || 'Unknown error'}.`,
+              `খরচ ${editingExpense.Voucher_No} আপডেট হয়েছে, তবে ভাউচার আপলোড ব্যর্থ হয়েছে: ${uploadError?.message || 'অজানা ত্রুটি'}।`
+            )
+          );
+        }
+      }
+
+      const successMsg = tx(
+        language,
+        `Expense ${latestExpense.Voucher_No || editingExpense.Voucher_No} (${editingExpense.Expense_ID}) updated successfully.`,
+        `খরচ ${latestExpense.Voucher_No || editingExpense.Voucher_No} (${editingExpense.Expense_ID}) সফলভাবে আপডেট হয়েছে।`
+      );
+      setConfirmSaveOpen(false);
+      setFormSuccess(successMsg);
+      setActionSuccess(successMsg);
+      forceNextFetchRef.current = true;
+      setManualReloadTick((n) => n + 1);
+      const returnTab = editReturnTab;
+      clearRedirectTimer();
+      redirectTimerRef.current = window.setTimeout(() => {
+        redirectTimerRef.current = null;
+        resetFormForCreate();
+        setActiveSubTab(returnTab);
+      }, 900);
+    } catch (error: any) {
+      setFormError(
+        error?.message || tx(language, 'Expense changes could not be saved.', 'খরচের পরিবর্তন সংরক্ষণ করা যায়নি।')
+      );
+      setConfirmSaveOpen(false);
+    } finally {
+      setSavingExpense(false);
+    }
+  };
+
+  const handleFormSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingExpense) return;
+
+    if (editingExpense) {
+      setFormError('');
+      if (!canEditExpenses) {
+        setFormError(
+          tx(
+            language,
+            'Permission denied: Edit access is not enabled for your role in Role_Permission.',
+            'অনুমতি নেই: আপনার রোলের জন্য সম্পাদনা অনুমতি সক্রিয় নয়।'
+          )
+        );
+        return;
+      }
+      const validation = validateExpenseEditInput({
+        expense: editingExpense,
+        payload: buildCurrentEditPayload(),
+        existingExpenses: allKnownExpenses,
+        expenseCategories,
+        bankAccounts,
+        properties,
+      });
+      if (!validation.valid && !(voucherFile && validation.error === 'No changes detected in this expense record.')) {
+        setFormError(validation.error);
+        return;
+      }
+      setConfirmSaveOpen(true);
+      return;
+    }
+
+    if (!amount || Number(amount) <= 0) return;
+    setSavingExpense(true);
+    setFormError('');
+    setActionError('');
+    setActionSuccess('');
     try {
       const newExp = await addExpense({
         Payment_Date: '',
@@ -276,8 +561,10 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
       setFormSuccess(
         tx(language, `Voucher ${newExp.Voucher_No} created successfully!`, `ভাউচার ${newExp.Voucher_No} সফলভাবে তৈরি হয়েছে!`)
       );
-      setTimeout(() => {
-        setFormSuccess('');
+      clearRedirectTimer();
+      redirectTimerRef.current = window.setTimeout(() => {
+        redirectTimerRef.current = null;
+        resetFormForCreate();
         setPreviewVoucher(newExp);
         handleSelectSubTab('register');
       }, 1200);
@@ -287,6 +574,14 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
       setSavingExpense(false);
     }
   };
+
+  const allKnownExpenses = useMemo(() => {
+    const map = new Map<string, ExpenseRegister>();
+    [...expenses, ...registerExpenses, ...pendingExpenses].forEach((item) => {
+      if (item?.Expense_ID) map.set(item.Expense_ID, item);
+    });
+    return Array.from(map.values());
+  }, [expenses, registerExpenses, pendingExpenses]);
 
   const activeSourceExpenses = activeSubTab === 'pending' ? pendingExpenses : registerExpenses;
 
@@ -301,7 +596,7 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
     const matchesCat = categoryFilter === 'All' || exp.Expense_Category === categoryFilter;
 
     if (activeSubTab === 'pending') {
-      return matchesSearch && matchesCat && exp.Expense_Status === 'Pending Approval';
+      return matchesSearch && matchesCat && normalizeExpenseStatus(exp.Expense_Status) === 'Pending Approval';
     }
 
     return matchesSearch && matchesCat;
@@ -338,14 +633,23 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
             {activeSubTab === 'register' ? `${t.navExpenseRegister} (${registerTotal})` : t.navExpenseRegister}
           </button>
           {hasPermission('Expenses','Can_Create') && <button
-            onClick={() => handleSelectSubTab('add')}
+            onClick={() => {
+              resetFormForCreate();
+              handleSelectSubTab('add');
+            }}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer flex items-center gap-1 ${
-              activeSubTab === 'add' ? 'bg-white text-[#536B4D] shadow-xs' : 'text-[#29352D]/70'
+              activeSubTab === 'add' && !editingExpense ? 'bg-white text-[#536B4D] shadow-xs' : 'text-[#29352D]/70'
             }`}
           >
             <PlusCircle className="h-3.5 w-3.5" />
             {t.navAddExpense}
           </button>}
+          {activeSubTab === 'add' && editingExpense && (
+            <span className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white text-[#536B4D] shadow-xs flex items-center gap-1">
+              <Pencil className="h-3.5 w-3.5" />
+              {tx(language, 'Edit Expense', 'খরচ সম্পাদনা')}
+            </span>
+          )}
           {(activeRole === 'Admin' || hasPermission('Expenses', 'Can_View')) && <button
             onClick={() => handleSelectSubTab('categories')}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
@@ -489,10 +793,22 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
               <div className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800 shrink-0">
                 {activeSubTab === 'pending'
                   ? `${tx(language, 'Pending Approvals:', 'অপেক্ষমাণ অনুমোদন:')} ${pendingExpenses.length}`
-                  : `${tx(language, 'Total Realized:', 'মোট প্রকৃত ব্যয়:')} ₹${totalPaidExpenses.toLocaleString('en-IN')}`}
+                  : `${tx(language, 'Total Realized:', 'মোট প্রকৃত ব্যয়:')} ₹${toInvoiceAmount(totalPaidExpenses).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`}
               </div>
             </div>
           </div>
+
+          {actionSuccess && (
+            <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-800 flex items-center justify-between gap-2 font-semibold">
+              <span className="flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>{actionSuccess}</span>
+              </span>
+              <button type="button" onClick={() => setActionSuccess('')} className="text-emerald-700 font-semibold underline cursor-pointer shrink-0">
+                {tx(language, 'Dismiss', 'বন্ধ করুন')}
+              </button>
+            </div>
+          )}
 
           {actionError && (
             <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800 flex items-center justify-between gap-2">
@@ -540,37 +856,60 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                       <td className="px-4 py-3 text-center">
                         <span
                           className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                            exp.Expense_Status === 'Paid'
+                            normalizeExpenseStatus(exp.Expense_Status) === 'Paid'
                               ? 'bg-emerald-100 text-emerald-800'
+                              : normalizeExpenseStatus(exp.Expense_Status) === 'Approved'
+                              ? 'bg-blue-100 text-blue-800'
+                              : normalizeExpenseStatus(exp.Expense_Status) === 'Cancelled'
+                              ? 'bg-red-100 text-red-800'
+                              : normalizeExpenseStatus(exp.Expense_Status) === 'Draft'
+                              ? 'bg-neutral-200 text-neutral-800'
                               : 'bg-amber-100 text-amber-800'
                           }`}
                         >
                           {translateStatus(exp.Expense_Status, language)}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-right space-x-2">
-                        {exp.Expense_Status === 'Pending Approval' && hasPermission('Expenses','Can_Approve') ? (
-                          <button
-                            onClick={async () => { setActionError(''); try { await approveExpense(exp.Expense_ID); } catch (error:any) { setActionError(error?.message || tx(language, 'Expense approval failed.', 'খরচ অনুমোদন ব্যর্থ হয়েছে।')); } }}
-                            className="px-2.5 py-1 rounded-lg bg-emerald-700 text-white font-bold text-[11px] hover:bg-emerald-800 cursor-pointer shadow-2xs"
-                          >
-                            {t.actionApprove}
-                          </button>
-                        ) : exp.Expense_Status === 'Approved' && hasPermission('Expenses','Can_Edit') ? (
-                          <button
-                            onClick={async () => { setActionError(''); try { await markExpensePaid(exp.Expense_ID, exp); } catch (error:any) { setActionError(error?.message || tx(language, 'Expense payment failed.', 'খরচ পরিশোধ ব্যর্থ হয়েছে।')); } }}
-                            className="px-2.5 py-1 rounded-lg bg-[#536B4D] text-white font-bold text-[11px] hover:bg-[#3F523A] cursor-pointer shadow-2xs"
-                          >
-                            {tx(language, 'Mark Paid', 'পরিশোধিত চিহ্নিত করুন')}
-                          </button>
-                        ) : (
-                          <button
-                            onClick={() => setPreviewVoucher(exp)}
-                            className="text-xs font-semibold text-[#536B4D] hover:underline cursor-pointer"
-                          >
-                            {tx(language, 'Voucher', 'ভাউচার')}
-                          </button>
-                        )}
+                      <td className="px-4 py-3 text-right">
+                        <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                          {canEditExpenses && canEditExpenseStatus(exp.Expense_Status) && (
+                            <button
+                              type="button"
+                              onClick={() => handleStartEditExpense(exp)}
+                              title={tx(language, 'Edit Expense', 'খরচ সম্পাদনা করুন')}
+                              aria-label={tx(language, `Edit expense ${exp.Voucher_No || exp.Expense_ID}`, `খরচ ${exp.Voucher_No || exp.Expense_ID} সম্পাদনা করুন`)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#E8E1D4] bg-[#F7F4EC] text-[#536B4D] font-semibold text-[11px] hover:bg-[#EFE9DC] cursor-pointer"
+                            >
+                              <Pencil className="h-3 w-3" />
+                              <span>{tx(language, 'Edit', 'সম্পাদনা')}</span>
+                            </button>
+                          )}
+                          {normalizeExpenseStatus(exp.Expense_Status) === 'Pending Approval' && hasPermission('Expenses','Can_Approve') ? (
+                            <button
+                              type="button"
+                              onClick={async () => { setActionError(''); try { await approveExpense(exp.Expense_ID); } catch (error:any) { setActionError(error?.message || tx(language, 'Expense approval failed.', 'খরচ অনুমোদন ব্যর্থ হয়েছে।')); } }}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-700 text-white font-bold text-[11px] hover:bg-emerald-800 cursor-pointer shadow-2xs"
+                            >
+                              {t.actionApprove}
+                            </button>
+                          ) : normalizeExpenseStatus(exp.Expense_Status) === 'Approved' && hasPermission('Expenses','Can_Edit') ? (
+                            <button
+                              type="button"
+                              onClick={async () => { setActionError(''); try { await markExpensePaid(exp.Expense_ID, exp); } catch (error:any) { setActionError(error?.message || tx(language, 'Expense payment failed.', 'খরচ পরিশোধ ব্যর্থ হয়েছে।')); } }}
+                              className="px-2.5 py-1 rounded-lg bg-[#536B4D] text-white font-bold text-[11px] hover:bg-[#3F523A] cursor-pointer shadow-2xs"
+                            >
+                              {tx(language, 'Mark Paid', 'পরিশোধিত চিহ্নিত করুন')}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setPreviewVoucher(exp)}
+                              className="text-xs font-semibold text-[#536B4D] hover:underline cursor-pointer"
+                            >
+                              {tx(language, 'Voucher', 'ভাউচার')}
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -653,21 +992,74 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
         </div>
       )}
 
-      {/* SUBTAB 2: ADD EXPENSE FORM */}
-      {activeSubTab === 'add' && (
+      {/* SUBTAB 2: ADD / EDIT EXPENSE FORM */}
+      {activeSubTab === 'add' && (editingExpense ? canEditExpenses : hasPermission('Expenses', 'Can_Create')) && (
         <div className="max-w-2xl mx-auto rounded-2xl border border-[#E8E1D4] bg-white p-6 shadow-2xs">
-          <div className="border-b border-[#E8E1D4] pb-3 mb-6">
-            <h2 className="text-lg font-bold text-[#29352D]">
-              {tx(language, 'Record Society Expenditure', 'নতুন সোসাইটি খরচ অন্তর্ভুক্ত করুন')}
-            </h2>
-            <p className="text-xs text-gray-500">
-              {tx(
-                language,
-                'Per rules: Only "Paid" expenses are counted in actual cash outflow statements.',
-                'নিয়ম অনুযায়ী: শুধুমাত্র "পরিশোধিত" খরচই প্রকৃত নগদ ব্যয়ের বিবরণীতে গণনা করা হয়।'
-              )}
-            </p>
+          <div className="border-b border-[#E8E1D4] pb-3 mb-6 flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-[#29352D]">
+                {editingExpense
+                  ? tx(language, 'Edit Expense Record', 'খরচের তথ্য সম্পাদনা করুন')
+                  : tx(language, 'Record Society Expenditure', 'নতুন সোসাইটি খরচ অন্তর্ভুক্ত করুন')}
+              </h2>
+              <p className="text-xs text-gray-500">
+                {editingExpense
+                  ? tx(
+                      language,
+                      'Expense ID, Voucher No, and approval audit trail remain preserved. Changes are logged in Audit Log.',
+                      'এক্সপেন্স আইডি, ভাউচার নং এবং অনুমোদনের তথ্য অপরিবর্তিত থাকবে। পরিবর্তনগুলো অডিট লগে সংরক্ষিত হবে।'
+                    )
+                  : tx(
+                      language,
+                      'Per rules: Only "Paid" expenses are counted in actual cash outflow statements.',
+                      'নিয়ম অনুযায়ী: শুধুমাত্র "পরিশোধিত" খরচই প্রকৃত নগদ ব্যয়ের বিবরণীতে গণনা করা হয়।'
+                    )}
+              </p>
+            </div>
+            {editingExpense && (
+              <button
+                type="button"
+                onClick={handleCancelEdit}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#E8E1D4] px-2.5 py-1.5 text-xs font-semibold text-[#29352D] hover:bg-neutral-100 cursor-pointer shrink-0"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>{t.actionCancel}</span>
+              </button>
+            )}
           </div>
+
+          {editingExpense && (
+            <div className="mb-5 grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] p-3 text-xs">
+              <div>
+                <span className="block text-[10px] font-semibold uppercase tracking-wide text-gray-500">
+                  {tx(language, 'Voucher No', 'ভাউচার নং')}
+                </span>
+                <span className="font-bold text-[#29352D]">{editingExpense.Voucher_No}</span>
+              </div>
+              <div>
+                <span className="block text-[10px] font-semibold uppercase tracking-wide text-gray-500">
+                  {tx(language, 'Expense ID', 'এক্সপেন্স আইডি')}
+                </span>
+                <span className="font-mono font-semibold text-[#29352D]">{editingExpense.Expense_ID}</span>
+              </div>
+              <div>
+                <span className="block text-[10px] font-semibold uppercase tracking-wide text-gray-500">
+                  {tx(language, 'Status', 'অবস্থা')}
+                </span>
+                <span
+                  className={`inline-block mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                    normalizeExpenseStatus(editingExpense.Expense_Status) === 'Approved'
+                      ? 'bg-blue-100 text-blue-800'
+                      : normalizeExpenseStatus(editingExpense.Expense_Status) === 'Draft'
+                      ? 'bg-neutral-200 text-neutral-800'
+                      : 'bg-amber-100 text-amber-800'
+                  }`}
+                >
+                  {translateStatus(editingExpense.Expense_Status, language)}
+                </span>
+              </div>
+            </div>
+          )}
 
           {formError && (
             <div role="alert" className="mb-4 p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-semibold flex items-center gap-2">
@@ -677,13 +1069,13 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
           )}
 
           {formSuccess && (
-            <div className="mb-4 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2">
-              <CheckCircle2 className="h-4 w-4" />
-              {formSuccess}
+            <div role="status" className="mb-4 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>{formSuccess}</span>
             </div>
           )}
 
-          <form onSubmit={handleCreateExpense} className="space-y-4 text-xs">
+          <form onSubmit={handleFormSubmit} className="space-y-4 text-xs">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block font-semibold mb-1">{tx(language, 'Expense Category:', 'খরচের বিভাগ:')}</label>
@@ -693,12 +1085,16 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                     setCategory(e.target.value);
                     const catObj = expenseCategories.find((c) => c.Category_Name === e.target.value);
                     if (catObj) setSubcategory(catObj.Subcategory_Name);
+                    setConfirmSaveOpen(false);
                   }}
                   className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2.5 text-[#29352D]"
                 >
+                  {category && !expenseCategories.some((c) => c.Category_Name === category) && (
+                    <option value={category}>{category}</option>
+                  )}
                   {expenseCategories.map((c) => (
-                    <option key={c.Category_ID} value={c.Category_Name}>
-                      {c.Category_Name}
+                    <option key={c.Category_ID} value={c.Category_Name} disabled={String(c.Status || 'Active').toLowerCase() === 'inactive'}>
+                      {c.Category_Name}{String(c.Status || 'Active').toLowerCase() === 'inactive' ? ` (${tx(language, 'Inactive', 'নিষ্ক্রিয়')})` : ''}
                     </option>
                   ))}
                 </select>
@@ -709,11 +1105,45 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                 <input
                   type="text"
                   value={subcategory}
-                  onChange={(e) => setSubcategory(e.target.value)}
+                  onChange={(e) => { setSubcategory(e.target.value); setConfirmSaveOpen(false); }}
                   className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D]"
                 />
               </div>
             </div>
+
+            {editingExpense && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-semibold mb-1">{tx(language, 'Payment Date:', 'পরিশোধের তারিখ:')}</label>
+                  <input
+                    type="date"
+                    value={paymentDate}
+                    onChange={(e) => { setPaymentDate(e.target.value); setConfirmSaveOpen(false); }}
+                    className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">{tx(language, 'Property / Flat Allocation:', 'ফ্ল্যাট / সম্পত্তি:')}</label>
+                  <select
+                    value={propertyId}
+                    onChange={(e) => { setPropertyId(e.target.value); setConfirmSaveOpen(false); }}
+                    className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D]"
+                  >
+                    <option value="Common">{tx(language, 'Common Society Expense', 'সাধারণ সোসাইটি খরচ (Common)')}</option>
+                    {propertyId && propertyId !== 'Common' && !properties.some((p) => p.PropertyID === propertyId) && (
+                      <option value={propertyId}>{propertyId}</option>
+                    )}
+                    {properties
+                      .filter((p) => String(p.Property_Status || 'Active').toLowerCase() !== 'inactive')
+                      .map((p) => (
+                        <option key={p.PropertyID} value={p.PropertyID}>
+                          {p.Flat_No ? `${p.Flat_No} (${p.PropertyID})` : p.PropertyID}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="block font-semibold mb-1">{tx(language, 'Payee / Vendor Name:', 'প্রাপক / ভেন্ডরের নাম:')}</label>
@@ -722,7 +1152,7 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                 required
                 placeholder="e.g. Otis Elevator Company, CESC Limited, Electrician..."
                 value={payee}
-                onChange={(e) => setPayee(e.target.value)}
+                onChange={(e) => { setPayee(e.target.value); setConfirmSaveOpen(false); }}
                 className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D]"
               />
             </div>
@@ -734,16 +1164,41 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                 rows={2}
                 placeholder={tx(language, 'Describe expenditure purpose, invoice reference, or duty hours...', 'খরচের উদ্দেশ্য, বিল রেফারেন্স বা কাজের বিবরণ লিখুন...')}
                 value={particulars}
-                onChange={(e) => setParticulars(e.target.value)}
+                onChange={(e) => { setParticulars(e.target.value); setConfirmSaveOpen(false); }}
                 className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D]"
               ></textarea>
             </div>
 
             <div>
               <label className="block font-semibold mb-1">{tx(language, 'Supporting Voucher / Invoice (Optional):', 'সহায়ক ভাউচার / বিল (ঐচ্ছিক):')}</label>
-              <input type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" onChange={(e)=>setVoucherFile(e.target.files?.[0]||null)} className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D]"/>
+              <input type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" onChange={(e)=>{ setVoucherFile(e.target.files?.[0]||null); setConfirmSaveOpen(false); }} className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D]"/>
               <p className="text-[10px] text-gray-500 mt-1">{tx(language, 'Private Drive upload, PDF/JPG/PNG up to 5 MB.', 'প্রাইভেট ড্রাইভ আপলোড, PDF/JPG/PNG সর্বোচ্চ ৫ এমবি।')}</p>
             </div>
+
+            {editingExpense && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-semibold mb-1">{tx(language, 'File Reference:', 'ফাইল রেফারেন্স:')}</label>
+                  <input
+                    type="text"
+                    placeholder={tx(language, 'Drive File ID or document ref', 'ড্রাইভ ফাইল আইডি বা নথি রেফারেন্স')}
+                    value={fileReference}
+                    onChange={(e) => { setFileReference(e.target.value); setConfirmSaveOpen(false); }}
+                    className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 font-mono text-[#29352D]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">{tx(language, 'Remarks:', 'মন্তব্য:')}</label>
+                  <input
+                    type="text"
+                    placeholder={tx(language, 'Optional remarks or notes', 'ঐচ্ছিক মন্তব্য বা নোট')}
+                    value={remarks}
+                    onChange={(e) => { setRemarks(e.target.value); setConfirmSaveOpen(false); }}
+                    className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D]"
+                  />
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
@@ -755,7 +1210,7 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                   required
                   placeholder={tx(language, 'e.g. 5000', 'যেমন ৫০০০')}
                   value={amount}
-                  onChange={(e) => setAmount(Number(e.target.value))}
+                  onChange={(e) => { setAmount(e.target.value === '' ? '' : Number(e.target.value)); setConfirmSaveOpen(false); }}
                   className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 font-bold text-base text-[#29352D]"
                 />
               </div>
@@ -763,11 +1218,12 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                 <label className="block font-semibold mb-1">{tx(language, 'Payment Mode:', 'পরিশোধের মাধ্যম:')}</label>
                 <select
                   value={mode}
-                  onChange={(e) => setMode(e.target.value as PaymentMode)}
+                  onChange={(e) => { setMode(e.target.value as PaymentMode); setConfirmSaveOpen(false); }}
                   className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D]"
                 >
                   <option value="NEFT">{tx(language, 'NEFT / Net Banking', 'NEFT / নেট ব্যাংকিং')}</option>
                   <option value="UPI">UPI</option>
+                  <option value="IMPS">IMPS</option>
                   <option value="Cheque">{tx(language, 'Cheque', 'চেক')}</option>
                   <option value="Cash">{tx(language, 'Petty Cash', 'নগদ')}</option>
                   <option value="Card">{tx(language, 'Debit/Credit Card', 'ডেবিট/ক্রেডিট কার্ড')}</option>
@@ -779,7 +1235,7 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                   type="text"
                   placeholder="e.g. NEFT/10294"
                   value={reference}
-                  onChange={(e) => setReference(e.target.value)}
+                  onChange={(e) => { setReference(e.target.value); setConfirmSaveOpen(false); }}
                   className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 font-mono text-[#29352D]"
                 />
               </div>
@@ -788,21 +1244,40 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block font-semibold mb-1">{tx(language, 'Bank Account Disbursed From:', 'ব্যাংক অ্যাকাউন্ট:')}</label>
-                <select
-                  value={bankAccount}
-                  onChange={(e) => setBankAccount(e.target.value)}
-                  className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D]"
-                >
-                  {bankAccounts.map((b) => (
-                    <option key={b.BankAccount_ID} value={b.BankAccount_ID}>
-                      {b.Bank_Name} ({b.Account_Type}) - {tx(language, 'Balance:', 'স্থিতি:')} ₹{b.Current_Balance.toLocaleString('en-IN')}
-                    </option>
-                  ))}
-                </select>
+                {bankAccounts.length > 0 ? (
+                  <select
+                    value={bankAccount}
+                    onChange={(e) => { setBankAccount(e.target.value); setConfirmSaveOpen(false); }}
+                    className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-[#29352D]"
+                  >
+                    {editingExpense && bankAccount && !bankAccounts.some((b) => b.BankAccount_ID === bankAccount) && (
+                      <option value={bankAccount}>{bankAccount}</option>
+                    )}
+                    {(bankAccounts || []).filter(Boolean).map((b) => (
+                      <option key={b.BankAccount_ID} value={b.BankAccount_ID}>
+                        {formatBankAccountOptionLabel(b, tx(language, 'Balance:', 'স্থিতি:'))}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    value={bankAccount}
+                    onChange={(e) => { setBankAccount(e.target.value); setConfirmSaveOpen(false); }}
+                    placeholder={tx(language, 'Bank Account ID', 'ব্যাংক অ্যাকাউন্ট আইডি')}
+                    className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 font-mono text-[#29352D]"
+                  />
+                )}
               </div>
 
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                {language === 'bn' ? (
+                {editingExpense ? (
+                  language === 'bn' ? (
+                    <>আপনি একটি বিদ্যমান খরচ রেকর্ড সম্পাদনা করছেন। অনুমোদিত স্থিতি এবং ভাউচার নম্বর অপরিবর্তিত থাকবে ও পরিবর্তন অডিট লগে লিপিবদ্ধ হবে।</>
+                  ) : (
+                    <>You are editing an existing expense record. Its Voucher No and approval status remain preserved, and changes are recorded in Audit Log.</>
+                  )
+                ) : language === 'bn' ? (
                   <>নতুন খরচ সর্বদা <strong>অনুমোদনের অপেক্ষায়</strong> হিসেবে সংরক্ষিত হয়। সহায়ক নথি ও ব্যাংক স্থিতি যাচাই করে অনুমোদিত অ্যাডমিন/হিসাবরক্ষক তা অনুমোদন ও পরিশোধ করবেন।</>
                 ) : (
                   <>New expenses are always saved as <strong>Pending Approval</strong>. An authorized Admin/Accountant must approve and pay them after checking the supporting documents and available bank balance.</>
@@ -810,10 +1285,54 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
               </div>
             </div>
 
+            {editingExpense && confirmSaveOpen && (
+              <div className="rounded-xl border border-[#536B4D]/40 bg-[#F7F4EC] p-4 space-y-3">
+                <div className="flex items-start gap-2 text-[#29352D]">
+                  <ShieldCheck className="h-4 w-4 text-[#536B4D] shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold">
+                      {tx(
+                        language,
+                        `Confirm changes to Voucher ${editingExpense.Voucher_No}?`,
+                        `ভাউচার ${editingExpense.Voucher_No}-এর পরিবর্তন সংরক্ষণ নিশ্চিত করবেন?`
+                      )}
+                    </p>
+                    <p className="text-[11px] text-gray-600 mt-0.5">
+                      {tx(
+                        language,
+                        'This updates the existing Expense Register entry in place and writes an UPDATE entry to the non-editable Audit Log.',
+                        'এটি বিদ্যমান এক্সপেন্স রেজিস্টার এন্ট্রিটি আপডেট করবে এবং অপরিবর্তনীয় অডিট লগে একটি UPDATE এন্ট্রি যুক্ত করবে।'
+                      )}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={savingExpense}
+                    onClick={() => setConfirmSaveOpen(false)}
+                    className="px-3.5 py-2 rounded-xl border border-[#E8E1D4] bg-white text-[#29352D] font-semibold hover:bg-neutral-50 cursor-pointer disabled:opacity-50"
+                  >
+                    {tx(language, 'Keep Editing', 'সম্পাদনা চালিয়ে যান')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingExpense}
+                    onClick={handleConfirmAndSaveEdit}
+                    className="px-4 py-2 rounded-xl bg-[#536B4D] text-white font-bold hover:bg-[#3F523A] shadow-xs cursor-pointer disabled:opacity-50"
+                  >
+                    {savingExpense
+                      ? tx(language, 'Saving changes…', 'পরিবর্তন সংরক্ষণ হচ্ছে…')
+                      : tx(language, 'Confirm & Save Changes', 'নিশ্চিত করুন ও সংরক্ষণ করুন')}
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="flex justify-end gap-3 pt-3 border-t border-[#E8E1D4]">
               <button
                 type="button"
-                onClick={() => handleSelectSubTab('register')}
+                onClick={handleCancelEdit}
                 className="px-4 py-2.5 rounded-xl border border-[#E8E1D4] text-[#29352D] hover:bg-neutral-100 cursor-pointer"
               >
                 {t.actionCancel}
@@ -823,9 +1342,13 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                 disabled={savingExpense}
                 className="px-6 py-2.5 rounded-xl bg-[#536B4D] text-white font-bold hover:bg-[#3F523A] shadow-xs cursor-pointer disabled:opacity-50"
               >
-                {savingExpense
-                  ? tx(language, 'Saving expense & voucher…', 'খরচ ও ভাউচার সংরক্ষণ হচ্ছে…')
-                  : tx(language, 'Create Voucher & Record', 'ভাউচার তৈরি ও সংরক্ষণ করুন')}
+                {editingExpense
+                  ? (savingExpense
+                      ? tx(language, 'Saving changes…', 'পরিবর্তন সংরক্ষণ হচ্ছে…')
+                      : tx(language, 'Save Changes', 'পরিবর্তন সংরক্ষণ করুন'))
+                  : (savingExpense
+                      ? tx(language, 'Saving expense & voucher…', 'খরচ ও ভাউচার সংরক্ষণ হচ্ছে…')
+                      : tx(language, 'Create Voucher & Record', 'ভাউচার তৈরি ও সংরক্ষণ করুন'))}
               </button>
             </div>
           </form>

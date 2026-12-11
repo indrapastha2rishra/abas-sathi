@@ -329,6 +329,7 @@ function doPost(e) {
       case "getElectricityPreviousReadings": return getElectricityPreviousReadings_(session,body);
       case "cancelInvoice": return cancelInvoice_(session,body);
       case "createExpense": return createExpense_(session,body);
+      case "updateExpense": return updateExpense_(session,body);
       case "approveExpense": return approveExpense_(session,body);
       case "markExpensePaid": return markExpensePaid_(session,body);
       case "cancelExpense": return cancelExpense_(session,body);
@@ -2030,6 +2031,7 @@ function hasModuleReadPermission_(session, key, effectiveRole) {
   const moduleName = PERMISSION_MODULE_MAP_[key];
   if (!moduleName) return false;
   if (rolePermission_(session, moduleName, "Can_View", effectiveRole)) return true;
+  if ((key === "expenses" || key === "expenseCategories") && (rolePermission_(session, "Expenses Register", "Can_View", effectiveRole) || rolePermission_(session, "Expense Register", "Can_View", effectiveRole))) return true;
   if (key === "receipts" && rolePermission_(session, "Fund Inflow", "Can_View", effectiveRole)) return true;
   if (effectiveRole !== "Resident") {
     const rows = rolePermissionRows_(session);
@@ -2516,7 +2518,7 @@ const PERMISSION_MODULE_MAP_ = {
   auditLogs:"Audit Log", rolePermissions:"Role Permission Management"
 };
 const ROLE_PERMISSION_HEADERS_=["Permission_ID","Role","Module_Name","Can_View","Can_Create","Can_Edit","Can_Delete","Can_Approve","Remarks"];
-const ROLE_PERMISSION_MODULES_=["Dashboard","Properties & Residents","Owner Management","Ownership History","Tenant Management","Maintenance & Invoices","Payments","Fund Inflow","Bill Wise Details","Expenses","Activity Requests","Notices","Gallery","Preventive Maintenance","Reports","Financial Year Management","Account Heads","Bank Accounts","User Management","Role Permission Management","Settings","Audit Log","Financial Transactions","My Flat","My Bills","Pay Now","Payment History","Notices & Gallery","Resident Portal"];
+const ROLE_PERMISSION_MODULES_=["Dashboard","Properties & Residents","Owner Management","Ownership History","Tenant Management","Maintenance & Invoices","Payments","Fund Inflow","Bill Wise Details","Expenses","Expenses Register","Activity Requests","Notices","Gallery","Preventive Maintenance","Reports","Financial Year Management","Account Heads","Bank Accounts","User Management","Role Permission Management","Settings","Audit Log","Financial Transactions","My Flat","My Bills","Pay Now","Payment History","Notices & Gallery","Resident Portal"];
 function ensureRolePermissionSheet_(ss){
   let sh=ss.getSheetByName("Role_Permission");
   let dirty=false;
@@ -2599,9 +2601,19 @@ function seedMissingRolesPermissions_(sh){
   }
 }
 function clearRolePermissionCache_(societyCode){invalidateSocietyDataCaches_(societyCode,{permissions:true});}
+function readRolePermissionFlag_(row,action){
+  if(!row)return false;
+  let val=row[action];
+  if(val===undefined||val===null||String(val).trim()===""){
+    const aliases={Can_View:"View",Can_Create:"Create",Can_Edit:"Edit",Can_Delete:"Delete",Can_Approve:"Approve"};
+    const alt=aliases[action];
+    if(alt)val=row[alt];
+  }
+  return val===true||String(val||"").trim().toLowerCase()==="true"||String(val||"").trim()==="1";
+}
 function rolePermission_(session,moduleName,action,effectiveRole){
   const role=effectiveRole||session.role,rows=rolePermissionRows_(session),row=rows.find(r=>String(r.Role||"").trim().toLowerCase()===String(role).trim().toLowerCase()&&String(r.Module_Name||"").trim().toLowerCase()===String(moduleName||"").trim().toLowerCase());
-  return !!row && (row[action]===true||String(row[action]||"").trim().toLowerCase()==="true"||String(row[action]||"").trim()==="1");
+  return readRolePermissionFlag_(row,action);
 }
 function requirePermission_(session,moduleName,action,effectiveRole){
   if(!rolePermission_(session,moduleName,action,effectiveRole))throw new Error("Permission denied by Role_Permission configuration.");
@@ -5152,7 +5164,151 @@ function recordConfirmedPayment_(session,body){
     exitRequestContext_();
   }
 }
+function normalizeExpenseStatus_(status){const raw=String(status==null?"":status).trim().toLowerCase().replace(/_/g," ").replace(/\s+/g," ");if(raw==="draft")return "Draft";if(raw==="pending approval")return "Pending Approval";if(raw==="approved")return "Approved";if(raw==="paid")return "Paid";if(raw==="cancelled"||raw==="canceled")return "Cancelled";return String(status||"").trim();}
+function isEditableExpenseStatus_(status){const norm=normalizeExpenseStatus_(status);return norm==="Draft"||norm==="Pending Approval"||norm==="Approved";}
+function normalizePermModuleKey_(m){return String(m==null?"":m).trim().toLowerCase().replace(/[_-]+/g," ").replace(/\s+/g," ");}
+function hasExpenseEditPermission_(session,effectiveRole){const role=String(effectiveRole||(session&&session.role)||"").trim();if(!role||role.toLowerCase()==="resident")return false;const rows=rolePermissionRows_(session).filter(r=>String(r.Role||"").trim().toLowerCase()===role.toLowerCase());const explicit=rows.find(r=>normalizePermModuleKey_(r.Module_Name)==="expenses register")||rows.find(r=>normalizePermModuleKey_(r.Module_Name)==="expense register");if(explicit)return readRolePermissionFlag_(explicit,"Can_Edit");return rolePermission_(session,"Expenses","Can_Edit",role);}
+function isValidCalendarYmd_(ymd){if(!/^\d{4}-\d{2}-\d{2}$/.test(String(ymd||"")))return false;const parts=String(ymd).split("-").map(Number);const dt=new Date(Date.UTC(parts[0],parts[1]-1,parts[2]));return dt.getUTCFullYear()===parts[0]&&dt.getUTCMonth()===(parts[1]-1)&&dt.getUTCDate()===parts[2];}
 function createExpense_(session,body){enterRequestContext_();try{const vs=resolveViewSession_(session,body||{});requireRole_(vs,FINANCE_ROLES.expenseCreate);requirePermission_(vs,"Expenses","Can_Create",vs.role);const op=requireOperationId_(body),r=body.record||{},amount=Number(r.Payment_Amount);if(!isFinite(amount)||amount<=0)throw new Error("Expense amount must be greater than zero.");if(!cleanText_(r.Expense_Category,100)||!cleanText_(r.Payee_Name,120)||!cleanText_(r.Particulars,300))throw new Error("Expense category, payee and particulars are required.");if(["UPI","NEFT","IMPS","Cheque","Cash","Card"].indexOf(String(r.Payment_Mode))<0)throw new Error("Invalid expense payment mode.");const lock=LockService.getScriptLock();lock.waitLock(15000);try{const {ss,sh}=societySheet_(session,"Expense Register");if(!cachedMasterSheetObjects_(ss,session.societyCode,"Bank Account Master",false).some(b=>String(b.BankAccount_ID)===String(r.Bank_Account)&&String(b.Status||"Active")==="Active"))throw new Error("Select an active society bank account.");const ledger=operationLedger_(ss),prior=findOperation_(ledger,op);if(prior&&prior.status==="DONE")return json_({status:"success",duplicate:true,data:JSON.parse(prior.result)});if(prior)throw new Error("A previous expense creation is incomplete; reconcile it before retrying.");const existingExpense=sheetObjects_(sh).find(x=>String(x.Payment_Reference||"")===String(r.Payment_Reference||"")&&String(x.Payee_Name||"").toLowerCase()===String(r.Payee_Name||"").toLowerCase()&&Number(x.Payment_Amount||0)===amount&&String(x.Expense_Status||"")!=="Cancelled"&&String(r.Payment_Reference||"")!=="N/A");if(existingExpense)throw new Error("An expense with the same payee, payment reference and amount already exists.");writeOperation_(ledger,op,"createExpense","","STARTED",{});const id="EXP-"+randomHex_(8).toUpperCase(),voucher="VOU-"+new Date().getFullYear()+"-"+String(Math.max(1,sh.getLastRow())).padStart(6,"0");const rec=Object.assign({},r,{Expense_ID:id,Voucher_No:voucher,Expense_Status:"Pending Approval",Created_By:session.userId,Created_At:new Date(),Approved_By:"",Approved_At:"",Cancelled_By:"",Cancelled_At:"",Cancellation_Reason:""});appendByHeaders_(sh,rec);writeOperation_(ledger,op,"createExpense",id,"DONE",{expenseId:id,voucherNo:voucher});bumpDashboardCacheVersion_(session.societyCode);auditEvent_(session,"CREATE","Expense Register",id,"Voucher="+voucher,"",rec);return json_({status:"success",data:{expenseId:id,voucherNo:voucher,expense:rec}});}finally{lock.releaseLock();}}finally{exitRequestContext_();}}
+function updateExpense_(session,body){
+  enterRequestContext_();
+  try{
+    const vs=resolveViewSession_(session,body||{});
+    if(vs.adminResidentPreview)throw new Error("Resident Preview Mode is read-only for Admin. Switch back to Admin view to perform actions.");
+    if(String(vs.role||"").trim().toLowerCase()==="resident")throw new Error("Permission denied.");
+    if(!hasExpenseEditPermission_(vs,vs.role))throw new Error("Permission denied by Role_Permission configuration.");
+    const op=requireOperationId_(body);
+    const input=(body&&body.record&&typeof body.record==="object")?body.record:{};
+    const expenseId=cleanText_(body&&body.expenseId?body.expenseId:input.Expense_ID,100);
+    if(!expenseId)throw new Error("Expense_ID is required.");
+    if(Object.prototype.hasOwnProperty.call(input,"Expense_ID")&&cleanText_(input.Expense_ID,100)&&cleanText_(input.Expense_ID,100)!==expenseId){
+      throw new Error("Expense_ID cannot be modified.");
+    }
+    const hasProp=(obj,k)=>Object.prototype.hasOwnProperty.call(obj,k);
+    const lock=LockService.getScriptLock();
+    lock.waitLock(15000);
+    try{
+      const {ss,sh}=societySheet_(session,"Expense Register");
+      const ledger=operationLedger_(ss),prior=findOperation_(ledger,op);
+      if(prior&&prior.status==="DONE")return json_({status:"success",duplicate:true,data:JSON.parse(prior.result)});
+      if(prior)throw new Error("A previous expense update is incomplete; reconcile it before retrying.");
+      const f=rowById_(sh,"Expense_ID",expenseId);
+      if(!f)throw new Error("Expense not found.");
+      const r=objectFromRow_(f.headers,f.values);
+      if(hasProp(input,"Voucher_No")&&cleanText_(input.Voucher_No,100)&&cleanText_(input.Voucher_No,100)!==String(r.Voucher_No||"").trim()){
+        throw new Error("Voucher_No cannot be modified.");
+      }
+      const normStatus=normalizeExpenseStatus_(r.Expense_Status);
+      if(normStatus==="Paid")throw new Error("Paid expenses cannot be edited directly. Use an authorized reversal or correction voucher.");
+      if(normStatus==="Cancelled")throw new Error("Cancelled expenses cannot be edited.");
+      if(!isEditableExpenseStatus_(normStatus))throw new Error("Expenses with status \""+String(r.Expense_Status||"")+"\" cannot be edited.");
+      const rawDate=hasProp(input,"Payment_Date")?String(input.Payment_Date==null?"":input.Payment_Date).trim():fundDateKey_(r.Payment_Date);
+      let paymentDate="";
+      if(rawDate){
+        paymentDate=fundDateKey_(rawDate);
+        if(!isValidCalendarYmd_(paymentDate))throw new Error("Payment Date must be a valid YYYY-MM-DD date.");
+      }
+      const category=cleanText_(hasProp(input,"Expense_Category")?input.Expense_Category:r.Expense_Category,100);
+      const subcategory=cleanText_(hasProp(input,"Expense_Subcategory")?input.Expense_Subcategory:r.Expense_Subcategory,100);
+      const payee=cleanText_(hasProp(input,"Payee_Name")?input.Payee_Name:r.Payee_Name,120);
+      const particulars=cleanText_(hasProp(input,"Particulars")?input.Particulars:r.Particulars,300);
+      const amountRaw=hasProp(input,"Payment_Amount")?Number(input.Payment_Amount):Number(r.Payment_Amount||0);
+      const amount=Math.round(amountRaw*100)/100;
+      const mode=cleanText_(hasProp(input,"Payment_Mode")?input.Payment_Mode:r.Payment_Mode,40);
+      const rawRef=cleanText_(hasProp(input,"Payment_Reference")?input.Payment_Reference:r.Payment_Reference,120);
+      const paymentReference=rawRef||"N/A";
+      const bankAccount=cleanText_(hasProp(input,"Bank_Account")?input.Bank_Account:r.Bank_Account,100);
+      const rawProp=cleanText_(hasProp(input,"PropertyID")?input.PropertyID:r.PropertyID,100);
+      const propertyId=(!rawProp||rawProp.toLowerCase()==="common")?"Common":rawProp;
+      const remarks=cleanText_(hasProp(input,"Remarks")?input.Remarks:r.Remarks,400);
+      const fileRef=cleanText_(hasProp(input,"File_Reference")?input.File_Reference:r.File_Reference,300);
+      if(!category||!payee||!particulars)throw new Error("Expense category, payee and particulars are required.");
+      if(!isFinite(amount)||amount<=0)throw new Error("Payment Amount must be greater than zero.");
+      if(["UPI","NEFT","IMPS","Cheque","Cash","Card"].indexOf(mode)<0)throw new Error("Invalid expense payment mode.");
+      let canonicalCategory=category;
+      const categories=cachedMasterSheetObjects_(ss,session.societyCode,"Expense Category Master",false);
+      if(categories.length){
+        const matchedCat=categories.filter(c=>String(c.Category_Name||"").trim().toLowerCase()===category.toLowerCase());
+        if(!matchedCat.length)throw new Error("Expense Category must be selected from Expense Category Master.");
+        const activeCat=matchedCat.find(c=>String(c.Status||"Active").trim().toLowerCase()!=="inactive");
+        if(!activeCat)throw new Error("Selected Expense Category is inactive.");
+        canonicalCategory=String(activeCat.Category_Name||category).trim();
+      }
+      if(mode!=="Cash"&&!bankAccount)throw new Error("Select an active society bank account.");
+      if(bankAccount){
+        const banks=cachedMasterSheetObjects_(ss,session.societyCode,"Bank Account Master",false);
+        if(!banks.some(b=>String(b.BankAccount_ID||"").trim()===bankAccount&&String(b.Status||"Active").trim().toLowerCase()==="active")){
+          throw new Error("Select an active society bank account.");
+        }
+      }
+      let canonicalPropertyId=propertyId;
+      if(propertyId!=="Common"){
+        const props=cachedMasterSheetObjects_(ss,session.societyCode,"Property Master",false);
+        const matchedProp=props.find(p=>String(p.PropertyID||"").trim().toLowerCase()===propertyId.toLowerCase()&&String(p.Property_Status||"Active").trim().toLowerCase()!=="inactive");
+        if(!matchedProp){
+          throw new Error("Selected PropertyID does not exist or is inactive.");
+        }
+        canonicalPropertyId=String(matchedProp.PropertyID||propertyId).trim();
+      }
+      if(paymentReference.toUpperCase()!=="N/A"){
+        const dup=sheetObjects_(sh).find(x=>String(x.Expense_ID||"").trim()!==expenseId&&normalizeExpenseStatus_(x.Expense_Status)!=="Cancelled"&&String(x.Payment_Reference||"").trim().toLowerCase()===paymentReference.toLowerCase()&&String(x.Payee_Name||"").trim().toLowerCase()===payee.toLowerCase()&&Math.round(fundMoney_(x.Payment_Amount)*100)===Math.round(amount*100));
+        if(dup)throw new Error("An expense with the same payee, payment reference and amount already exists.");
+      }
+      const patch={
+        Payment_Date:paymentDate,
+        Expense_Category:canonicalCategory,
+        Expense_Subcategory:subcategory,
+        Payee_Name:payee,
+        Particulars:particulars,
+        Payment_Amount:amount,
+        Payment_Mode:mode,
+        Payment_Reference:paymentReference,
+        Bank_Account:bankAccount,
+        PropertyID:canonicalPropertyId,
+        Remarks:remarks,
+        File_Reference:fileRef
+      };
+      const oldNormalized={
+        Payment_Date:fundDateKey_(r.Payment_Date),
+        Expense_Category:String(r.Expense_Category||"").trim(),
+        Expense_Subcategory:String(r.Expense_Subcategory||"").trim(),
+        Payee_Name:String(r.Payee_Name||"").trim(),
+        Particulars:String(r.Particulars||"").trim(),
+        Payment_Amount:Math.round(fundMoney_(r.Payment_Amount)*100)/100,
+        Payment_Mode:String(r.Payment_Mode||"").trim(),
+        Payment_Reference:String(r.Payment_Reference||"").trim()||"N/A",
+        Bank_Account:String(r.Bank_Account||"").trim(),
+        PropertyID:(!String(r.PropertyID||"").trim()||String(r.PropertyID||"").trim().toLowerCase()==="common")?"Common":String(r.PropertyID||"").trim(),
+        Remarks:String(r.Remarks||"").trim(),
+        File_Reference:String(r.File_Reference||"").trim()
+      };
+      const editableKeys=Object.keys(patch),changedFields=[],oldDiff={},newDiff={};
+      editableKeys.forEach(k=>{
+        const isDiff=k==="Payment_Amount"?Math.round(Number(oldNormalized[k]||0)*100)!==Math.round(Number(patch[k]||0)*100):String(oldNormalized[k]||"")!==String(patch[k]||"");
+        if(isDiff){changedFields.push(k);oldDiff[k]=oldNormalized[k];newDiff[k]=patch[k];}
+      });
+      if(!changedFields.length)throw new Error("No changes detected in this expense record.");
+      writeOperation_(ledger,op,"updateExpense",expenseId,"STARTED",{});
+      const immutableFields=["Expense_ID","Voucher_No","Expense_Status","Created_By","Created_At","Approved_By","Approved_At","Cancelled_By","Cancelled_At","Cancellation_Reason"];
+      updateByHeaders_(sh,f.row,patch,immutableFields);
+      const updatedExpense=Object.assign({},r,patch);
+      const result={expenseId,voucherNo:String(r.Voucher_No||""),changedFields,expense:updatedExpense};
+      writeOperation_(ledger,op,"updateExpense",expenseId,"DONE",result);
+      clearFundBalanceCache_(session.societyCode);
+      bumpDashboardCacheVersion_(session.societyCode);
+      auditEvent_(
+        session,
+        "UPDATE",
+        "Expense Register",
+        expenseId,
+        "Expense updated ("+String(r.Voucher_No||expenseId)+"); fields="+changedFields.join(", "),
+        Object.assign({Voucher_No:r.Voucher_No||""},oldDiff),
+        Object.assign({Voucher_No:r.Voucher_No||""},newDiff)
+      );
+      return json_({status:"success",data:result});
+    }finally{lock.releaseLock();}
+  }finally{exitRequestContext_();}
+}
 function approveExpense_(session,body){const vs=resolveViewSession_(session,body||{});requireRole_(vs,FINANCE_ROLES.expenseApprove);requirePermission_(vs,"Expenses","Can_Approve",vs.role);return updateExpenseStatus_(session,body,"Approved");}
 function markExpensePaid_(session,body){const vs=resolveViewSession_(session,body||{});requireRole_(vs,FINANCE_ROLES.expensePay);requirePermission_(vs,"Expenses","Can_Edit",vs.role);return updateExpenseStatus_(session,body,"Paid");}
 function cancelExpense_(session,body){enterRequestContext_();try{const vs=resolveViewSession_(session,body||{});requireRole_(vs,FINANCE_ROLES.expenseApprove);requirePermission_(vs,"Expenses","Can_Delete",vs.role);const reason=cleanText_(body.reason,300);if(!reason)throw new Error("Cancellation reason is required.");const op=requireOperationId_(body),lock=LockService.getScriptLock();lock.waitLock(15000);try{const {ss,sh}=societySheet_(session,"Expense Register"),ledger=operationLedger_(ss),prior=findOperation_(ledger,op);if(prior&&prior.status==="DONE")return json_({status:"success",duplicate:true});if(prior)throw new Error("A previous expense operation is incomplete; reconcile it before retrying.");const priorCancel=findOperationByActionRecord_(ledger,"cancelExpense",body.expenseId);if(priorCancel){if(priorCancel.status==="DONE")return json_({status:"success",duplicate:true});throw new Error("A previous cancellation for this expense is incomplete; reconcile it before retrying.");}const f=rowById_(sh,"Expense_ID",body.expenseId);if(!f)throw new Error("Expense not found.");const r=objectFromRow_(f.headers,f.values);if(r.Expense_Status==="Paid")throw new Error("Paid expenses cannot be cancelled. Use a reversal entry.");writeOperation_(ledger,op,"cancelExpense",body.expenseId,"STARTED",{});updateByHeaders_(sh,f.row,{Expense_Status:"Cancelled",Cancelled_By:session.userId,Cancelled_At:new Date(),Cancellation_Reason:reason},["Expense_ID","Voucher_No"]);writeOperation_(ledger,op,"cancelExpense",body.expenseId,"DONE",{expenseId:body.expenseId});clearFundBalanceCache_(session.societyCode);auditEvent_(session,"CANCEL","Expense Register",body.expenseId,reason,r,{Expense_Status:"Cancelled"});return json_({status:"success"});}finally{lock.releaseLock();}}finally{exitRequestContext_();}}
@@ -5277,7 +5433,8 @@ function uploadPrivateFile_(session,body){
   if(viewSession.adminResidentPreview)throw new Error("Resident Preview Mode is read-only for Admin. Switch back to Admin view to perform actions.");
   const residentPreview=Boolean(body.viewAsResident)&&["Committee","Accountant"].includes(session.role);
   const previewAllowedCategories=["payment proof","activity request attachment","owner document","ownership document"];
-  if(categoryRoles[lower].indexOf(viewSession.role)<0&&!(residentPreview&&previewAllowedCategories.includes(lower)))throw new Error("Permission denied for this document category.");
+  const allowExpenseVoucherUpload=lower==="expense voucher"&&!residentPreview&&String(viewSession.role||"").trim().toLowerCase()!=="resident"&&(hasExpenseEditPermission_(viewSession,viewSession.role)||rolePermission_(viewSession,"Expenses","Can_Create",viewSession.role));
+  if(categoryRoles[lower].indexOf(viewSession.role)<0&&!allowExpenseVoucherUpload&&!(residentPreview&&previewAllowedCategories.includes(lower)))throw new Error("Permission denied for this document category.");
   if(residentPreview){if(!session.propertyId||!session.ownershipId||String(propertyId)!==String(session.propertyId))throw new Error("Resident preview document access is restricted to your linked property and ownership.");if(lower==="payment proof")requirePermission_(session,"Pay Now","Can_Create","Resident");if(lower==="activity request attachment")requirePermission_(session,"Activity Requests","Can_Create","Resident");}
   if(propertyId&&!rowById_(societySheet_(session,"Property Master").sh,"PropertyID",propertyId))throw new Error("Selected property does not exist in this society.");
   if(ownerId&&!rowById_(societySheet_(session,"Owner Master").sh,"OwnerID",ownerId))throw new Error("Selected owner does not exist in this society.");

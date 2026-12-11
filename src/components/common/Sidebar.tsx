@@ -7,13 +7,14 @@ import { performSignOut } from '../../utils/authClient';
 import { PWAInstallButton } from './PWAInstallButton';
 import { APP_VERSION } from '../../utils/appVersion';
 import { resolveActiveFinancialYearOption } from '../../utils/registerPeriodFilter';
+import { hasExpenseRegisterPermission } from '../../utils/permissions';
 
 interface Props { isOpen:boolean; onClose:()=>void; }
 type NavItem={id:string;label:string;module:string;action?:'Can_View'|'Can_Create'|'Can_Edit'|'Can_Approve';icon?:any;adminOnlyActual?:boolean;publicAbout?:boolean};
 type NavGroup={id:string;label:string;icon:any;items:NavItem[]};
 
 export const Sidebar:React.FC<Props> = ({isOpen,onClose}) => {
-  const {activeRole,actualRole,activeTab,setActiveTab,t,language,hasPermission,financialYears,activeFinancialYear} = useApp();
+  const {activeRole,actualRole,activeTab,setActiveTab,t,language,hasPermission,rolePermissions,financialYears,activeFinancialYear} = useApp();
   const activeFyOption = resolveActiveFinancialYearOption(financialYears, undefined, activeFinancialYear);
   const nav=(id:string)=>{setActiveTab(id);if(window.innerWidth<768)onClose();};
   const residentItems:(NavItem&{aliases?:string[]})[]=[
@@ -39,7 +40,7 @@ export const Sidebar:React.FC<Props> = ({isOpen,onClose}) => {
     {id:'settings',label:t.navSettings,icon:Settings,items:[...(actualRole==='Admin'?[{id:'settings_dashboard_view',label:t.navViewDashboardAs,module:'Settings',adminOnlyActual:true}]:[]),{id:'settings_google',label:t.navGoogleBackend,module:'Settings'},{id:'settings_users',label:t.navUserManagement,module:'User Management'},{id:'settings_role_permissions',label:t.navRolePermissions,module:'Role Permission Management'},{id:'settings_maintenance',label:t.navPreventiveMaintenance,module:'Preventive Maintenance'},{id:'settings_audit',label:t.navAuditLog,module:'Audit Log'},{id:'settings_about',label:tx(language,'About ABAS SATHI','ABAS SATHI সম্পর্কে'),module:'Settings',publicAbout:true}]}
   ];
   const visibleResident=residentItems.filter(item=>{if(item.publicAbout)return true;if(item.adminOnlyActual)return actualRole==='Admin';const mods=[item.module,...(item.aliases||[])];const reqAction=item.action||'Can_View';return mods.some(m=>hasPermission(m,'Can_View')&&hasPermission(m,reqAction));});
-  const visibleGroups=groups.map(g=>({...g,items:g.items.filter(i=>i.publicAbout?true:i.adminOnlyActual?actualRole==='Admin':(hasPermission(i.module,'Can_View')&&hasPermission(i.module,i.action||'Can_View')))})).filter(g=>g.items.length>0);
+  const visibleGroups=groups.map(g=>({...g,items:g.items.filter(i=>{if(i.publicAbout)return true;if(i.adminOnlyActual)return actualRole==='Admin';if(i.id==='expenses_register'){return hasPermission('Expenses','Can_View')||hasExpenseRegisterPermission(rolePermissions,activeRole,'Can_View');}return hasPermission(i.module,'Can_View')&&hasPermission(i.module,i.action||'Can_View');})})).filter(g=>g.items.length>0);
   const visibleDashboard=hasPermission('Dashboard','Can_View');
 
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(() => {
