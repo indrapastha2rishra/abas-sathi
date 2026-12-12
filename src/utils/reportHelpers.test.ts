@@ -5,6 +5,8 @@ import {
   computeOwnerOutstandingRows,
   computeOwnershipOutstandingClient,
   computePropertyOutstandingRows,
+  extractBillPeriodMonthKey,
+  formatDueMonthsLabel,
   groupOwnershipOutstandingByFloor,
   groupOwnershipOutstandingByPurpose,
   resolveFYRangeForMonth,
@@ -428,7 +430,7 @@ test('computeOwnershipOutstandingClient matches Owner_Name via Owner Master when
   assert.equal(res.data[0].Outstanding, 2000);
 });
 
-test('computeOwnershipOutstandingClient calculates Pending_Invoice_Count and Due_Months from earliest unpaid bill', () => {
+test('computeOwnershipOutstandingClient calculates Pending_Invoice_Count and Due_Months from distinct Bill_Period_From months with outstanding balance', () => {
   const res = computeOwnershipOutstandingClient({
     asOfDate: '2026-11-28',
     invoices: [
@@ -439,36 +441,40 @@ test('computeOwnershipOutstandingClient calculates Pending_Invoice_Count and Due
         Ownership_ID: 'OSH-1',
         OwnerID: 'O1',
         Billing_Date: '2026-05-01',
+        Bill_Period_From: '2026-05-01',
         Net_Charge_Amount: 3000,
         Invoice_Status: 'Paid',
       } as any,
-      // Partially paid invoice from August 2026 -> 3 months pending as of 2026-11-28
+      // Partially paid invoice from August 2026 -> counts as 1 outstanding month
       {
         InvoiceID: 'INV-AUG',
         PropertyID: 'P1',
         Ownership_ID: 'OSH-1',
         OwnerID: 'O1',
         Billing_Date: '2026-08-01',
+        Bill_Period_From: '2026-08-01',
         Net_Charge_Amount: 3000,
         Invoice_Status: 'Partially Paid',
       } as any,
-      // Unpaid invoice from November 2026
+      // Unpaid invoice from November 2026 -> counts as 1 outstanding month
       {
         InvoiceID: 'INV-NOV',
         PropertyID: 'P1',
         Ownership_ID: 'OSH-1',
         OwnerID: 'O1',
         Billing_Date: '2026-11-05',
+        Bill_Period_From: '2026-11-01',
         Net_Charge_Amount: 3000,
         Invoice_Status: 'Unpaid',
       } as any,
-      // Another ownership with only a current-month unpaid invoice (< 1 month -> 0 completed months)
+      // Another ownership with only a current-month unpaid invoice -> 1 distinct billing month
       {
         InvoiceID: 'INV-CUR',
         PropertyID: 'P2',
         Ownership_ID: 'OSH-2',
         OwnerID: 'O2',
         Billing_Date: '2026-11-10',
+        Bill_Period_From: '2026-11-01',
         Net_Charge_Amount: 2500,
         Invoice_Status: 'Unpaid',
       } as any,
@@ -494,12 +500,12 @@ test('computeOwnershipOutstandingClient calculates Pending_Invoice_Count and Due
   assert.equal(osh1.Invoice_Count, 3);
   assert.equal(osh1.Pending_Invoice_Count, 2); // INV-AUG + INV-NOV
   assert.equal(osh1.Oldest_Pending_Date, '2026-08-01');
-  assert.equal(osh1.Due_Months, 3);
+  assert.equal(osh1.Due_Months, 2); // Distinct months: 2026-08, 2026-11
   assert.equal(osh1.Outstanding, 5000);
 
   assert.equal(osh2.Pending_Invoice_Count, 1);
   assert.equal(osh2.Oldest_Pending_Date, '2026-11-10');
-  assert.equal(osh2.Due_Months, 0);
+  assert.equal(osh2.Due_Months, 1); // Distinct month: 2026-11
 });
 
 test('computeOwnershipOutstandingClient segregates Ownership-wise Outstanding by Purpose with Rate Master fallback and reconciles totals', () => {
@@ -516,6 +522,7 @@ test('computeOwnershipOutstandingClient segregates Ownership-wise Outstanding by
         Flat_Number: '101',
         Purpose: 'Monthly Maintenance',
         Billing_Date: '2026-08-01',
+        Bill_Period_From: '2026-08-01',
         Net_Charge_Amount: 3000,
         Invoice_Status: 'Partially Paid',
       } as any,
@@ -529,6 +536,7 @@ test('computeOwnershipOutstandingClient segregates Ownership-wise Outstanding by
         Flat_Number: '101',
         Purpose: 'Sinking Fund',
         Billing_Date: '2026-10-01',
+        Bill_Period_From: '2026-10-01',
         Net_Charge_Amount: 5000,
         Invoice_Status: 'Unpaid',
       } as any,
@@ -543,6 +551,7 @@ test('computeOwnershipOutstandingClient segregates Ownership-wise Outstanding by
         Purpose: '',
         RateID: 'RATE-CP',
         Billing_Date: '2026-09-01',
+        Bill_Period_From: '2026-09-01',
         Net_Charge_Amount: 1500,
         Invoice_Status: 'Unpaid',
       } as any,
@@ -557,6 +566,7 @@ test('computeOwnershipOutstandingClient segregates Ownership-wise Outstanding by
         Flat_Number: '201',
         Purpose: 'Sinking Fund',
         Billing_Date: '2026-09-01',
+        Bill_Period_From: '2026-09-01',
         Net_Charge_Amount: 4000,
         Invoice_Status: 'Paid',
       } as any,
@@ -602,11 +612,11 @@ test('computeOwnershipOutstandingClient segregates Ownership-wise Outstanding by
   const purposeSum = byPurpose.reduce((s, g) => s + g.totalOutstanding, 0);
   assert.equal(purposeSum, res.summary.totalOutstanding);
 
-  // Per-purpose Due_Months computed independently per Purpose
+  // Per-purpose Due_Months computed independently per Purpose from distinct Bill_Period_From months
   const osh1Maint = res.purposeRows.find((r: any) => r.Ownership_ID === 'OSH-1' && r.Purpose === 'Monthly Maintenance')!;
   const osh1Sinking = res.purposeRows.find((r: any) => r.Ownership_ID === 'OSH-1' && r.Purpose === 'Sinking Fund')!;
-  assert.equal(osh1Maint.Due_Months, 3); // Aug -> Nov
-  assert.equal(osh1Sinking.Due_Months, 1); // Oct -> Nov
+  assert.equal(osh1Maint.Due_Months, 1); // 2026-08
+  assert.equal(osh1Sinking.Due_Months, 1); // 2026-10
 });
 
 test('computeFloorSummaryFromPurposeGroups aggregates floor totals and deduplicates ownerships across purposes', () => {
@@ -656,4 +666,185 @@ test('computeFloorSummaryFromPurposeGroups aggregates floor totals and deduplica
   assert.equal(summary[1].floorLabel, 'Floor 2');
   assert.equal(summary[1].ownershipCount, 1);
   assert.equal(summary[1].totalOutstanding, 3000);
+});
+
+test('extractBillPeriodMonthKey and formatDueMonthsLabel handle DD-MMM-YYYY dates and format labels cleanly', () => {
+  assert.equal(toReportDateKey('01-Aug-2026'), '2026-08-01');
+  assert.equal(extractBillPeriodMonthKey('01-Aug-2026'), '2026-08');
+  assert.equal(extractBillPeriodMonthKey('01-Sep-2026'), '2026-09');
+  assert.equal(extractBillPeriodMonthKey('2026-10-01'), '2026-10');
+  assert.equal(extractBillPeriodMonthKey('15/11/2026'), '2026-11');
+  assert.equal(extractBillPeriodMonthKey(''), '');
+
+  assert.equal(formatDueMonthsLabel(0), '0 Months');
+  assert.equal(formatDueMonthsLabel(1), '1 Month');
+  assert.equal(formatDueMonthsLabel(2), '2 Months');
+  assert.equal(formatDueMonthsLabel(3), '3 Months');
+  assert.equal(formatDueMonthsLabel(4), '4 Months');
+  assert.equal(formatDueMonthsLabel(undefined), '0 Months');
+  assert.equal(formatDueMonthsLabel(4, 'bn'), '4 মাস');
+});
+
+test('Ownership-wise Due Month covers all 7 business rules using strictly Bill_Period_From', () => {
+  // Scenario 1: Four outstanding invoices Aug-Nov 2026 (using DD-MMM-YYYY and Invoice_Status = "Issued") = 4 Months
+  // Notice Billing_Date / Due_Date are deliberately in Dec 2026 / Jan 2027 to prove they are NOT used.
+  const s1 = computeOwnershipOutstandingClient({
+    asOfDate: '2026-12-12',
+    invoices: [
+      { InvoiceID: 'S1-1', PropertyID: 'P1', Ownership_ID: 'OWN-001', OwnerID: 'O1', Billing_Date: '2026-12-01', Due_Date: '2026-12-15', Bill_Period_From: '01-Aug-2026', Net_Charge_Amount: 500, Invoice_Status: 'Issued' } as any,
+      { InvoiceID: 'S1-2', PropertyID: 'P1', Ownership_ID: 'OWN-001', OwnerID: 'O1', Billing_Date: '2026-12-01', Due_Date: '2026-12-15', Bill_Period_From: '01-Sep-2026', Net_Charge_Amount: 500, Invoice_Status: 'Issued' } as any,
+      { InvoiceID: 'S1-3', PropertyID: 'P1', Ownership_ID: 'OWN-001', OwnerID: 'O1', Billing_Date: '2026-12-01', Due_Date: '2026-12-15', Bill_Period_From: '01-Oct-2026', Net_Charge_Amount: 500, Invoice_Status: 'Issued' } as any,
+      { InvoiceID: 'S1-4', PropertyID: 'P1', Ownership_ID: 'OWN-001', OwnerID: 'O1', Billing_Date: '2026-12-01', Due_Date: '2026-12-15', Bill_Period_From: '01-Nov-2026', Net_Charge_Amount: 500, Invoice_Status: 'Issued' } as any,
+    ],
+    receipts: [],
+    billAllocations: [],
+    ownerships: [{ Ownership_ID: 'OWN-001', PropertyID: 'P1', OwnerID: 'O1', Ownership_Status: 'Current' } as any],
+    properties: [{ PropertyID: 'P1', Flat_No: '101', Floor_No: 1 } as any],
+    owners: [{ OwnerID: 'O1', Owner_Name: 'Owner 1' } as any],
+  });
+  assert.equal(s1.data[0].Due_Months, 4);
+  assert.equal(formatDueMonthsLabel(s1.data[0].Due_Months), '4 Months');
+
+  // Also verify Owner-wise and Property-wise reports produce 4 Months for Scenario 1
+  const s1Prop = computePropertyOutstandingRows({
+    properties: [{ PropertyID: 'P1', Flat_No: '101', Floor_No: 1 } as any],
+    invoices: [
+      { InvoiceID: 'S1-1', PropertyID: 'P1', Ownership_ID: 'OWN-001', OwnerID: 'O1', Bill_Period_From: '01-Aug-2026', Net_Charge_Amount: 500, Invoice_Status: 'Issued' } as any,
+      { InvoiceID: 'S1-2', PropertyID: 'P1', Ownership_ID: 'OWN-001', OwnerID: 'O1', Bill_Period_From: '01-Sep-2026', Net_Charge_Amount: 500, Invoice_Status: 'Issued' } as any,
+      { InvoiceID: 'S1-3', PropertyID: 'P1', Ownership_ID: 'OWN-001', OwnerID: 'O1', Bill_Period_From: '01-Oct-2026', Net_Charge_Amount: 500, Invoice_Status: 'Issued' } as any,
+      { InvoiceID: 'S1-4', PropertyID: 'P1', Ownership_ID: 'OWN-001', OwnerID: 'O1', Bill_Period_From: '01-Nov-2026', Net_Charge_Amount: 500, Invoice_Status: 'Issued' } as any,
+    ],
+    receipts: [],
+    billAllocations: [],
+    owners: [{ OwnerID: 'O1', Owner_Name: 'Owner 1' } as any],
+    ownerships: [{ Ownership_ID: 'OWN-001', PropertyID: 'P1', OwnerID: 'O1', Ownership_Status: 'Current' } as any],
+  });
+  assert.equal(s1Prop[0].dueMonths, 4);
+
+  const s1Owner = computeOwnerOutstandingRows({
+    invoices: [
+      { InvoiceID: 'S1-1', PropertyID: 'P1', Ownership_ID: 'OWN-001', OwnerID: 'O1', Bill_Period_From: '01-Aug-2026', Net_Charge_Amount: 500, Invoice_Status: 'Issued' } as any,
+      { InvoiceID: 'S1-2', PropertyID: 'P1', Ownership_ID: 'OWN-001', OwnerID: 'O1', Bill_Period_From: '01-Sep-2026', Net_Charge_Amount: 500, Invoice_Status: 'Issued' } as any,
+      { InvoiceID: 'S1-3', PropertyID: 'P1', Ownership_ID: 'OWN-001', OwnerID: 'O1', Bill_Period_From: '01-Oct-2026', Net_Charge_Amount: 500, Invoice_Status: 'Issued' } as any,
+      { InvoiceID: 'S1-4', PropertyID: 'P1', Ownership_ID: 'OWN-001', OwnerID: 'O1', Bill_Period_From: '01-Nov-2026', Net_Charge_Amount: 500, Invoice_Status: 'Issued' } as any,
+    ],
+    receipts: [],
+    billAllocations: [],
+    owners: [{ OwnerID: 'O1', Owner_Name: 'Owner 1' } as any],
+    properties: [{ PropertyID: 'P1', Flat_No: '101', Floor_No: 1 } as any],
+  });
+  assert.equal(s1Owner[0].Due_Months, 4);
+
+  // Scenario 2: Two outstanding invoices in August 2026 = 1 Month
+  const s2 = computeOwnershipOutstandingClient({
+    invoices: [
+      { InvoiceID: 'S2-1', PropertyID: 'P1', Ownership_ID: 'OWN-002', OwnerID: 'O2', Purpose: 'Monthly Maintenance', Bill_Period_From: '2026-08-01', Net_Charge_Amount: 500, Invoice_Status: 'Issued' } as any,
+      { InvoiceID: 'S2-2', PropertyID: 'P1', Ownership_ID: 'OWN-002', OwnerID: 'O2', Purpose: 'Sinking Fund', Bill_Period_From: '2026-08-15', Net_Charge_Amount: 800, Invoice_Status: 'Issued' } as any,
+    ],
+    receipts: [],
+    billAllocations: [],
+    ownerships: [{ Ownership_ID: 'OWN-002', PropertyID: 'P1', OwnerID: 'O2', Ownership_Status: 'Current' } as any],
+    properties: [{ PropertyID: 'P1', Flat_No: '102', Floor_No: 1 } as any],
+    owners: [],
+  });
+  assert.equal(s2.data[0].Due_Months, 1);
+  assert.equal(formatDueMonthsLabel(s2.data[0].Due_Months), '1 Month');
+
+  // Scenario 3: August and September outstanding, October fully paid = 2 Months
+  const s3 = computeOwnershipOutstandingClient({
+    invoices: [
+      { InvoiceID: 'S3-AUG', PropertyID: 'P1', Ownership_ID: 'OWN-003', OwnerID: 'O3', Bill_Period_From: '2026-08-01', Net_Charge_Amount: 500, Invoice_Status: 'Issued' } as any,
+      { InvoiceID: 'S3-SEP', PropertyID: 'P1', Ownership_ID: 'OWN-003', OwnerID: 'O3', Bill_Period_From: '2026-09-01', Net_Charge_Amount: 500, Invoice_Status: 'Issued' } as any,
+      { InvoiceID: 'S3-OCT', PropertyID: 'P1', Ownership_ID: 'OWN-003', OwnerID: 'O3', Bill_Period_From: '2026-10-01', Net_Charge_Amount: 500, Invoice_Status: 'Issued' } as any,
+    ],
+    receipts: [{ Transaction_ID: 'TXN-OCT', Receipt_Status: 'Confirmed' } as any],
+    billAllocations: [{ Allocation_ID: 'A-OCT', Transaction_ID: 'TXN-OCT', InvoiceID: 'S3-OCT', Ownership_ID: 'OWN-003', OwnerID: 'O3', Allocated_Amount: 500 } as any],
+    ownerships: [{ Ownership_ID: 'OWN-003', PropertyID: 'P1', OwnerID: 'O3', Ownership_Status: 'Current' } as any],
+    properties: [{ PropertyID: 'P1', Flat_No: '103', Floor_No: 1 } as any],
+    owners: [],
+  });
+  assert.equal(s3.data[0].Due_Months, 2);
+
+  // Scenario 4: August partially paid and September fully unpaid = 2 Months
+  const s4 = computeOwnershipOutstandingClient({
+    invoices: [
+      { InvoiceID: 'S4-AUG', PropertyID: 'P1', Ownership_ID: 'OWN-004', OwnerID: 'O4', Bill_Period_From: '2026-08-01', Net_Charge_Amount: 500, Invoice_Status: 'Issued' } as any,
+      { InvoiceID: 'S4-SEP', PropertyID: 'P1', Ownership_ID: 'OWN-004', OwnerID: 'O4', Bill_Period_From: '2026-09-01', Net_Charge_Amount: 500, Invoice_Status: 'Issued' } as any,
+    ],
+    receipts: [{ Transaction_ID: 'TXN-PART', Receipt_Status: 'Confirmed' } as any],
+    billAllocations: [{ Allocation_ID: 'A-PART', Transaction_ID: 'TXN-PART', InvoiceID: 'S4-AUG', Ownership_ID: 'OWN-004', OwnerID: 'O4', Allocated_Amount: 200 } as any],
+    ownerships: [{ Ownership_ID: 'OWN-004', PropertyID: 'P1', OwnerID: 'O4', Ownership_Status: 'Current' } as any],
+    properties: [{ PropertyID: 'P1', Flat_No: '104', Floor_No: 1 } as any],
+    owners: [],
+  });
+  assert.equal(s4.data[0].Due_Months, 2);
+  assert.equal(s4.data[0].Outstanding, 800);
+
+  // Scenario 5: All invoices fully paid -> 0 rows with outstanding, and Property-wise shows 0 Months
+  const s5Invoices = [
+    { InvoiceID: 'S5-AUG', PropertyID: 'P5', Ownership_ID: 'OWN-005', OwnerID: 'O5', Bill_Period_From: '2026-08-01', Net_Charge_Amount: 500, Invoice_Status: 'Issued' } as any,
+  ];
+  const s5Receipts = [{ Transaction_ID: 'TXN-5', Receipt_Status: 'Confirmed' } as any];
+  const s5Allocs = [{ Allocation_ID: 'A-5', Transaction_ID: 'TXN-5', InvoiceID: 'S5-AUG', Ownership_ID: 'OWN-005', OwnerID: 'O5', Allocated_Amount: 500 } as any];
+  const s5 = computeOwnershipOutstandingClient({
+    invoices: s5Invoices,
+    receipts: s5Receipts,
+    billAllocations: s5Allocs,
+    ownerships: [{ Ownership_ID: 'OWN-005', PropertyID: 'P5', OwnerID: 'O5', Ownership_Status: 'Current' } as any],
+    properties: [{ PropertyID: 'P5', Flat_No: '105', Floor_No: 1 } as any],
+    owners: [],
+  });
+  assert.equal(s5.data.length, 0);
+  const s5Prop = computePropertyOutstandingRows({
+    properties: [{ PropertyID: 'P5', Flat_No: '105', Floor_No: 1 } as any],
+    invoices: s5Invoices,
+    receipts: s5Receipts,
+    billAllocations: s5Allocs,
+    owners: [],
+    ownerships: [{ Ownership_ID: 'OWN-005', PropertyID: 'P5', OwnerID: 'O5', Ownership_Status: 'Current' } as any],
+  });
+  assert.equal(s5Prop[0].dueMonths, 0);
+  assert.equal(formatDueMonthsLabel(s5Prop[0].dueMonths), '0 Months');
+
+  // Scenario 6: Cancelled, Draft, and Pending_Approval invoices must not contribute to the count
+  const s6 = computeOwnershipOutstandingClient({
+    invoices: [
+      { InvoiceID: 'S6-ISS', PropertyID: 'P6', Ownership_ID: 'OWN-006', OwnerID: 'O6', Bill_Period_From: '2026-08-01', Net_Charge_Amount: 500, Invoice_Status: 'Issued' } as any,
+      { InvoiceID: 'S6-CAN', PropertyID: 'P6', Ownership_ID: 'OWN-006', OwnerID: 'O6', Bill_Period_From: '2026-09-01', Net_Charge_Amount: 500, Invoice_Status: 'Cancelled' } as any,
+      { InvoiceID: 'S6-DRF', PropertyID: 'P6', Ownership_ID: 'OWN-006', OwnerID: 'O6', Bill_Period_From: '2026-10-01', Net_Charge_Amount: 500, Invoice_Status: 'Draft' } as any,
+      { InvoiceID: 'S6-PND', PropertyID: 'P6', Ownership_ID: 'OWN-006', OwnerID: 'O6', Bill_Period_From: '2026-11-01', Net_Charge_Amount: 500, Invoice_Status: 'Pending_Approval' } as any,
+    ],
+    receipts: [],
+    billAllocations: [],
+    ownerships: [{ Ownership_ID: 'OWN-006', PropertyID: 'P6', OwnerID: 'O6', Ownership_Status: 'Current' } as any],
+    properties: [{ PropertyID: 'P6', Flat_No: '106', Floor_No: 1 } as any],
+    owners: [],
+  });
+  assert.equal(s6.data[0].Due_Months, 1);
+  assert.equal(s6.data[0].Outstanding, 500);
+
+  // Scenario 7: Two different Ownership_ID records for the same PropertyID must be calculated separately
+  const s7 = computeOwnershipOutstandingClient({
+    invoices: [
+      { InvoiceID: 'S7-OLD-1', PropertyID: 'P7', Ownership_ID: 'OWN-OLD', OwnerID: 'O-OLD', Bill_Period_From: '2026-06-01', Net_Charge_Amount: 500, Invoice_Status: 'Issued' } as any,
+      { InvoiceID: 'S7-OLD-2', PropertyID: 'P7', Ownership_ID: 'OWN-OLD', OwnerID: 'O-OLD', Bill_Period_From: '2026-07-01', Net_Charge_Amount: 500, Invoice_Status: 'Issued' } as any,
+      { InvoiceID: 'S7-NEW-1', PropertyID: 'P7', Ownership_ID: 'OWN-NEW', OwnerID: 'O-NEW', Bill_Period_From: '2026-09-01', Net_Charge_Amount: 600, Invoice_Status: 'Issued' } as any,
+    ],
+    receipts: [],
+    billAllocations: [],
+    ownerships: [
+      { Ownership_ID: 'OWN-OLD', PropertyID: 'P7', OwnerID: 'O-OLD', Ownership_Status: 'Previous' } as any,
+      { Ownership_ID: 'OWN-NEW', PropertyID: 'P7', OwnerID: 'O-NEW', Ownership_Status: 'Current' } as any,
+    ],
+    properties: [{ PropertyID: 'P7', Flat_No: '107', Floor_No: 1 } as any],
+    owners: [
+      { OwnerID: 'O-OLD', Owner_Name: 'Old Owner' } as any,
+      { OwnerID: 'O-NEW', Owner_Name: 'New Owner' } as any,
+    ],
+  });
+  assert.equal(s7.data.length, 2);
+  const oldRow = s7.data.find((r: any) => r.Ownership_ID === 'OWN-OLD')!;
+  const newRow = s7.data.find((r: any) => r.Ownership_ID === 'OWN-NEW')!;
+  assert.equal(oldRow.Due_Months, 2);
+  assert.equal(newRow.Due_Months, 1);
 });

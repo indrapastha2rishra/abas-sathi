@@ -96,3 +96,45 @@ test('getMonthLabel returns bilingual All Months label for month 0', async () =>
   assert.equal(getMonthLabel(4, 'en'), 'April');
 });
 
+test('buildFinancialYearMonthOptions returns chronological Apr-Mar months within an FY', async () => {
+  const { buildFinancialYearMonthOptions } = await import('./registerPeriodFilter');
+  const months = buildFinancialYearMonthOptions('2026-04-01', '2027-03-31');
+  assert.equal(months.length, 12);
+  assert.equal(months[0].yearMonth, '2026-04');
+  assert.equal(months[0].label, 'April 2026');
+  assert.equal(months[8].yearMonth, '2026-12');
+  assert.equal(months[9].yearMonth, '2027-01');
+  assert.equal(months[11].yearMonth, '2027-03');
+  assert.equal(months[11].label, 'March 2027');
+});
+
+test('resolveYearMonthForFyChange preserves selected calendar month across financial years', async () => {
+  const { resolveYearMonthForFyChange } = await import('./registerPeriodFilter');
+  assert.equal(
+    resolveYearMonthForFyChange({
+      nextFyStartDate: '2025-04-01',
+      nextFyEndDate: '2026-03-31',
+      preferredMonth: 12,
+    }),
+    '2025-12'
+  );
+  assert.equal(
+    resolveYearMonthForFyChange({
+      nextFyStartDate: '2025-04-01',
+      nextFyEndDate: '2026-03-31',
+      preferredMonth: 2,
+    }),
+    '2026-02'
+  );
+  assert.equal(
+    resolveYearMonthForFyChange({
+      nextFyStartDate: '2026-10-01',
+      nextFyEndDate: '2027-03-31',
+      preferredMonth: 6,
+      referenceDate: new Date(2026, 11, 11),
+    }),
+    '2026-12'
+  );
+});
+
+

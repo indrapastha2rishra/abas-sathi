@@ -80,6 +80,33 @@ function localDateKey(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
+const MONTH_NAME_TO_NUM: Record<string, string> = {
+  jan: '01',
+  january: '01',
+  feb: '02',
+  february: '02',
+  mar: '03',
+  march: '03',
+  apr: '04',
+  april: '04',
+  may: '05',
+  jun: '06',
+  june: '06',
+  jul: '07',
+  july: '07',
+  aug: '08',
+  august: '08',
+  sep: '09',
+  sept: '09',
+  september: '09',
+  oct: '10',
+  october: '10',
+  nov: '11',
+  november: '11',
+  dec: '12',
+  december: '12',
+};
+
 export function toReportDateKey(value: unknown): string {
   if (value === null || value === undefined || value === '') return '';
   if (value instanceof Date) {
@@ -91,6 +118,11 @@ export function toReportDateKey(value: unknown): string {
   if (/^\d{4}\/\d{2}\/\d{2}$/.test(raw)) return raw.replace(/\//g, '-');
   const dmy = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
   if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  const dMonY = raw.match(/^(\d{1,2})[\s/-]([A-Za-z]{3,9})[\s/-](\d{4})$/);
+  if (dMonY) {
+    const mm = MONTH_NAME_TO_NUM[dMonY[2].toLowerCase()];
+    if (mm) return `${dMonY[3]}-${mm}-${dMonY[1].padStart(2, '0')}`;
+  }
   if (raw.includes('T') || /[Zz]|[+-]\d{2}:?\d{2}$/.test(raw) || /\b(?:GMT|UTC)\b/i.test(raw)) {
     const parsed = new Date(raw);
     if (!Number.isNaN(parsed.getTime())) return localDateKey(parsed);
@@ -101,6 +133,42 @@ export function toReportDateKey(value: unknown): string {
   }
   const parsed = new Date(raw);
   return Number.isNaN(parsed.getTime()) ? raw.slice(0, 10) : localDateKey(parsed);
+}
+
+/**
+ * Extracts a canonical YYYY-MM key strictly from Bill_Period_From.
+ * Never falls back to Billing_Date or Due_Date.
+ */
+export function extractBillPeriodMonthKey(billPeriodFrom: unknown): string {
+  if (billPeriodFrom === null || billPeriodFrom === undefined || billPeriodFrom === '') return '';
+  if (billPeriodFrom instanceof Date) {
+    return Number.isNaN(billPeriodFrom.getTime()) ? '' : localDateKey(billPeriodFrom).slice(0, 7);
+  }
+  const raw = String(billPeriodFrom).trim();
+  if (!raw) return '';
+  const ym = raw.match(/^(\d{4})[-/](\d{1,2})$/);
+  if (ym) {
+    const monthNum = Number(ym[2]);
+    if (monthNum >= 1 && monthNum <= 12) {
+      return `${ym[1]}-${String(monthNum).padStart(2, '0')}`;
+    }
+  }
+  const myName = raw.match(/^([A-Za-z]{3,9})[\s/-](\d{4})$/);
+  if (myName) {
+    const mm = MONTH_NAME_TO_NUM[myName[1].toLowerCase()];
+    if (mm) return `${myName[2]}-${mm}`;
+  }
+  const dateKey = toReportDateKey(raw);
+  return /^\d{4}-\d{2}-\d{2}/.test(dateKey) ? dateKey.slice(0, 7) : '';
+}
+
+export function formatDueMonthsLabel(dueMonths: unknown, language: 'en' | 'bn' = 'en'): string {
+  const rawNum = Number(dueMonths);
+  const count = Number.isFinite(rawNum) ? Math.max(0, Math.floor(rawNum)) : 0;
+  if (language === 'bn') {
+    return `${count} মাস`;
+  }
+  return count === 1 ? '1 Month' : `${count} Months`;
 }
 
 export function computeConfirmedInvoiceMetrics(
@@ -125,6 +193,7 @@ export interface PropertyOutstandingRow {
   tower: string;
   ownerName: string;
   invoiceCount: number;
+  dueMonths: number;
   totalBilled: number;
   totalPaid: number;
   totalDue: number;
@@ -152,6 +221,7 @@ export function computePropertyOutstandingRows(params: {
   });
 
   const grouped = new Map<string, PropertyOutstandingRow>();
+  const dueMonthKeysByProp = new Map<string, Set<string>>();
 
   (properties || []).forEach((prop) => {
     const pid = String(prop.PropertyID || '');
@@ -164,6 +234,7 @@ export function computePropertyOutstandingRows(params: {
       tower: String(prop.Block_Tower || ''),
       ownerName: String(owner?.Owner_Name || ''),
       invoiceCount: 0,
+      dueMonths: 0,
       totalBilled: 0,
       totalPaid: 0,
       totalDue: 0,
@@ -183,6 +254,7 @@ export function computePropertyOutstandingRows(params: {
         tower: '',
         ownerName: String(inv.Owner_Name || owner?.Owner_Name || ''),
         invoiceCount: 0,
+        dueMonths: 0,
         totalBilled: 0,
         totalPaid: 0,
         totalDue: 0,
@@ -199,10 +271,22 @@ export function computePropertyOutstandingRows(params: {
     entry.totalPaid = Math.round((entry.totalPaid + paid) * 100) / 100;
     entry.totalDue = Math.round((entry.totalDue + due) * 100) / 100;
     entry.status = entry.totalDue > 0 ? 'Pending' : 'Clear';
+    if (due > 0) {
+      const billMonth = extractBillPeriodMonthKey(inv.Bill_Period_From);
+      if (billMonth) {
+        let monthSet = dueMonthKeysByProp.get(pid);
+        if (!monthSet) {
+          monthSet = new Set<string>();
+          dueMonthKeysByProp.set(pid, monthSet);
+        }
+        monthSet.add(billMonth);
+      }
+    }
   });
 
   return Array.from(grouped.values()).map((r) => ({
     ...r,
+    dueMonths: dueMonthKeysByProp.get(r.propertyId)?.size || 0,
     ownerName: r.ownerName || 'Registered Owner',
   }));
 }
@@ -223,6 +307,7 @@ export function computeOwnerOutstandingRows(params: {
       OwnerID: string;
       Owner_Name: string;
       flats: Set<string>;
+      dueMonthKeys: Set<string>;
       Invoice_Count: number;
       Total_Billed: number;
       Total_Paid: number;
@@ -241,6 +326,7 @@ export function computeOwnerOutstandingRows(params: {
         OwnerID: String(inv.OwnerID || '—'),
         Owner_Name: String(inv.Owner_Name || owner?.Owner_Name || 'Registered Owner'),
         flats: new Set<string>(),
+        dueMonthKeys: new Set<string>(),
         Invoice_Count: 0,
         Total_Billed: 0,
         Total_Paid: 0,
@@ -250,6 +336,8 @@ export function computeOwnerOutstandingRows(params: {
     }
     const flatLabel = String(inv.Flat_Number || (inv as any).Flat_No || prop?.Flat_No || inv.PropertyID || '');
     if (flatLabel) entry.flats.add(flatLabel);
+    const billMonth = extractBillPeriodMonthKey(inv.Bill_Period_From);
+    if (billMonth) entry.dueMonthKeys.add(billMonth);
     entry.Invoice_Count += 1;
     entry.Total_Billed = Math.round((entry.Total_Billed + net) * 100) / 100;
     entry.Total_Paid = Math.round((entry.Total_Paid + paid) * 100) / 100;
@@ -263,6 +351,7 @@ export function computeOwnerOutstandingRows(params: {
       Property_Count: e.flats.size,
       Flat_Numbers: Array.from(e.flats).join(', '),
       Invoice_Count: e.Invoice_Count,
+      Due_Months: e.dueMonthKeys.size,
       Total_Billed: e.Total_Billed,
       Total_Paid: e.Total_Paid,
       Outstanding: e.Outstanding,
@@ -537,17 +626,8 @@ export function computeOwnershipOutstandingClient(params: {
   rates?: RateMaster[];
   asOfDate?: string | Date;
 }) {
-  const { invoices, receipts, billAllocations, ownerships, properties, owners, rates = [], asOfDate } = params;
-  const asOfDateKey = toReportDateKey(asOfDate || new Date()) || localDateKey(new Date());
+  const { invoices, receipts, billAllocations, ownerships, properties, owners, rates = [] } = params;
   const normName = (v: unknown) => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
-  const monthsBetweenDates = (startKey: string, endKey: string) => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(startKey) || !/^\d{4}-\d{2}-\d{2}$/.test(endKey)) return 0;
-    const [sy, sm, sd] = startKey.split('-').map(Number);
-    const [ey, em, ed] = endKey.split('-').map(Number);
-    let m = (ey - sy) * 12 + (em - sm);
-    if (ed < sd) m -= 1;
-    return Math.max(0, m);
-  };
 
   const ownershipByIdUpper = new Map<string, OwnershipHistory>();
   (ownerships || []).forEach((o) => {
@@ -662,7 +742,14 @@ export function computeOwnershipOutstandingClient(params: {
         Data_Link_Status: ownershipId && history?.Ownership_ID ? 'Linked' : 'Needs review',
         _legacyPaid: 0,
         _hasOwnershipId: Boolean(ownershipId),
-        _invoices: [] as Array<{ invId: string; invNum: string; net: number; refDate: string; purpose: string }>,
+        _invoices: [] as Array<{
+          invId: string;
+          invNum: string;
+          net: number;
+          refDate: string;
+          billPeriodMonth: string;
+          purpose: string;
+        }>,
       };
       grouped.set(key, entry);
     } else {
@@ -679,13 +766,14 @@ export function computeOwnershipOutstandingClient(params: {
       toReportDateKey(inv.Bill_Period_From) ||
       toReportDateKey(inv.Due_Date) ||
       toReportDateKey(inv.Created_At);
+    const billPeriodMonth = extractBillPeriodMonthKey(inv.Bill_Period_From);
     const rateId = String(inv.RateID || (inv as any).Rate_ID || '').trim();
     const rateObj = rateId ? rateByIdUpper.get(rateId.toUpperCase()) : undefined;
     const purpose = normalizePurposeLabel(inv.Purpose || rateObj?.Purpose);
     entry.Invoice_Count += 1;
     entry.Total_Billed = Math.round((entry.Total_Billed + net) * 100) / 100;
     entry._legacyPaid = Math.round((entry._legacyPaid + legacyPaid) * 100) / 100;
-    entry._invoices.push({ invId, invNum, net, refDate, purpose });
+    entry._invoices.push({ invId, invNum, net, refDate, billPeriodMonth, purpose });
   });
 
   // Check Paid from Bill Wise Details against mentioned Invoice (InvoiceID / Invoice_Number) and Owner wise
@@ -809,8 +897,6 @@ export function computeOwnershipOutstandingClient(params: {
       });
       let remainingUnassigned = unassignedAllocatedByOwnership.get(key) || 0;
       const remainingByInvKey = new Map<string, number>();
-      let pendingInvoiceCount = 0;
-      let oldestPendingDate = '';
 
       const invoiceOutcomes: Array<{
         purpose: string;
@@ -818,6 +904,7 @@ export function computeOwnershipOutstandingClient(params: {
         paid: number;
         due: number;
         refDate: string;
+        billPeriodMonth: string;
       }> = [];
 
       sortedInvoices.forEach((invItem) => {
@@ -840,18 +927,13 @@ export function computeOwnershipOutstandingClient(params: {
           invDue = Math.round((invDue - appliedUnassigned) * 100) / 100;
           remainingUnassigned = Math.round((remainingUnassigned - appliedUnassigned) * 100) / 100;
         }
-        if (invDue > 0) {
-          pendingInvoiceCount += 1;
-          if (invItem.refDate && (!oldestPendingDate || invItem.refDate < oldestPendingDate)) {
-            oldestPendingDate = invItem.refDate;
-          }
-        }
         invoiceOutcomes.push({
           purpose: invItem.purpose,
           net: invItem.net,
           paid: Math.max(0, Math.round((invItem.net - invDue) * 100) / 100),
           due: invDue,
           refDate: invItem.refDate,
+          billPeriodMonth: invItem.billPeriodMonth,
         });
       });
 
@@ -869,6 +951,10 @@ export function computeOwnershipOutstandingClient(params: {
         });
       }
 
+      let pendingInvoiceCount = 0;
+      let oldestPendingDate = '';
+      const dueMonthKeys = new Set<string>();
+
       const purposeBuckets = new Map<
         string,
         {
@@ -879,6 +965,7 @@ export function computeOwnershipOutstandingClient(params: {
           totalPaid: number;
           outstanding: number;
           oldestPendingDate: string;
+          dueMonthKeys: Set<string>;
         }
       >();
       invoiceOutcomes.forEach((it) => {
@@ -893,6 +980,7 @@ export function computeOwnershipOutstandingClient(params: {
             totalPaid: 0,
             outstanding: 0,
             oldestPendingDate: '',
+            dueMonthKeys: new Set<string>(),
           };
           purposeBuckets.set(pKey, pb);
         }
@@ -901,21 +989,31 @@ export function computeOwnershipOutstandingClient(params: {
         pb.totalPaid = roundMoney(pb.totalPaid + it.paid);
         pb.outstanding = roundMoney(pb.outstanding + it.due);
         if (it.due > 0) {
+          pendingInvoiceCount += 1;
+          if (it.refDate && (!oldestPendingDate || it.refDate < oldestPendingDate)) {
+            oldestPendingDate = it.refDate;
+          }
+          if (it.billPeriodMonth) {
+            dueMonthKeys.add(it.billPeriodMonth);
+          }
           pb.pendingInvoiceCount += 1;
           if (it.refDate && (!pb.oldestPendingDate || it.refDate < pb.oldestPendingDate)) {
             pb.oldestPendingDate = it.refDate;
+          }
+          if (it.billPeriodMonth) {
+            pb.dueMonthKeys.add(it.billPeriodMonth);
           }
         }
       });
 
       const purposeBreakdown = Array.from(purposeBuckets.values())
         .filter((pb) => pb.outstanding > 0)
-        .map((pb) => ({
+        .map(({ dueMonthKeys: pbDueMonthKeys, ...pb }) => ({
           ...pb,
-          dueMonths: pb.oldestPendingDate ? monthsBetweenDates(pb.oldestPendingDate, asOfDateKey) : 0,
+          dueMonths: pbDueMonthKeys.size,
         }));
 
-      const dueMonths = oldestPendingDate ? monthsBetweenDates(oldestPendingDate, asOfDateKey) : 0;
+      const dueMonths = dueMonthKeys.size;
       const { _legacyPaid, _hasOwnershipId, _invoices, ...publicRow } = entry;
 
       if (outstanding > 0) {

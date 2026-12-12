@@ -231,3 +231,94 @@ export function matchesFinancialYearAndMonth(
   }
   return true;
 }
+
+export interface FinancialYearMonthOption {
+  month: number;
+  year: number;
+  yearMonth: string;
+  label: string;
+  bnLabel: string;
+  shortLabel: string;
+  fromDate: string;
+  toDate: string;
+}
+
+export function buildFinancialYearMonthOptions(
+  fyStartDate: string,
+  fyEndDate: string,
+  referenceDate: Date = new Date()
+): FinancialYearMonthOption[] {
+  const fallback = getFallbackFinancialYear(referenceDate);
+  const start = toReportDateKey(fyStartDate) || fallback.startDate;
+  const end = toReportDateKey(fyEndDate) || fallback.endDate;
+
+  const startYear = Number(start.slice(0, 4));
+  const startMonth = Number(start.slice(5, 7));
+  const endYear = Number(end.slice(0, 4));
+  const endMonth = Number(end.slice(5, 7));
+
+  if (
+    !Number.isInteger(startYear) ||
+    !Number.isInteger(startMonth) ||
+    !Number.isInteger(endYear) ||
+    !Number.isInteger(endMonth) ||
+    start > end
+  ) {
+    return buildFinancialYearMonthOptions(fallback.startDate, fallback.endDate, referenceDate);
+  }
+
+  const result: FinancialYearMonthOption[] = [];
+  let year = startYear;
+  let month = startMonth;
+  let guard = 0;
+
+  while ((year < endYear || (year === endYear && month <= endMonth)) && guard < 36) {
+    guard += 1;
+    const mm = String(month).padStart(2, '0');
+    const yearMonth = `${year}-${mm}`;
+    const lastDay = String(new Date(year, month, 0).getDate()).padStart(2, '0');
+    const mStart = `${yearMonth}-01`;
+    const mEnd = `${yearMonth}-${lastDay}`;
+    const monthMeta = MONTH_OPTIONS.find((m) => m.value === month);
+    result.push({
+      month,
+      year,
+      yearMonth,
+      label: `${monthMeta?.label || mm} ${year}`,
+      bnLabel: `${monthMeta?.bnLabel || mm} ${year}`,
+      shortLabel: `${monthMeta?.shortLabel || mm} ${year}`,
+      fromDate: mStart > start ? mStart : start,
+      toDate: mEnd < end ? mEnd : end,
+    });
+
+    month += 1;
+    if (month > 12) {
+      month = 1;
+      year += 1;
+    }
+  }
+
+  return result;
+}
+
+export function resolveYearMonthForFyChange(params: {
+  nextFyStartDate: string;
+  nextFyEndDate: string;
+  preferredMonth?: number;
+  referenceDate?: Date;
+}): string {
+  const { nextFyStartDate, nextFyEndDate, preferredMonth, referenceDate = new Date() } = params;
+  const options = buildFinancialYearMonthOptions(nextFyStartDate, nextFyEndDate, referenceDate);
+  if (options.length === 0) {
+    return `${referenceDate.getFullYear()}-${String(referenceDate.getMonth() + 1).padStart(2, '0')}`;
+  }
+  if (Number.isInteger(preferredMonth) && preferredMonth! >= 1 && preferredMonth! <= 12) {
+    const matchedPreferred = options.find((opt) => opt.month === preferredMonth);
+    if (matchedPreferred) return matchedPreferred.yearMonth;
+  }
+  const currentYm = `${referenceDate.getFullYear()}-${String(referenceDate.getMonth() + 1).padStart(2, '0')}`;
+  const matchedCurrent = options.find((opt) => opt.yearMonth === currentYm);
+  if (matchedCurrent) return matchedCurrent.yearMonth;
+  return options[0].yearMonth;
+}
+

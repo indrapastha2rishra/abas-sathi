@@ -39,6 +39,7 @@ import { formatDateDisplay, getMonthShortName } from '../../utils/dateFormat';
 import { readFundBalanceCache, writeFundBalanceCache } from '../../utils/localDataCache';
 import {
   computeOwnershipOutstandingClient,
+  formatDueMonthsLabel,
   getFloorMeta,
   groupOwnershipOutstandingByFloor,
   normalizePurposeLabel,
@@ -905,13 +906,11 @@ export const AdminDashboard: React.FC = () => {
                   <th className="px-3 py-2.5 font-bold">{tx(language, 'Purpose', 'উদ্দেশ্য')}</th>
                   <th className="px-3 py-2.5 font-bold">{tx(language, 'Ownership Period', 'মালিকানার সময়কাল')}</th>
                   <th className="px-3 py-2.5 font-bold text-right text-red-700">{tx(language, 'Outstanding', 'বকেয়া')}</th>
-                  <th className="px-3 py-2.5 font-bold text-right" title={tx(language, 'Pending duration in months from oldest unpaid bill', 'সবচেয়ে পুরনো বকেয়া বিল থেকে মাসিক সময়কাল')}>{tx(language, 'Due month', 'বকেয়া মাস')}</th>
+                  <th className="px-3 py-2.5 font-bold text-right" title={tx(language, 'Distinct billing months (Bill_Period_From) with outstanding balance', 'বকেয়া ব্যালেন্সসহ স্বতন্ত্র বিলিং মাস (Bill_Period_From)')}>{tx(language, 'Due Month', 'বকেয়া মাস')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E8E1D4]">
                 {sortedOwnershipOutstandingRows.slice(0, 8).map((r: any, i: number) => {
-                  const pendingCount = Number(r.Pending_Invoice_Count ?? r.Invoice_Count ?? 0);
-                  const dueMonths = Number(r.Due_Months || 0);
                   return (
                     <tr key={`${r.Ownership_ID}-${r.PropertyID}-${r.Purpose || ''}-${i}`} className="hover:bg-neutral-50 transition-colors">
                       <td className="px-3 py-2.5 font-mono text-gray-600">{r.Ownership_ID}</td>
@@ -928,14 +927,10 @@ export const AdminDashboard: React.FC = () => {
                         ₹{Number(r.Outstanding || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </td>
                       <td
-                        className="px-3 py-2.5 text-right whitespace-nowrap text-gray-700"
+                        className="px-3 py-2.5 text-right whitespace-nowrap text-gray-700 font-medium"
                         title={r.Oldest_Pending_Date ? `${tx(language, 'Oldest pending bill', 'পুরনো বকেয়া বিল')}: ${formatDateDisplay(r.Oldest_Pending_Date, '')}` : undefined}
                       >
-                        {dueMonths > 0
-                          ? `${dueMonths} ${tx(language, dueMonths === 1 ? 'month' : 'months', 'মাস')}`
-                          : pendingCount > 0
-                            ? tx(language, '< 1 month', '< ১ মাস')
-                            : '—'}
+                        {formatDueMonthsLabel(r.Due_Months, language)}
                       </td>
                     </tr>
                   );

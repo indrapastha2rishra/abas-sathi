@@ -837,15 +837,6 @@ function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows
     const s = String(v || "").trim().replace(/\s+/g, " ");
     return s || "General / Unspecified";
   }
-  const asOfDateKey = fundDateKey_(new Date());
-  function monthsBetween_(startKey, endKey) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(startKey) || !/^\d{4}-\d{2}-\d{2}$/.test(endKey)) return 0;
-    const sp = startKey.split("-").map(Number);
-    const ep = endKey.split("-").map(Number);
-    let m = (ep[0] - sp[0]) * 12 + (ep[1] - sp[1]);
-    if (ep[2] < sp[2]) m -= 1;
-    return Math.max(0, m);
-  }
   const ownershipByIdUpper = {};
   (ownershipRows || []).forEach(x => {
     const id = String(x.Ownership_ID || x.OwnershipID || "").trim();
@@ -965,13 +956,14 @@ function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows
       fundDateKey_(inv.Bill_Period_From) ||
       fundDateKey_(inv.Due_Date) ||
       fundDateKey_(inv.Created_At);
+    const billPeriodMonth = extractBillPeriodMonthKey_(inv.Bill_Period_From);
     const rateId = String(inv.RateID || inv.Rate_ID || "").trim();
     const rateObj = rateId ? (rateByIdUpper[rateId.toUpperCase()] || null) : null;
     const purpose = normPurpose_(inv.Purpose || (rateObj && rateObj.Purpose));
     grouped[key].Invoice_Count++;
     grouped[key].Total_Billed = fundMoney_(grouped[key].Total_Billed + net);
     grouped[key]._legacyPaid = fundMoney_(grouped[key]._legacyPaid + legacyPaid);
-    grouped[key]._invoices.push({ invId, invNum, net, refDate, purpose });
+    grouped[key]._invoices.push({ invId, invNum, net, refDate, billPeriodMonth, purpose });
   });
 
   // Check Paid from Bill Wise Details against mentioned Invoice (InvoiceID / Invoice_Number) and Owner wise
@@ -1072,8 +1064,6 @@ function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows
     });
     let remainingUnassigned = useBillWiseAllocations ? (unassignedAllocatedByOwnership[key] || 0) : g._legacyPaid;
     const remainingByInvKey = {};
-    let pendingInvoiceCount = 0;
-    let oldestPendingDate = "";
     const invoiceOutcomes = [];
 
     sortedInvs.forEach(invItem => {
@@ -1092,18 +1082,13 @@ function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows
         invDue = fundMoney_(invDue - appliedUnassigned);
         remainingUnassigned = fundMoney_(remainingUnassigned - appliedUnassigned);
       }
-      if (invDue > 0) {
-        pendingInvoiceCount++;
-        if (invItem.refDate && (!oldestPendingDate || invItem.refDate < oldestPendingDate)) {
-          oldestPendingDate = invItem.refDate;
-        }
-      }
       invoiceOutcomes.push({
         purpose: invItem.purpose,
         net: invItem.net,
         paid: Math.max(0, fundMoney_(invItem.net - invDue)),
         due: invDue,
-        refDate: invItem.refDate
+        refDate: invItem.refDate,
+        billPeriodMonth: invItem.billPeriodMonth
       });
     });
 
@@ -1120,6 +1105,10 @@ function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows
       });
     }
 
+    let pendingInvoiceCount = 0;
+    let oldestPendingDate = "";
+    const dueMonthKeys = {};
+
     const purposeBuckets = {};
     invoiceOutcomes.forEach(it => {
       const pKey = it.purpose.toLowerCase();
@@ -1131,7 +1120,8 @@ function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows
           totalBilled: 0,
           totalPaid: 0,
           outstanding: 0,
-          oldestPendingDate: ""
+          oldestPendingDate: "",
+          _dueMonthKeys: {}
         };
       }
       const pb = purposeBuckets[pKey];
@@ -1140,9 +1130,19 @@ function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows
       pb.totalPaid = fundMoney_(pb.totalPaid + it.paid);
       pb.outstanding = fundMoney_(pb.outstanding + it.due);
       if (it.due > 0) {
+        pendingInvoiceCount++;
+        if (it.refDate && (!oldestPendingDate || it.refDate < oldestPendingDate)) {
+          oldestPendingDate = it.refDate;
+        }
+        if (it.billPeriodMonth) {
+          dueMonthKeys[it.billPeriodMonth] = true;
+        }
         pb.pendingInvoiceCount++;
         if (it.refDate && (!pb.oldestPendingDate || it.refDate < pb.oldestPendingDate)) {
           pb.oldestPendingDate = it.refDate;
+        }
+        if (it.billPeriodMonth) {
+          pb._dueMonthKeys[it.billPeriodMonth] = true;
         }
       }
     });
@@ -1157,10 +1157,10 @@ function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows
         totalPaid: pb.totalPaid,
         outstanding: pb.outstanding,
         oldestPendingDate: pb.oldestPendingDate,
-        dueMonths: pb.oldestPendingDate ? monthsBetween_(pb.oldestPendingDate, asOfDateKey) : 0
+        dueMonths: Object.keys(pb._dueMonthKeys).length
       }));
 
-    const dueMonths = oldestPendingDate ? monthsBetween_(oldestPendingDate, asOfDateKey) : 0;
+    const dueMonths = Object.keys(dueMonthKeys).length;
 
     if (outstanding > 0) {
       purposeBreakdown.forEach(pb => {
@@ -1294,6 +1294,20 @@ function fundBalanceSheet_(ss) {
   return sh;
 }
 function clearFundBalanceCache_(societyCode){invalidateSocietyDataCaches_(societyCode);}
+const FUND_MONTH_NAME_MAP_ = {
+  jan: "01", january: "01",
+  feb: "02", february: "02",
+  mar: "03", march: "03",
+  apr: "04", april: "04",
+  may: "05",
+  jun: "06", june: "06",
+  jul: "07", july: "07",
+  aug: "08", august: "08",
+  sep: "09", sept: "09", september: "09",
+  oct: "10", october: "10",
+  nov: "11", november: "11",
+  dec: "12", december: "12"
+};
 function fundDateKey_(v){
   if(v instanceof Date){
     if(isNaN(v.getTime()))return "";
@@ -1308,6 +1322,11 @@ function fundDateKey_(v){
   if(/^\d{4}\/\d{2}\/\d{2}$/.test(s))return s.replace(/\//g,"-");
   const dmy=s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
   if(dmy)return dmy[3]+"-"+dmy[2].padStart(2,"0")+"-"+dmy[1].padStart(2,"0");
+  const dMonY=s.match(/^(\d{1,2})[\s\/\-]([A-Za-z]{3,9})[\s\/\-](\d{4})$/);
+  if(dMonY){
+    const mm=FUND_MONTH_NAME_MAP_[dMonY[2].toLowerCase()];
+    if(mm)return dMonY[3]+"-"+mm+"-"+dMonY[1].padStart(2,"0");
+  }
   if(s.indexOf("T")>0||/[Zz]|[+-]\d{2}:?\d{2}$/.test(s)){
     const d=new Date(s);
     if(!isNaN(d.getTime())){
@@ -1318,6 +1337,27 @@ function fundDateKey_(v){
     }
   }
   return s.slice(0,10);
+}
+function extractBillPeriodMonthKey_(billPeriodFrom){
+  if(billPeriodFrom===null||billPeriodFrom===undefined||billPeriodFrom==="")return "";
+  if(billPeriodFrom instanceof Date){
+    const k=fundDateKey_(billPeriodFrom);
+    return /^\d{4}-\d{2}-\d{2}/.test(k)?k.slice(0,7):"";
+  }
+  const s=String(billPeriodFrom).trim();
+  if(!s)return "";
+  const ym=s.match(/^(\d{4})[\/\-](\d{1,2})$/);
+  if(ym){
+    const mNum=Number(ym[2]);
+    if(mNum>=1&&mNum<=12)return ym[1]+"-"+String(mNum).padStart(2,"0");
+  }
+  const myName=s.match(/^([A-Za-z]{3,9})[\s\/\-](\d{4})$/);
+  if(myName){
+    const mm=FUND_MONTH_NAME_MAP_[myName[1].toLowerCase()];
+    if(mm)return myName[2]+"-"+mm;
+  }
+  const k=fundDateKey_(s);
+  return /^\d{4}-\d{2}-\d{2}/.test(k)?k.slice(0,7):"";
 }
 function fundTodayKey_(){try{return Utilities.formatDate(new Date(),Session.getScriptTimeZone()||"Asia/Kolkata","yyyy-MM-dd");}catch(e){return new Date().toISOString().slice(0,10);}}
 function fundMoney_(v){
@@ -1600,6 +1640,7 @@ function getReports_(session, body) {
         Block_Tower: p.Block_Tower || p["Block / Tower"] || "",
         Owner_Name: ownRec.Owner_Name || "",
         Invoice_Count: 0,
+        _dueMonthKeys: {},
         Total_Billed: 0,
         Total_Paid: 0,
         Outstanding: 0
@@ -1616,6 +1657,7 @@ function getReports_(session, body) {
           Block_Tower: "",
           Owner_Name: inv.Owner_Name || (ownerById[String(inv.OwnerID || "")] || {}).Owner_Name || "",
           Invoice_Count: 0,
+          _dueMonthKeys: {},
           Total_Billed: 0,
           Total_Paid: 0,
           Outstanding: 0
@@ -1625,11 +1667,25 @@ function getReports_(session, body) {
         grouped[k].Owner_Name = inv.Owner_Name || (ownerById[String(inv.OwnerID || "")] || {}).Owner_Name || "";
       }
       grouped[k].Invoice_Count++;
+      if (due > 0) {
+        const bm = extractBillPeriodMonthKey_(inv.Bill_Period_From);
+        if (bm) grouped[k]._dueMonthKeys[bm] = true;
+      }
       grouped[k].Total_Billed = fundMoney_(grouped[k].Total_Billed + net);
       grouped[k].Total_Paid = fundMoney_(grouped[k].Total_Paid + paid);
       grouped[k].Outstanding = fundMoney_(grouped[k].Outstanding + due);
     });
-    const data=Object.values(grouped).sort((a,b)=>(b.Outstanding-a.Outstanding)||String(a.Flat_No).localeCompare(String(b.Flat_No)));
+    const data=Object.values(grouped).map(g=>({
+      PropertyID: g.PropertyID,
+      Flat_No: g.Flat_No,
+      Block_Tower: g.Block_Tower,
+      Owner_Name: g.Owner_Name,
+      Invoice_Count: g.Invoice_Count,
+      Due_Months: Object.keys(g._dueMonthKeys).length,
+      Total_Billed: g.Total_Billed,
+      Total_Paid: g.Total_Paid,
+      Outstanding: g.Outstanding
+    })).sort((a,b)=>(b.Outstanding-a.Outstanding)||String(a.Flat_No).localeCompare(String(b.Flat_No)));
     const pendingCount = data.filter(x => x.Outstanding > 0).length;
     return json_({status:"success",reportType:type,data,summary:{propertyCount:data.length,pendingCount,totalOutstanding:fundMoney_(data.reduce((a,x)=>a+x.Outstanding,0))},generatedAt:new Date().toISOString(),auditStatus:"system-generated"});
   }
@@ -1706,9 +1762,11 @@ function getReports_(session, body) {
       const k = String(inv.OwnerID || inv.Owner_Name || inv.PropertyID || "UNMAPPED");
       const ownerRec = ownerById[String(inv.OwnerID || "")] || {};
       const propRec = propById[String(inv.PropertyID || "")] || {};
-      if (!grouped[k]) grouped[k] = { OwnerID: String(inv.OwnerID || "—"), Owner_Name: inv.Owner_Name || ownerRec.Owner_Name || "Registered Owner", _props: {}, Flat_Numbers: "", Property_Count: 0, Invoice_Count: 0, Total_Billed: 0, Total_Paid: 0, Outstanding: 0 };
+      if (!grouped[k]) grouped[k] = { OwnerID: String(inv.OwnerID || "—"), Owner_Name: inv.Owner_Name || ownerRec.Owner_Name || "Registered Owner", _props: {}, _dueMonthKeys: {}, Flat_Numbers: "", Property_Count: 0, Invoice_Count: 0, Total_Billed: 0, Total_Paid: 0, Outstanding: 0 };
       const pid = String(inv.PropertyID || "");
       if (pid) grouped[k]._props[pid] = String(inv.Flat_Number || inv.Flat_No || propRec.Flat_No || pid);
+      const bm = extractBillPeriodMonthKey_(inv.Bill_Period_From);
+      if (bm) grouped[k]._dueMonthKeys[bm] = true;
       grouped[k].Invoice_Count++;
       grouped[k].Total_Billed = fundMoney_(grouped[k].Total_Billed + net);
       grouped[k].Total_Paid = fundMoney_(grouped[k].Total_Paid + paid);
@@ -1716,7 +1774,7 @@ function getReports_(session, body) {
     });
     const data = Object.values(grouped).map(g => {
       const flats = Object.values(g._props);
-      return { OwnerID: g.OwnerID, Owner_Name: g.Owner_Name, Property_Count: flats.length, Flat_Numbers: flats.join(", "), Invoice_Count: g.Invoice_Count, Total_Billed: g.Total_Billed, Total_Paid: g.Total_Paid, Outstanding: g.Outstanding };
+      return { OwnerID: g.OwnerID, Owner_Name: g.Owner_Name, Property_Count: flats.length, Flat_Numbers: flats.join(", "), Invoice_Count: g.Invoice_Count, Due_Months: Object.keys(g._dueMonthKeys).length, Total_Billed: g.Total_Billed, Total_Paid: g.Total_Paid, Outstanding: g.Outstanding };
     }).sort((a,b) => b.Outstanding - a.Outstanding);
     return json_({status:"success",reportType:type,data,summary:{ownerCount:data.length,totalOutstanding:fundMoney_(data.reduce((a,x)=>a+x.Outstanding,0))},generatedAt:new Date().toISOString(),auditStatus:"system-generated"});
   }

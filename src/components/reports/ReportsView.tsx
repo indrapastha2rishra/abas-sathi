@@ -28,6 +28,7 @@ import {
   computeOwnerOutstandingRows,
   computeOwnershipOutstandingClient,
   computePropertyOutstandingRows,
+  formatDueMonthsLabel,
   getFloorMeta,
   groupOwnershipOutstandingByFloor,
   groupOwnershipOutstandingByPurpose,
@@ -45,6 +46,14 @@ import {
   computeFinancialYearSummary,
   computeMonthlyReceiptPaymentSummary,
 } from '../../utils/dashboardHelpers';
+import {
+  buildFinancialYearMonthOptions,
+  buildFinancialYearOptions,
+  resolveActiveFinancialYearOption,
+  resolveDefaultFinancialYearId,
+  resolveDefaultMonth,
+  resolveYearMonthForFyChange,
+} from '../../utils/registerPeriodFilter';
 import { roundMoney } from '../../utils/invoiceOutstanding';
 import {
   BarChart3,
@@ -75,6 +84,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
     bankAccounts,
     accountHeads,
     financialYears,
+    activeFinancialYear,
     rates,
     societySettings,
     getReport,
@@ -87,11 +97,19 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
   } = useApp();
 
   const [activeReport, setActiveReport] = useState<ReportKey>(() => resolveReportKey(initialReport));
+  const [selectedFyId, setSelectedFyId] = useState<string>(
+    () =>
+      resolveActiveFinancialYearOption(financialYears, undefined, activeFinancialYear).fyId ||
+      resolveDefaultFinancialYearId(buildFinancialYearOptions(financialYears))
+  );
   const [selectedMonth, setSelectedMonth] = useState(() => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    const initialFy = resolveActiveFinancialYearOption(financialYears, undefined, activeFinancialYear);
+    return resolveYearMonthForFyChange({
+      nextFyStartDate: initialFy.startDate,
+      nextFyEndDate: initialFy.endDate,
+      preferredMonth: resolveDefaultMonth(),
+    });
   });
-  const [selectedFyId, setSelectedFyId] = useState<string>('');
   const [propertyFilter, setPropertyFilter] = useState<'all' | 'pending' | 'clear'>('all');
   const [propertySearch, setPropertySearch] = useState('');
   const [ownershipViewMode, setOwnershipViewMode] = useState<'by_floor' | 'flat_list'>('by_floor');
@@ -147,20 +165,86 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
     [financialYears]
   );
 
+  const fyOptions = useMemo(() => buildFinancialYearOptions(financialYears), [financialYears]);
+
+  const defaultFyId = useMemo(() => {
+    const activeOpt = resolveActiveFinancialYearOption(financialYears, undefined, activeFinancialYear);
+    if (activeOpt?.fyId && fyOptions.some((opt) => opt.fyId === activeOpt.fyId)) {
+      return activeOpt.fyId;
+    }
+    return resolveDefaultFinancialYearId(fyOptions);
+  }, [financialYears, activeFinancialYear, fyOptions]);
+
+  useEffect(() => {
+    if (fyOptions.length > 0 && !fyOptions.some((opt) => opt.fyId === selectedFyId)) {
+      setSelectedFyId(defaultFyId);
+    }
+  }, [fyOptions, selectedFyId, defaultFyId]);
+
+  const activeFyOption = useMemo(
+    () =>
+      fyOptions.find((opt) => opt.fyId === selectedFyId) ||
+      fyOptions.find((opt) => opt.fyId === defaultFyId) ||
+      fyOptions[0],
+    [fyOptions, selectedFyId, defaultFyId]
+  );
+
+  const fyMonthOptions = useMemo(
+    () => buildFinancialYearMonthOptions(activeFyOption?.startDate || '', activeFyOption?.endDate || ''),
+    [activeFyOption?.startDate, activeFyOption?.endDate]
+  );
+
+  useEffect(() => {
+    if (fyMonthOptions.length === 0) return;
+    if (fyMonthOptions.some((m) => m.yearMonth === selectedMonth)) return;
+    const preferredMonth = Number(selectedMonth.slice(5, 7)) || resolveDefaultMonth();
+    setSelectedMonth(
+      resolveYearMonthForFyChange({
+        nextFyStartDate: activeFyOption?.startDate || '',
+        nextFyEndDate: activeFyOption?.endDate || '',
+        preferredMonth,
+      })
+    );
+  }, [fyMonthOptions, selectedMonth, activeFyOption?.startDate, activeFyOption?.endDate]);
+
+  const handleFyChange = (nextFyId: string) => {
+    setSelectedFyId(nextFyId);
+    const targetFy = fyOptions.find((opt) => opt.fyId === nextFyId);
+    if (targetFy) {
+      const currentMonthNum = Number(selectedMonth.slice(5, 7)) || resolveDefaultMonth();
+      setSelectedMonth(
+        resolveYearMonthForFyChange({
+          nextFyStartDate: targetFy.startDate,
+          nextFyEndDate: targetFy.endDate,
+          preferredMonth: currentMonthNum,
+        })
+      );
+    }
+  };
+
   const activeFYRange = useMemo(() => {
-    if (selectedFyId) {
-      const matched = financialYears.find((fy) => String(fy.FY_ID) === String(selectedFyId));
-      if (matched) {
-        return {
-          fyId: matched.FY_ID,
-          fyName: matched.FY_Name,
-          startDate: toReportDateKey(matched.Start_Date),
-          endDate: toReportDateKey(matched.End_Date),
-        };
-      }
+    if (activeFyOption && activeFyOption.startDate && activeFyOption.endDate) {
+      const matched = financialYears.find((fy) => String(fy.FY_ID) === String(activeFyOption.fyId));
+      return {
+        fyId: activeFyOption.fyId,
+        fyName: matched?.FY_Name || `FY ${activeFyOption.label}`,
+        startDate: activeFyOption.startDate,
+        endDate: activeFyOption.endDate,
+      };
     }
     return resolveFYRangeForMonth(selectedMonth, financialYears);
-  }, [selectedFyId, selectedMonth, financialYears]);
+  }, [activeFyOption, financialYears, selectedMonth]);
+
+  const activeMonthOption = useMemo(
+    () => fyMonthOptions.find((m) => m.yearMonth === selectedMonth) || fyMonthOptions[0],
+    [fyMonthOptions, selectedMonth]
+  );
+
+  const [selYear, selMonth] = selectedMonth.split('-').map(Number);
+  const selLastDay = new Date(selYear || new Date().getFullYear(), selMonth || new Date().getMonth() + 1, 0).getDate();
+  const monthStartKey = activeMonthOption?.fromDate || `${selectedMonth}-01`;
+  const monthEndKey = activeMonthOption?.toDate || `${selectedMonth}-${String(selLastDay).padStart(2, '0')}`;
+  const monthPeriodLabel = `${formatDateDisplay(monthStartKey)} to ${formatDateDisplay(monthEndKey)}`;
 
   // Fetch live server report when switching report type, month, or FY
   useEffect(() => {
@@ -187,16 +271,12 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
           type = 'ownershipOutstanding';
         } else if (activeReport === 'expense_summary') {
           type = 'expenseSummary';
-          const [y, m] = selectedMonth.split('-').map(Number);
-          const last = new Date(y, m, 0).getDate();
-          filters = { fromDate: `${selectedMonth}-01`, toDate: `${selectedMonth}-${String(last).padStart(2, '0')}` };
+          filters = { fromDate: monthStartKey, toDate: monthEndKey };
         } else if (activeReport === 'fy') {
           type = 'financialYear';
           filters = { fromDate: activeFYRange.startDate, toDate: activeFYRange.endDate };
         } else {
-          const [y, m] = selectedMonth.split('-').map(Number);
-          const last = new Date(y, m, 0).getDate();
-          filters = { fromDate: `${selectedMonth}-01`, toDate: `${selectedMonth}-${String(last).padStart(2, '0')}` };
+          filters = { fromDate: monthStartKey, toDate: monthEndKey };
         }
         const result: any = await getReport(type, filters);
         if (!cancelled) setServerReport(result);
@@ -210,7 +290,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
     return () => {
       cancelled = true;
     };
-  }, [activeReport, selectedMonth, activeFYRange.startDate, activeFYRange.endDate, reloadNonce]);
+  }, [activeReport, monthStartKey, monthEndKey, activeFYRange.startDate, activeFYRange.endDate, reloadNonce]);
 
   const handleSelectReport = (key: ReportKey) => {
     setActiveReport(key);
@@ -221,11 +301,6 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
   };
 
   // Monthly Receipt & Payment (timezone-safe date matching + Fund Balance Register opening)
-  const monthStartKey = `${selectedMonth}-01`;
-  const [selYear, selMonth] = selectedMonth.split('-').map(Number);
-  const selLastDay = new Date(selYear || new Date().getFullYear(), selMonth || new Date().getMonth() + 1, 0).getDate();
-  const monthEndKey = `${selectedMonth}-${String(selLastDay).padStart(2, '0')}`;
-  const monthPeriodLabel = `${formatDateDisplay(monthStartKey)} to ${formatDateDisplay(monthEndKey)}`;
 
   const fyOpeningFallback = useMemo(() => {
     if (typeof fundBalanceSummary?.openingFundBalance === 'number') {
@@ -246,20 +321,28 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
     [selectedMonth, activeFYRange.startDate, fyOpeningFallback, receipts, expenses]
   );
 
+  const isMatchingPeriodServerReport = useMemo(() => {
+    if (!serverReport?.period) return false;
+    return (
+      toReportDateKey(serverReport.period.from) === monthStartKey &&
+      toReportDateKey(serverReport.period.to) === monthEndKey
+    );
+  }, [serverReport, monthStartKey, monthEndKey]);
+
   // Use server receipt/expense rows as backup if client state hasn't hydrated yet
   const effectiveMonthReceipts = useMemo(() => {
     if (monthlyClientSummary.monthReceipts.length > 0 || receipts.length > 0) {
       return monthlyClientSummary.monthReceipts;
     }
-    return Array.isArray(serverReport?.data?.receipts) ? serverReport.data.receipts : [];
-  }, [monthlyClientSummary.monthReceipts, receipts.length, serverReport]);
+    return isMatchingPeriodServerReport && Array.isArray(serverReport?.data?.receipts) ? serverReport.data.receipts : [];
+  }, [monthlyClientSummary.monthReceipts, receipts.length, isMatchingPeriodServerReport, serverReport]);
 
   const effectiveMonthExpenses = useMemo(() => {
     if (monthlyClientSummary.monthExpenses.length > 0 || expenses.length > 0) {
       return monthlyClientSummary.monthExpenses;
     }
-    return Array.isArray(serverReport?.data?.expenses) ? serverReport.data.expenses : [];
-  }, [monthlyClientSummary.monthExpenses, expenses.length, serverReport]);
+    return isMatchingPeriodServerReport && Array.isArray(serverReport?.data?.expenses) ? serverReport.data.expenses : [];
+  }, [monthlyClientSummary.monthExpenses, expenses.length, isMatchingPeriodServerReport, serverReport]);
 
   const monthlyReceiptRows = useMemo(
     () =>
@@ -282,8 +365,10 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
         ? monthlyClientSummary.totalMonthInflow
         : effectiveMonthReceipts.length > 0
           ? roundMoney(effectiveMonthReceipts.reduce((sum: number, r: any) => sum + Math.max(0, toReportAmount(r.Received_Amount)), 0))
-          : roundMoney(toReportAmount(serverReport?.data?.totalReceipts)),
-    [receipts.length, monthlyClientSummary.totalMonthInflow, effectiveMonthReceipts, serverReport]
+          : isMatchingPeriodServerReport
+            ? roundMoney(toReportAmount(serverReport?.data?.totalReceipts))
+            : 0,
+    [receipts.length, monthlyClientSummary.totalMonthInflow, effectiveMonthReceipts, isMatchingPeriodServerReport, serverReport]
   );
 
   const totalMonthOutflow = useMemo(
@@ -292,41 +377,29 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
         ? monthlyClientSummary.totalMonthOutflow
         : effectiveMonthExpenses.length > 0
           ? roundMoney(effectiveMonthExpenses.reduce((sum: number, e: any) => sum + Math.max(0, toReportAmount(e.Payment_Amount)), 0))
-          : roundMoney(toReportAmount(serverReport?.data?.totalPayments)),
-    [expenses.length, monthlyClientSummary.totalMonthOutflow, effectiveMonthExpenses, serverReport]
+          : isMatchingPeriodServerReport
+            ? roundMoney(toReportAmount(serverReport?.data?.totalPayments))
+            : 0,
+    [expenses.length, monthlyClientSummary.totalMonthOutflow, effectiveMonthExpenses, isMatchingPeriodServerReport, serverReport]
   );
 
   const computedOpeningAtMonthStart = useMemo(() => {
-    if (activeReport === 'monthly' && typeof serverReport?.data?.openingBalance === 'number') {
+    if (
+      activeReport === 'monthly' &&
+      isMatchingPeriodServerReport &&
+      typeof serverReport?.data?.openingBalance === 'number'
+    ) {
       return roundMoney(toReportAmount(serverReport.data.openingBalance));
     }
     return monthlyClientSummary.openingAtMonthStart;
-  }, [activeReport, serverReport, monthlyClientSummary.openingAtMonthStart]);
+  }, [activeReport, isMatchingPeriodServerReport, serverReport, monthlyClientSummary.openingAtMonthStart]);
 
   const openingBankSource =
-    (activeReport === 'monthly' && serverReport?.data?.openingSource) ||
+    (activeReport === 'monthly' && isMatchingPeriodServerReport && serverReport?.data?.openingSource) ||
     fundBalanceSummary?.sourceStatus ||
     'Fund Balance Register';
 
   const closingBank = roundMoney(computedOpeningAtMonthStart + totalMonthInflow - totalMonthOutflow);
-
-  const monthOptions = useMemo(() => {
-    const months = new Set<string>([selectedMonth]);
-    const now = new Date();
-    for (let i = 0; i < 6; i++) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      months.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
-    }
-    receipts.forEach((r) => {
-      const ym = toReportDateKey(r.Date_Of_Received).slice(0, 7);
-      if (/^\d{4}-\d{2}$/.test(ym)) months.add(ym);
-    });
-    expenses.forEach((e) => {
-      const ym = toReportDateKey(e.Payment_Date).slice(0, 7);
-      if (/^\d{4}-\d{2}$/.test(ym)) months.add(ym);
-    });
-    return Array.from(months).sort((a, b) => b.localeCompare(a));
-  }, [selectedMonth, receipts, expenses]);
 
   // Property-wise Outstanding (Client + Server merge)
   const clientPropertyDues = useMemo(
@@ -353,6 +426,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
           tower: String(r.Block_Tower || ''),
           ownerName: String(r.Owner_Name || 'Registered Owner'),
           invoiceCount: Number(r.Invoice_Count || 0),
+          dueMonths: Number(r.Due_Months ?? r.dueMonths ?? 0),
           totalBilled: toReportAmount(r.Total_Billed),
           totalPaid: toReportAmount(r.Total_Paid),
           totalDue: due,
@@ -585,11 +659,16 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
   }, [effectiveMonthExpenses]);
 
   const expenseCategoriesData = useMemo(() => {
-    if (activeReport === 'expense_summary' && Array.isArray(serverReport?.data) && serverReport.data.length > 0) {
+    if (
+      activeReport === 'expense_summary' &&
+      isMatchingPeriodServerReport &&
+      Array.isArray(serverReport?.data) &&
+      serverReport.data.length > 0
+    ) {
       return serverReport.data;
     }
     return clientExpenseCategories;
-  }, [activeReport, serverReport, clientExpenseCategories]);
+  }, [activeReport, isMatchingPeriodServerReport, serverReport, clientExpenseCategories]);
 
   // Financial Year summary (shared Admin calculation + server FY opening balance when viewing historical FYs)
   const fyOpeningEffective = useMemo(() => {
@@ -827,14 +906,27 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
 
             <div className="flex flex-wrap items-center gap-2 no-print">
               <select
+                aria-label={tx(language, 'Financial Year', 'অর্থবছর (FY)')}
+                value={activeFyOption?.fyId || ''}
+                onChange={(e) => handleFyChange(e.target.value)}
+                className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-bold text-[#29352D] cursor-pointer"
+              >
+                {fyOptions.map((fy) => (
+                  <option key={fy.fyId} value={fy.fyId}>
+                    {tx(language, `FY ${fy.label}`, `অর্থবছর ${fy.label}`)}{fy.isCurrent ? tx(language, ' (Current)', ' (চলতি)') : ''}
+                  </option>
+                ))}
+              </select>
+
+              <select
                 aria-label={tx(language, 'Report Month', 'রিপোর্টের মাস')}
                 value={selectedMonth}
                 onChange={(e) => setSelectedMonth(e.target.value)}
-                className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-bold text-[#29352D]"
+                className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-bold text-[#29352D] cursor-pointer"
               >
-                {monthOptions.map((ym) => (
-                  <option key={ym} value={ym}>
-                    {formatMonthYearDisplay(ym)}
+                {fyMonthOptions.map((m) => (
+                  <option key={m.yearMonth} value={m.yearMonth}>
+                    {language === 'bn' ? m.bnLabel : m.label}
                   </option>
                 ))}
               </select>
@@ -1043,7 +1135,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
               {sortedFYs.length > 0 && (
                 <select
                   value={selectedFyId || activeFYRange.fyId}
-                  onChange={(e) => setSelectedFyId(e.target.value)}
+                  onChange={(e) => handleFyChange(e.target.value)}
                   className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-bold text-[#29352D]"
                 >
                   {sortedFYs.map((fy) => (
@@ -1152,13 +1244,14 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
               <button
                 onClick={() => {
                   const rows = [
-                    ['PropertyID', 'Flat_No', 'Block_Tower', 'Owner_Name', 'Invoices', 'Total_Billed', 'Total_Paid', 'Outstanding_Due', 'Status'],
+                    ['PropertyID', 'Flat_No', 'Block_Tower', 'Owner_Name', 'Invoices', 'Due_Month', 'Total_Billed', 'Total_Paid', 'Outstanding_Due', 'Status'],
                     ...filteredPropertyDues.map((p) => [
                       p.propertyId,
                       p.flatNo,
                       p.tower,
                       p.ownerName,
                       String(p.invoiceCount),
+                      formatDueMonthsLabel(p.dueMonths, 'en'),
                       p.totalBilled.toFixed(2),
                       p.totalPaid.toFixed(2),
                       p.totalDue.toFixed(2),
@@ -1182,6 +1275,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                   <th className="px-4 py-3 font-semibold">{tx(language, 'Block / Tower', 'ব্লক / টাওয়ার')}</th>
                   <th className="px-4 py-3 font-semibold">{tx(language, 'Owner Name', 'মালিকের নাম')}</th>
                   <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Invoices', 'বিল সংখ্যা')}</th>
+                  <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Due Month', 'বকেয়া মাস')}</th>
                   <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Billed (₹)', 'মোট বিল (₹)')}</th>
                   <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Paid (₹)', 'পরিশোধিত (₹)')}</th>
                   <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Outstanding (₹)', 'বকেয়া (₹)')}</th>
@@ -1195,6 +1289,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                     <td className="px-4 py-3 font-medium text-[#536B4D]">{item.tower || '—'}</td>
                     <td className="px-4 py-3 font-medium">{item.ownerName}</td>
                     <td className="px-4 py-3 text-right">{item.invoiceCount}</td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap font-medium text-gray-700">{formatDueMonthsLabel(item.dueMonths, language)}</td>
                     <td className="px-4 py-3 text-right">{formatINR(item.totalBilled)}</td>
                     <td className="px-4 py-3 text-right text-emerald-700">{formatINR(item.totalPaid)}</td>
                     <td className="px-4 py-3 text-right font-bold">
@@ -1217,7 +1312,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                 ))}
                 {filteredPropertyDues.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="px-4 py-8 text-center text-gray-500">
+                    <td colSpan={9} className="px-4 py-8 text-center text-gray-500">
                       {serverReportLoading
                         ? tx(language, 'Loading property outstanding records…', 'ফ্ল্যাটভিত্তিক বকেয়া রেকর্ড লোড হচ্ছে…')
                         : tx(language, 'No matching property records found.', 'কোনো মিল থাকা ফ্ল্যাট রেকর্ড পাওয়া যায়নি।')}
@@ -1245,15 +1340,29 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                 </strong>
               </p>
             </div>
-            <div className="flex items-center gap-2 no-print">
+            <div className="flex flex-wrap items-center gap-2 no-print">
               <select
+                aria-label={tx(language, 'Financial Year', 'অর্থবছর (FY)')}
+                value={activeFyOption?.fyId || ''}
+                onChange={(e) => handleFyChange(e.target.value)}
+                className="rounded-xl border border-[#E8E1D4] bg-white px-3 py-1.5 text-xs font-bold text-[#29352D] cursor-pointer"
+              >
+                {fyOptions.map((fy) => (
+                  <option key={fy.fyId} value={fy.fyId}>
+                    {tx(language, `FY ${fy.label}`, `অর্থবছর ${fy.label}`)}{fy.isCurrent ? tx(language, ' (Current)', ' (চলতি)') : ''}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label={tx(language, 'Report Month', 'রিপোর্টের মাস')}
                 value={selectedMonth}
                 onChange={(e) => setSelectedMonth(e.target.value)}
-                className="rounded-xl border border-[#E8E1D4] bg-white px-3 py-1.5 text-xs font-bold text-[#29352D]"
+                className="rounded-xl border border-[#E8E1D4] bg-white px-3 py-1.5 text-xs font-bold text-[#29352D] cursor-pointer"
               >
-                {monthOptions.map((ym) => (
-                  <option key={ym} value={ym}>
-                    {formatMonthYearDisplay(ym)}
+                {fyMonthOptions.map((m) => (
+                  <option key={m.yearMonth} value={m.yearMonth}>
+                    {language === 'bn' ? m.bnLabel : m.label}
                   </option>
                 ))}
               </select>
@@ -1324,12 +1433,13 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
             <button
               onClick={() => {
                 const rows = [
-                  ['OwnerID', 'Owner_Name', 'Flats', 'Invoices', 'Total_Billed', 'Total_Paid', 'Outstanding'],
+                  ['OwnerID', 'Owner_Name', 'Flats', 'Invoices', 'Due_Month', 'Total_Billed', 'Total_Paid', 'Outstanding'],
                   ...ownerDues.map((r: any) => [
                     String(r.OwnerID || ''),
                     String(r.Owner_Name || ''),
                     String(r.Flat_Numbers || ''),
                     String(r.Invoice_Count || 0),
+                    formatDueMonthsLabel(r.Due_Months, 'en'),
                     toReportAmount(r.Total_Billed).toFixed(2),
                     toReportAmount(r.Total_Paid).toFixed(2),
                     toReportAmount(r.Outstanding).toFixed(2),
@@ -1350,6 +1460,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                   <th className="px-4 py-3 font-semibold">{tx(language, 'Owner Name', 'মালিকের নাম')}</th>
                   <th className="px-4 py-3 font-semibold">{tx(language, 'Flats', 'ফ্ল্যাটসমূহ')}</th>
                   <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Invoices', 'বিল সংখ্যা')}</th>
+                  <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Due Month', 'বকেয়া মাস')}</th>
                   <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Billed (₹)', 'মোট বিল (₹)')}</th>
                   <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Paid (₹)', 'পরিশোধিত (₹)')}</th>
                   <th className="px-4 py-3 font-semibold text-right">{tx(language, 'Outstanding (₹)', 'বকেয়া (₹)')}</th>
@@ -1362,6 +1473,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                     <td className="px-4 py-3 font-bold text-[#29352D]">{r.Owner_Name || 'Registered Owner'}</td>
                     <td className="px-4 py-3">{r.Flat_Numbers || `${r.Property_Count || 0} unit(s)`}</td>
                     <td className="px-4 py-3 text-right">{r.Invoice_Count || 0}</td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap font-medium text-gray-700">{formatDueMonthsLabel(r.Due_Months, language)}</td>
                     <td className="px-4 py-3 text-right">{formatINR(r.Total_Billed)}</td>
                     <td className="px-4 py-3 text-right text-emerald-700">{formatINR(r.Total_Paid)}</td>
                     <td className="px-4 py-3 text-right font-bold text-red-700">{formatINR(r.Outstanding)}</td>
@@ -1369,7 +1481,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                 ))}
                 {ownerDues.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="px-4 py-8 text-center text-gray-500">
+                    <td colSpan={8} className="px-4 py-8 text-center text-gray-500">
                       {serverReportLoading
                         ? tx(language, 'Loading owner-wise outstanding ledger…', 'মালিকভিত্তিক বকেয়া খতিয়ান লোড হচ্ছে…')
                         : tx(language, 'No owner-wise outstanding dues found.', 'মালিকভিত্তিক কোনো বকেয়া পাওয়া যায়নি।')}
@@ -1467,7 +1579,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
               <button
                 onClick={() => {
                   const rows = [
-                    ['Purpose', 'Floor_No', 'Ownership_ID', 'Flat_No', 'Owner_Name', 'Start_Date', 'End_Date', 'Status', 'Invoices', 'Billed', 'Allocated_Paid', 'Outstanding', 'Link_Status'],
+                    ['Purpose', 'Floor_No', 'Ownership_ID', 'Flat_No', 'Owner_Name', 'Start_Date', 'End_Date', 'Status', 'Invoices', 'Due_Month', 'Billed', 'Allocated_Paid', 'Outstanding', 'Link_Status'],
                     ...filteredOwnershipRows.map((r: any) => [
                       normalizePurposeLabel(r.Purpose),
                       getFloorMeta(r.Floor_No).floorLabel,
@@ -1478,6 +1590,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                       formatDateDisplay(r.Ownership_End_Date, 'Current'),
                       String(r.Ownership_Status || ''),
                       String(r.Invoice_Count || 0),
+                      formatDueMonthsLabel(r.Due_Months, 'en'),
                       toReportAmount(r.Total_Billed).toFixed(2),
                       toReportAmount(r.Total_Paid).toFixed(2),
                       toReportAmount(r.Outstanding).toFixed(2),
@@ -1678,6 +1791,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                                 <th className="p-3 font-bold">{tx(language, 'Ownership Period', 'মালিকানা সময়কাল')}</th>
                                 <th className="p-3 font-bold">{tx(language, 'Status', 'অবস্থা')}</th>
                                 <th className="p-3 font-bold text-right">{tx(language, 'Invoices', 'বিল সংখ্যা')}</th>
+                                <th className="p-3 font-bold text-right">{tx(language, 'Due Month', 'বকেয়া মাস')}</th>
                                 <th className="p-3 font-bold text-right">{tx(language, 'Billed', 'বিল')}</th>
                                 <th className="p-3 font-bold text-right">{tx(language, 'Paid (Allocated)', 'পরিশোধিত (সমন্বিত)')}</th>
                                 <th className="p-3 font-bold text-right text-red-700">{tx(language, 'Outstanding', 'বকেয়া')}</th>
@@ -1697,6 +1811,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                                   </td>
                                   <td className="p-3">{translateStatus(r.Ownership_Status, language)}</td>
                                   <td className="p-3 text-right">{r.Invoice_Count}</td>
+                                  <td className="p-3 text-right whitespace-nowrap font-medium text-gray-700">{formatDueMonthsLabel(r.Due_Months, language)}</td>
                                   <td className="p-3 text-right">{formatINR(r.Total_Billed)}</td>
                                   <td className="p-3 text-right text-emerald-700">{formatINR(r.Total_Paid)}</td>
                                   <td className="p-3 text-right font-semibold text-red-700">{formatINR(r.Outstanding)}</td>
@@ -1716,6 +1831,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                               <tr>
                                 <td colSpan={5} className="p-3">{grp.floorLabel} {tx(language, 'Subtotal', 'উপমোট')}</td>
                                 <td className="p-3 text-right">{grp.invoiceCount}</td>
+                                <td className="p-3"></td>
                                 <td className="p-3 text-right">{formatINR(grp.totalBilled)}</td>
                                 <td className="p-3 text-right text-emerald-700">{formatINR(grp.totalPaid)}</td>
                                 <td className="p-3 text-right text-red-700">{formatINR(grp.totalOutstanding)}</td>
@@ -1753,6 +1869,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                     <th className="p-3">{tx(language, 'Ownership Period', 'মালিকানা সময়কাল')}</th>
                     <th className="p-3">{tx(language, 'Status', 'অবস্থা')}</th>
                     <th className="p-3 text-right">{tx(language, 'Invoices', 'বিল সংখ্যা')}</th>
+                    <th className="p-3 text-right">{tx(language, 'Due Month', 'বকেয়া মাস')}</th>
                     <th className="p-3 text-right">{tx(language, 'Billed', 'বিল')}</th>
                     <th className="p-3 text-right">{tx(language, 'Paid (Allocated)', 'পরিশোধিত (সমন্বিত)')}</th>
                     <th className="p-3 text-right">{tx(language, 'Outstanding', 'বকেয়া')}</th>
@@ -1774,6 +1891,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                       </td>
                       <td className="p-3">{translateStatus(r.Ownership_Status, language)}</td>
                       <td className="p-3 text-right">{r.Invoice_Count}</td>
+                      <td className="p-3 text-right whitespace-nowrap font-medium text-gray-700">{formatDueMonthsLabel(r.Due_Months, language)}</td>
                       <td className="p-3 text-right">{formatINR(r.Total_Billed)}</td>
                       <td className="p-3 text-right text-emerald-700">{formatINR(r.Total_Paid)}</td>
                       <td className="p-3 text-right font-semibold text-red-700">{formatINR(r.Outstanding)}</td>
@@ -1790,7 +1908,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                   ))}
                   {filteredOwnershipRows.length === 0 && (
                     <tr>
-                      <td colSpan={12} className="p-6 text-center text-gray-500">
+                      <td colSpan={13} className="p-6 text-center text-gray-500">
                         {serverReportLoading
                           ? tx(language, 'Loading ownership-wise outstanding report…', 'মালিকানাভিত্তিক বকেয়া রিপোর্ট লোড হচ্ছে…')
                           : tx(language, 'No outstanding ownership dues found.', 'কোনো মালিকানাভিত্তিক বকেয়া পাওয়া যায়নি।')}

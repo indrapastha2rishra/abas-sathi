@@ -141,3 +141,109 @@ test('ownership outstanding segregates dues by Purpose and reconciles with overa
   );
 });
 
+test('apps script buildOwnershipOutstandingRows_ calculates Due_Months strictly from distinct Bill_Period_From months across all 7 scenarios', () => {
+  // Scenario 1: Four outstanding invoices Aug-Nov 2026 (DD-MMM-YYYY) with Billing_Date in Dec 2026 = 4 Months
+  const s1 = build(
+    [
+      { InvoiceID: 'I1', Ownership_ID: 'OWN-001', PropertyID: 'P1', OwnerID: 'O1', Billing_Date: '2026-12-01', Bill_Period_From: '01-Aug-2026', Net_Charge_Amount: 500, Invoice_Status: 'Issued' },
+      { InvoiceID: 'I2', Ownership_ID: 'OWN-001', PropertyID: 'P1', OwnerID: 'O1', Billing_Date: '2026-12-01', Bill_Period_From: '01-Sep-2026', Net_Charge_Amount: 500, Invoice_Status: 'Issued' },
+      { InvoiceID: 'I3', Ownership_ID: 'OWN-001', PropertyID: 'P1', OwnerID: 'O1', Billing_Date: '2026-12-01', Bill_Period_From: '01-Oct-2026', Net_Charge_Amount: 500, Invoice_Status: 'Issued' },
+      { InvoiceID: 'I4', Ownership_ID: 'OWN-001', PropertyID: 'P1', OwnerID: 'O1', Billing_Date: '2026-12-01', Bill_Period_From: '01-Nov-2026', Net_Charge_Amount: 500, Invoice_Status: 'Issued' },
+    ],
+    [{ Ownership_ID: 'OWN-001', PropertyID: 'P1', OwnerID: 'O1', Ownership_Status: 'Current' }],
+    [{ PropertyID: 'P1', Flat_No: '101', Floor_No: 1 }],
+    [{ OwnerID: 'O1', Owner_Name: 'Owner 1' }],
+    [],
+    []
+  );
+  assert.equal(s1.data[0].Due_Months, 4);
+
+  // Scenario 2: Two outstanding invoices in Aug 2026 = 1 Month
+  const s2 = build(
+    [
+      { InvoiceID: 'I1', Ownership_ID: 'OWN-002', PropertyID: 'P1', OwnerID: 'O2', Purpose: 'Monthly Maintenance', Bill_Period_From: '2026-08-01', Net_Charge_Amount: 500, Invoice_Status: 'Issued' },
+      { InvoiceID: 'I2', Ownership_ID: 'OWN-002', PropertyID: 'P1', OwnerID: 'O2', Purpose: 'Sinking Fund', Bill_Period_From: '2026-08-20', Net_Charge_Amount: 500, Invoice_Status: 'Issued' },
+    ],
+    [{ Ownership_ID: 'OWN-002', PropertyID: 'P1', OwnerID: 'O2', Ownership_Status: 'Current' }],
+    [{ PropertyID: 'P1', Flat_No: '101', Floor_No: 1 }],
+    [],
+    [],
+    []
+  );
+  assert.equal(s2.data[0].Due_Months, 1);
+
+  // Scenario 3: Aug + Sep outstanding, Oct fully paid = 2 Months
+  const s3 = build(
+    [
+      { InvoiceID: 'I1', Ownership_ID: 'OWN-003', PropertyID: 'P1', OwnerID: 'O3', Bill_Period_From: '2026-08-01', Net_Charge_Amount: 500, Invoice_Status: 'Issued' },
+      { InvoiceID: 'I2', Ownership_ID: 'OWN-003', PropertyID: 'P1', OwnerID: 'O3', Bill_Period_From: '2026-09-01', Net_Charge_Amount: 500, Invoice_Status: 'Issued' },
+      { InvoiceID: 'I3', Ownership_ID: 'OWN-003', PropertyID: 'P1', OwnerID: 'O3', Bill_Period_From: '2026-10-01', Net_Charge_Amount: 500, Invoice_Status: 'Issued' },
+    ],
+    [{ Ownership_ID: 'OWN-003', PropertyID: 'P1', OwnerID: 'O3', Ownership_Status: 'Current' }],
+    [{ PropertyID: 'P1', Flat_No: '101', Floor_No: 1 }],
+    [],
+    [{ Transaction_ID: 'TXN-1', Receipt_Status: 'Confirmed' }],
+    [{ Allocation_ID: 'A1', Transaction_ID: 'TXN-1', InvoiceID: 'I3', Ownership_ID: 'OWN-003', OwnerID: 'O3', Allocated_Amount: 500 }]
+  );
+  assert.equal(s3.data[0].Due_Months, 2);
+
+  // Scenario 4: Aug partially paid + Sep unpaid = 2 Months
+  const s4 = build(
+    [
+      { InvoiceID: 'I1', Ownership_ID: 'OWN-004', PropertyID: 'P1', OwnerID: 'O4', Bill_Period_From: '2026-08-01', Net_Charge_Amount: 500, Invoice_Status: 'Issued' },
+      { InvoiceID: 'I2', Ownership_ID: 'OWN-004', PropertyID: 'P1', OwnerID: 'O4', Bill_Period_From: '2026-09-01', Net_Charge_Amount: 500, Invoice_Status: 'Issued' },
+    ],
+    [{ Ownership_ID: 'OWN-004', PropertyID: 'P1', OwnerID: 'O4', Ownership_Status: 'Current' }],
+    [{ PropertyID: 'P1', Flat_No: '101', Floor_No: 1 }],
+    [],
+    [{ Transaction_ID: 'TXN-2', Receipt_Status: 'Confirmed' }],
+    [{ Allocation_ID: 'A2', Transaction_ID: 'TXN-2', InvoiceID: 'I1', Ownership_ID: 'OWN-004', OwnerID: 'O4', Allocated_Amount: 200 }]
+  );
+  assert.equal(s4.data[0].Due_Months, 2);
+
+  // Scenario 5: All paid -> 0 rows with outstanding
+  const s5 = build(
+    [{ InvoiceID: 'I1', Ownership_ID: 'OWN-005', PropertyID: 'P1', OwnerID: 'O5', Bill_Period_From: '2026-08-01', Net_Charge_Amount: 500, Invoice_Status: 'Issued' }],
+    [{ Ownership_ID: 'OWN-005', PropertyID: 'P1', OwnerID: 'O5', Ownership_Status: 'Current' }],
+    [{ PropertyID: 'P1', Flat_No: '101', Floor_No: 1 }],
+    [],
+    [{ Transaction_ID: 'TXN-5', Receipt_Status: 'Confirmed' }],
+    [{ Allocation_ID: 'A5', Transaction_ID: 'TXN-5', InvoiceID: 'I1', Ownership_ID: 'OWN-005', OwnerID: 'O5', Allocated_Amount: 500 }]
+  );
+  assert.equal(s5.data.length, 0);
+
+  // Scenario 6: Cancelled / Draft / Pending_Approval excluded
+  const s6 = build(
+    [
+      { InvoiceID: 'I1', Ownership_ID: 'OWN-006', PropertyID: 'P1', OwnerID: 'O6', Bill_Period_From: '2026-08-01', Net_Charge_Amount: 500, Invoice_Status: 'Issued' },
+      { InvoiceID: 'I2', Ownership_ID: 'OWN-006', PropertyID: 'P1', OwnerID: 'O6', Bill_Period_From: '2026-09-01', Net_Charge_Amount: 500, Invoice_Status: 'Cancelled' },
+      { InvoiceID: 'I3', Ownership_ID: 'OWN-006', PropertyID: 'P1', OwnerID: 'O6', Bill_Period_From: '2026-10-01', Net_Charge_Amount: 500, Invoice_Status: 'Draft' },
+      { InvoiceID: 'I4', Ownership_ID: 'OWN-006', PropertyID: 'P1', OwnerID: 'O6', Bill_Period_From: '2026-11-01', Net_Charge_Amount: 500, Invoice_Status: 'Pending_Approval' },
+    ],
+    [{ Ownership_ID: 'OWN-006', PropertyID: 'P1', OwnerID: 'O6', Ownership_Status: 'Current' }],
+    [{ PropertyID: 'P1', Flat_No: '101', Floor_No: 1 }],
+    [],
+    [],
+    []
+  );
+  assert.equal(s6.data[0].Due_Months, 1);
+
+  // Scenario 7: Two different Ownership_ID records for the same PropertyID calculated separately
+  const s7 = build(
+    [
+      { InvoiceID: 'I1', Ownership_ID: 'OWN-OLD', PropertyID: 'P7', OwnerID: 'O1', Bill_Period_From: '2026-06-01', Net_Charge_Amount: 500, Invoice_Status: 'Issued' },
+      { InvoiceID: 'I2', Ownership_ID: 'OWN-OLD', PropertyID: 'P7', OwnerID: 'O1', Bill_Period_From: '2026-07-01', Net_Charge_Amount: 500, Invoice_Status: 'Issued' },
+      { InvoiceID: 'I3', Ownership_ID: 'OWN-NEW', PropertyID: 'P7', OwnerID: 'O2', Bill_Period_From: '2026-09-01', Net_Charge_Amount: 600, Invoice_Status: 'Issued' },
+    ],
+    [
+      { Ownership_ID: 'OWN-OLD', PropertyID: 'P7', OwnerID: 'O1', Ownership_Status: 'Previous' },
+      { Ownership_ID: 'OWN-NEW', PropertyID: 'P7', OwnerID: 'O2', Ownership_Status: 'Current' },
+    ],
+    [{ PropertyID: 'P7', Flat_No: '107', Floor_No: 1 }],
+    [],
+    [],
+    []
+  );
+  assert.equal(s7.data.find(x => x.Ownership_ID === 'OWN-OLD').Due_Months, 2);
+  assert.equal(s7.data.find(x => x.Ownership_ID === 'OWN-NEW').Due_Months, 1);
+});

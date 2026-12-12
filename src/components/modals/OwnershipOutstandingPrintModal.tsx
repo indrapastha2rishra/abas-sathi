@@ -9,6 +9,7 @@ import { Printer, X, Layers } from 'lucide-react';
 import { formatDateDisplay } from '../../utils/dateFormat';
 import {
   computeFloorSummaryFromPurposeGroups,
+  formatDueMonthsLabel,
   OwnershipFloorGroup,
   toReportAmount,
 } from '../../utils/reportHelpers';
@@ -381,8 +382,6 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
 
                             {/* Floor Rows */}
                             {grp.rows.map((r: any, idx: number) => {
-                              const pendingCount = Number(r.Pending_Invoice_Count ?? r.Invoice_Count ?? 0);
-                              const dueMonths = Number(r.Due_Months || 0);
                               return (
                                 <tr
                                   key={`${pGrp.purposeKey}-${r.Ownership_ID}-${r.PropertyID}-${idx}`}
@@ -406,12 +405,8 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
                                   <td className={`${cellPad} text-right font-bold text-red-700 whitespace-nowrap`}>
                                     {formatINR(r.Outstanding)}
                                   </td>
-                                  <td className={`${cellPad} text-right whitespace-nowrap text-gray-700`}>
-                                    {dueMonths > 0
-                                      ? `${dueMonths} ${dueMonths === 1 ? 'month' : 'months'}`
-                                      : pendingCount > 0
-                                        ? '< 1 month'
-                                        : '—'}
+                                  <td className={`${cellPad} text-right whitespace-nowrap text-gray-700 font-medium`}>
+                                    {formatDueMonthsLabel(r.Due_Months, 'en')}
                                   </td>
                                 </tr>
                               );
