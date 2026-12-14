@@ -128,14 +128,26 @@ export function enrichReceiptAllocationRows(
       (allocInvId ? byInvoiceId.get(allocInvId) : undefined) ||
       (allocInvNum ? byInvoiceNum.get(allocInvNum) : undefined);
 
-    const periodFrom = matchedInv ? formatDateDisplay(matchedInv.Bill_Period_From, '') : '';
-    const periodTo = matchedInv ? formatDateDisplay(matchedInv.Bill_Period_To, '') : '';
+    const rawPeriodFrom =
+      cleanStr(matchedInv?.Bill_Period_From) ||
+      cleanStr((alloc as any)?.Bill_Period_From) ||
+      cleanStr((alloc as any)?.Billing_Period_From);
+    const rawPeriodTo =
+      cleanStr(matchedInv?.Bill_Period_To) ||
+      cleanStr((alloc as any)?.Bill_Period_To) ||
+      cleanStr((alloc as any)?.Billing_Period_To);
+    const periodFrom = rawPeriodFrom ? formatDateDisplay(rawPeriodFrom, '') : '';
+    const periodTo = rawPeriodTo ? formatDateDisplay(rawPeriodTo, '') : '';
     const billingPeriod =
       periodFrom && periodTo
         ? `${periodFrom} to ${periodTo}`
         : periodFrom || periodTo || 'N/A';
 
-    const purpose = cleanStr(matchedInv?.Purpose) || 'N/A';
+    const purpose =
+      cleanStr(matchedInv?.Purpose) ||
+      cleanStr((alloc as any)?.Purpose) ||
+      cleanStr((alloc as any)?.Invoice_Purpose) ||
+      'N/A';
 
     return {
       allocationId: cleanStr(alloc.Allocation_ID) || `${cleanStr(alloc.Invoice_Number || alloc.InvoiceID)}`,

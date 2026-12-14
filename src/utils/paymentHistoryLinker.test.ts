@@ -759,5 +759,66 @@ test('linkPaymentHistoryWithAllocations preserves Confirmed receipts that have z
   assert.equal(res.summary.unallocatedTotal, 4000);
 });
 
+test('linkPaymentHistoryWithAllocations uses enriched BillWiseDetails period & purpose when prior-FY invoice is excluded from active-FY invoices', () => {
+  const activeFyReceipt: FundInflowRegister = {
+    Transaction_ID: 'TXN-FY26-PREV',
+    Receipt_Number: 'RCT-2026-0777',
+    Date_Of_Received: '2026-07-10',
+    PropertyID: 'PROP-101',
+    Ownership_ID: 'OSH-001',
+    OwnerID: 'OWNR-1',
+    Flat_No: '101',
+    Owner_Name: 'Kartick Das',
+    Received_Amount: 1500,
+    Received_Mode: 'UPI',
+    Received_Reference: 'UPI-777',
+    Bank_Account: '',
+    Unallocated_Amount: 0,
+    Remarks: '',
+    File_Reference: '',
+    Created_By: 'USR001',
+    Created_At: '2026-07-10',
+    Receipt_Status: 'Confirmed',
+  };
+
+  const enrichedAlloc = {
+    Allocation_ID: 'AL-FY26-1',
+    Transaction_ID: 'TXN-FY26-PREV',
+    InvoiceID: 'INV-2025-OLD',
+    Invoice_Number: 'INV-2025-099',
+    PropertyID: 'PROP-101',
+    Ownership_ID: 'OSH-001',
+    OwnerID: 'OWNR-1',
+    Allocation_Date: '2026-07-10',
+    Bill_Period_From: '2025-12-01',
+    Bill_Period_To: '2025-12-31',
+    Purpose: 'Monthly Maintenance',
+    Invoice_Amount: 1500,
+    Previously_Paid: 0,
+    Outstanding_Before: 1500,
+    Allocated_Amount: 1500,
+    Outstanding_After: 0,
+    Remarks: '',
+    Created_By: 'USR001',
+    Created_At: '2026-07-10',
+  } as BillWiseDetails;
+
+  const res = linkPaymentHistoryWithAllocations({
+    receipts: [activeFyReceipt],
+    billAllocations: [enrichedAlloc],
+    invoices: [],
+    properties,
+    owners,
+    ownerships,
+  });
+
+  assert.equal(res.entries.length, 1);
+  assert.equal(res.entries[0].linkedAllocations.length, 1);
+  assert.equal(res.entries[0].linkedAllocations[0].invoicePurpose, 'Monthly Maintenance');
+  assert.equal(res.entries[0].linkedAllocations[0].billPeriodFrom, '2025-12-01');
+  assert.equal(res.entries[0].linkedAllocations[0].billPeriodTo, '2025-12-31');
+});
+
+
 
 

@@ -59,6 +59,7 @@ export const ReceiptPrintModal: React.FC = () => {
     activeRole,
     residentProperty,
     residentOwnershipId,
+    residentFinancialSummary,
     isAdminResidentPreview,
     societySettings,
     fetchPropertyBillingHistory,
@@ -80,6 +81,23 @@ export const ReceiptPrintModal: React.FC = () => {
     : '';
 
   const isVisible = Boolean(previewReceipt && isConfirmedReceipt(previewReceipt as any) && previewReceipt.Receipt_Number);
+
+  const baseInvoices = useMemo(() => {
+    const prevFy = Array.isArray(residentFinancialSummary?.unpaidPreviousFyInvoices)
+      ? residentFinancialSummary.unpaidPreviousFyInvoices
+      : [];
+    if (prevFy.length === 0) return invoices;
+    const map = new Map<string, InvoiceRegister>();
+    invoices.forEach((inv) => {
+      const key = String(inv.InvoiceID || inv.Invoice_Number || '').trim().toUpperCase();
+      if (key) map.set(key, inv);
+    });
+    prevFy.forEach((inv) => {
+      const key = String(inv.InvoiceID || inv.Invoice_Number || '').trim().toUpperCase();
+      if (key && !map.has(key)) map.set(key, inv);
+    });
+    return Array.from(map.values());
+  }, [invoices, residentFinancialSummary?.unpaidPreviousFyInvoices]);
 
   const residentOwnerIds = useMemo(() => {
     if (activeRole !== 'Resident') return [];
@@ -110,7 +128,7 @@ export const ReceiptPrintModal: React.FC = () => {
             billAllocations,
             residentPid,
             residentOid,
-            invoices,
+            baseInvoices,
             [previewReceipt],
             residentOwnerIds
           )
@@ -118,23 +136,47 @@ export const ReceiptPrintModal: React.FC = () => {
     return scopedPool.filter(
       (a) => String(a.Transaction_ID || '').trim().toUpperCase() === targetTxn
     );
-  }, [previewReceipt, billAllocations, activeRole, residentProperty?.PropertyID, residentOwnershipId, isAdminResidentPreview, currentUser.PropertyID, currentUser.Ownership_ID, invoices, residentOwnerIds]);
+  }, [previewReceipt, billAllocations, activeRole, residentProperty?.PropertyID, residentOwnershipId, isAdminResidentPreview, currentUser.PropertyID, currentUser.Ownership_ID, baseInvoices, residentOwnerIds]);
+
+  const lookupPropertyId = String(
+    previewReceipt?.PropertyID ||
+      allocations[0]?.PropertyID ||
+      residentProperty?.PropertyID ||
+      ''
+  ).trim();
 
   useEffect(() => {
-    if (!isVisible || !previewReceipt?.PropertyID || allocations.length === 0) {
+    if (!isVisible || !lookupPropertyId || allocations.length === 0) {
       setExtraInvoices([]);
       return;
     }
-    const existingIds = new Set(invoices.map((inv) => String(inv.InvoiceID || '').trim().toUpperCase()).filter(Boolean));
-    const existingNums = new Set(invoices.map((inv) => String(inv.Invoice_Number || '').trim().toUpperCase()).filter(Boolean));
+    const byId = new Map<string, InvoiceRegister>();
+    const byNum = new Map<string, InvoiceRegister>();
+    baseInvoices.forEach((inv) => {
+      const id = String(inv.InvoiceID || '').trim().toUpperCase();
+      const num = String(inv.Invoice_Number || '').trim().toUpperCase();
+      if (id && !byId.has(id)) byId.set(id, inv);
+      if (num && !byNum.has(num)) byNum.set(num, inv);
+    });
     const hasMissing = allocations.some((a) => {
+      const allocAny = a as any;
+      const hasAllocPeriod = Boolean(
+        String(allocAny.Bill_Period_From || allocAny.Billing_Period_From || allocAny.Period_From || '').trim()
+      );
+      const hasAllocPurpose = Boolean(String(allocAny.Purpose || allocAny.Invoice_Purpose || '').trim());
+      if (hasAllocPeriod && hasAllocPurpose) return false;
+
       const id = String(a.InvoiceID || '').trim().toUpperCase();
       const num = String(a.Invoice_Number || '').trim().toUpperCase();
-      return !(id && existingIds.has(id)) && !(num && existingNums.has(num));
+      const matchedInv = (id ? byId.get(id) : undefined) || (num ? byNum.get(num) : undefined);
+      if (!matchedInv) return true;
+      const hasInvPeriod = Boolean(String(matchedInv.Bill_Period_From || '').trim());
+      const hasInvPurpose = Boolean(String(matchedInv.Purpose || '').trim());
+      return !(hasAllocPeriod || hasInvPeriod) || !(hasAllocPurpose || hasInvPurpose);
     });
     if (!hasMissing) return;
     let cancelled = false;
-    fetchPropertyBillingHistory(previewReceipt.PropertyID)
+    fetchPropertyBillingHistory(lookupPropertyId)
       .then((res) => {
         if (!cancelled) setExtraInvoices(res.invoices || []);
       })
@@ -144,12 +186,12 @@ export const ReceiptPrintModal: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [isVisible, previewReceipt?.PropertyID, allocations, invoices, fetchPropertyBillingHistory]);
+  }, [isVisible, lookupPropertyId, allocations, baseInvoices, fetchPropertyBillingHistory]);
 
   const mergedInvoices = useMemo(() => {
-    if (extraInvoices.length === 0) return invoices;
+    if (extraInvoices.length === 0) return baseInvoices;
     const map = new Map<string, InvoiceRegister>();
-    invoices.forEach((inv) => {
+    baseInvoices.forEach((inv) => {
       const key = String(inv.InvoiceID || inv.Invoice_Number || '').trim().toUpperCase();
       if (key) map.set(key, inv);
     });
@@ -158,7 +200,7 @@ export const ReceiptPrintModal: React.FC = () => {
       if (key && !map.has(key)) map.set(key, inv);
     });
     return Array.from(map.values());
-  }, [invoices, extraInvoices]);
+  }, [baseInvoices, extraInvoices]);
 
   const recomputePrintZoom = useCallback(() => {
     const el = sheetRef.current;

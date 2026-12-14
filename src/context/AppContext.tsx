@@ -1765,11 +1765,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     if (pending) return pending;
 
     const fetchAllPagesForProperty = async <T,>(mod: 'invoices' | 'receipts'): Promise<T[]> => {
+      const extraParams = {
+        ...(mod === 'invoices' ? { includeAllFinancialYears: true } : {}),
+        ...(actualRole === 'Admin' && activeRole === 'Resident' && !effectiveResidentPropertyId
+          ? { previewPropertyId: cleanPropertyId }
+          : {}),
+      };
       const first: any = await apiCall('getModuleData', {
         module: mod,
         propertyId: cleanPropertyId,
         page: 1,
         limit: 200,
+        ...extraParams,
       });
       const rows: any[] = Array.isArray(first?.data) ? [...first.data] : [];
       const totalPages = Math.max(1, Number(first?.pagination?.totalPages || 1));
@@ -1779,6 +1786,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
           propertyId: cleanPropertyId,
           page: p,
           limit: 200,
+          ...extraParams,
         });
         if (Array.isArray(next?.data)) rows.push(...next.data);
       }
@@ -1786,12 +1794,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     };
 
     const task = (async () => {
-      const [propInvoices, propReceipts] = await Promise.all([
+      const [invRes, recRes] = await Promise.allSettled([
         fetchAllPagesForProperty<InvoiceRegister>('invoices'),
         fetchAllPagesForProperty<FundInflowRegister>('receipts'),
       ]);
-      const payload = { invoices: propInvoices, receipts: propReceipts };
-      propertyHistoryCache.current.set(cacheKey, { at: Date.now(), data: payload });
+      if (invRes.status === 'rejected' && recRes.status === 'rejected') {
+        throw invRes.reason;
+      }
+      const payload = {
+        invoices: invRes.status === 'fulfilled' ? invRes.value : [],
+        receipts: recRes.status === 'fulfilled' ? recRes.value : [],
+      };
+      if (invRes.status === 'fulfilled' && recRes.status === 'fulfilled') {
+        propertyHistoryCache.current.set(cacheKey, { at: Date.now(), data: payload });
+      }
       return payload;
     })();
 

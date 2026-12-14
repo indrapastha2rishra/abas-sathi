@@ -436,6 +436,7 @@ function getModuleData_(session, body) {
       }
       if (key === "receipts") data = enrichReceiptCreatorNames_(ss, session.societyCode, data, allowBankDetails);
       if (key === "invoices") data = enrichInvoiceUserNames_(ss, session.societyCode, data);
+      if (key === "billWiseDetails") data = enrichBillAllocationInvoiceMeta_(ss, data);
       if (key === "receipts" || key === "billWiseDetails") {
         console.info("ABAS_PAYMENT_HISTORY_DIAG", JSON.stringify({ endpoint: "getModuleData", path: "fast_unfiltered", module: key, role: viewSession.role, rawRows: total, returnedRows: data.length, total: total }));
       }
@@ -549,6 +550,7 @@ function getModuleData_(session, body) {
       });
       if (key === "receipts") pageRows = enrichReceiptCreatorNames_(ss, session.societyCode, pageRows, allowBankDetails);
       if (key === "invoices") pageRows = enrichInvoiceUserNames_(ss, session.societyCode, pageRows);
+      if (key === "billWiseDetails") pageRows = enrichBillAllocationInvoiceMeta_(ss, pageRows);
       if (key === "receipts" || key === "billWiseDetails") {
         console.info("ABAS_PAYMENT_HISTORY_DIAG", JSON.stringify({ endpoint: "getModuleData", path: "fast_filtered", module: key, role: viewSession.role, rawRows: Math.max(0, raw.length - 1), returnedRows: pageRows.length, total: total }));
       }
@@ -558,7 +560,34 @@ function getModuleData_(session, body) {
     let records = viewSession.role==="Resident"
       ? residentModuleRecords_(viewSession,key,ss,sheet)
       : cachedMasterSheetObjects_(ss, session.societyCode, sheet.getName(), bypassCache);
-    if (viewSession.role === "Resident" && ["invoices", "receipts", "billWiseDetails"].includes(key)) {
+    if (viewSession.role === "Resident" && key === "invoices" && Boolean(body && body.includeAllFinancialYears)) {
+      const propId = String(viewSession.propertyId || "").trim();
+      const ownId = String(viewSession.ownershipId || "").trim();
+      const billSh = ss.getSheetByName("Bill Wise Details");
+      if (propId && ownId && billSh) {
+        const norm = v => String(v == null ? "" : v).trim().toUpperCase();
+        const ownerIds = String(viewSession.ownerId || "").trim() ? [String(viewSession.ownerId || "").trim()] : [];
+        const scopedAllocs = residentScopedBillAllocations_(ss, propId, [ownId], sheetObjects_(billSh), ownerIds);
+        const allocInvIds = new Set(scopedAllocs.map(a => norm(rowField_(a, ["InvoiceID", "Invoice_ID"]))).filter(Boolean));
+        const allocInvNums = new Set(scopedAllocs.map(a => norm(rowField_(a, ["Invoice_Number", "Invoice_No"]))).filter(Boolean));
+        const seenInvKeys = new Set(records.map(r => norm(rowField_(r, ["InvoiceID", "Invoice_ID"])) || norm(rowField_(r, ["Invoice_Number", "Invoice_No"]))).filter(Boolean));
+        const invPropCol = headerColumnIndex_(headerMap_(sheet), "PropertyID");
+        const candidateInvoices = invPropCol >= 0
+          ? findRowsByHeaderValue_(sheet, "PropertyID", propId)
+          : sheetObjects_(sheet).filter(inv => norm(rowField_(inv, ["PropertyID", "Property_ID", "Property ID"])) === norm(propId));
+        candidateInvoices.forEach(inv => {
+          const iid = norm(rowField_(inv, ["InvoiceID", "Invoice_ID"]));
+          const inum = norm(rowField_(inv, ["Invoice_Number", "Invoice_No"]));
+          const keyToken = iid || inum;
+          if (!keyToken || seenInvKeys.has(keyToken)) return;
+          if ((iid && allocInvIds.has(iid)) || (inum && allocInvNums.has(inum))) {
+            seenInvKeys.add(keyToken);
+            records.push(inv);
+          }
+        });
+      }
+    }
+    if (viewSession.role === "Resident" && ["invoices", "receipts", "billWiseDetails"].includes(key) && !(key === "invoices" && Boolean(body && body.includeAllFinancialYears))) {
       const activeFy = resolveActiveFinancialYear_(ss, session.societyCode, null, bypassCache);
       if (key === "billWiseDetails") {
         const resInvSheet = ss.getSheetByName("Invoice_Register") || ss.getSheetByName("Invoice Register");
@@ -600,6 +629,7 @@ function getModuleData_(session, body) {
     let pageRows = records.slice(start,start+limit);
     if (key === "receipts") pageRows = enrichReceiptCreatorNames_(ss, session.societyCode, pageRows, allowBankDetails);
     if (key === "invoices") pageRows = enrichInvoiceUserNames_(ss, session.societyCode, pageRows);
+    if (key === "billWiseDetails") pageRows = enrichBillAllocationInvoiceMeta_(ss, pageRows);
     if (key === "receipts" || key === "billWiseDetails") {
       console.info("ABAS_PAYMENT_HISTORY_DIAG", JSON.stringify({
         endpoint: "getModuleData",
@@ -2442,8 +2472,15 @@ function getDashboardData_(session,body) {
         data.receipts = filterResidentRecordsByActiveFy_("receipts", allReceipts, activeFy);
       }
       if (Array.isArray(data.billWiseDetails)) {
-        data.billWiseDetails = filterResidentRecordsByActiveFy_("billWiseDetails", allBills, activeFy, data.invoices || [], data.receipts || []);
+        data.billWiseDetails = enrichBillAllocationInvoiceMeta_(
+          ss,
+          filterResidentRecordsByActiveFy_("billWiseDetails", allBills, activeFy, data.invoices || [], data.receipts || []),
+          allInvoices
+        );
       }
+    }
+    if (role !== "Resident" && Array.isArray(data.billWiseDetails)) {
+      data.billWiseDetails = enrichBillAllocationInvoiceMeta_(ss, data.billWiseDetails, allInvoices);
     }
 
     const sumInvoices = Array.isArray(data.invoices) ? data.invoices : [];
@@ -6780,6 +6817,64 @@ function enrichInvoiceUserNames_(ss, societyCode, rows) {
     const patch = {};
     if (!existingCreator && creatorName) patch.Created_By_Name = creatorName;
     if (!existingApprover && approverName) patch.Approved_By_Name = approverName;
+    return Object.keys(patch).length ? Object.assign({}, r, patch) : r;
+  });
+}
+function enrichBillAllocationInvoiceMeta_(ss, rows, preloadedInvoices) {
+  if (!Array.isArray(rows) || !rows.length) return rows;
+  const norm = v => String(v == null ? "" : v).trim().toUpperCase();
+  const invById = {};
+  const invByNum = {};
+  const indexInvoice = (inv) => {
+    if (!inv) return;
+    const iid = norm(rowField_(inv, ["InvoiceID", "Invoice_ID"]));
+    const inum = norm(rowField_(inv, ["Invoice_Number", "Invoice_No"]));
+    if (iid && !invById[iid]) invById[iid] = inv;
+    if (inum && !invByNum[inum]) invByNum[inum] = inv;
+  };
+  if (Array.isArray(preloadedInvoices)) {
+    preloadedInvoices.forEach(indexInvoice);
+  }
+  const hasMissing = rows.some(r => {
+    if (!r) return false;
+    const iid = norm(rowField_(r, ["InvoiceID", "Invoice_ID"]));
+    const inum = norm(rowField_(r, ["Invoice_Number", "Invoice_No"]));
+    return !((iid && invById[iid]) || (inum && invByNum[inum]));
+  });
+  if (hasMissing && ss) {
+    const invSheet = ss.getSheetByName("Invoice_Register") || ss.getSheetByName("Invoice Register");
+    if (invSheet) {
+      const propColIdx = headerColumnIndex_(headerMap_(invSheet), "PropertyID");
+      const propIds = Array.from(new Set(rows.map(r => String(rowField_(r, ["PropertyID", "Property_ID", "Property ID"]) || "").trim()).filter(Boolean)));
+      if (propColIdx >= 0 && propIds.length > 0 && propIds.length <= 5) {
+        propIds.forEach(pid => findRowsByHeaderValue_(invSheet, "PropertyID", pid).forEach(indexInvoice));
+        const stillMissing = rows.some(r => {
+          if (!r) return false;
+          const iid = norm(rowField_(r, ["InvoiceID", "Invoice_ID"]));
+          const inum = norm(rowField_(r, ["Invoice_Number", "Invoice_No"]));
+          return !((iid && invById[iid]) || (inum && invByNum[inum]));
+        });
+        if (stillMissing) sheetObjects_(invSheet).forEach(indexInvoice);
+      } else {
+        sheetObjects_(invSheet).forEach(indexInvoice);
+      }
+    }
+  }
+  return rows.map(r => {
+    if (!r) return r;
+    const iid = norm(rowField_(r, ["InvoiceID", "Invoice_ID"]));
+    const inum = norm(rowField_(r, ["Invoice_Number", "Invoice_No"]));
+    const matched = (iid && invById[iid]) || (inum && invByNum[inum]) || null;
+    if (!matched) return r;
+    const patch = {};
+    const invNo = String(rowField_(matched, ["Invoice_Number", "Invoice_No"]) || "").trim();
+    const periodFrom = rowField_(matched, ["Bill_Period_From", "Billing_Period_From", "Period_From"]);
+    const periodTo = rowField_(matched, ["Bill_Period_To", "Billing_Period_To", "Period_To"]);
+    const purpose = String(rowField_(matched, ["Purpose", "Invoice_Purpose"]) || "").trim();
+    if (!String(rowField_(r, ["Invoice_Number", "Invoice_No"]) || "").trim() && invNo) patch.Invoice_Number = invNo;
+    if ((r.Bill_Period_From === undefined || r.Bill_Period_From === null || String(r.Bill_Period_From).trim() === "") && periodFrom !== "" && periodFrom !== undefined && periodFrom !== null) patch.Bill_Period_From = periodFrom;
+    if ((r.Bill_Period_To === undefined || r.Bill_Period_To === null || String(r.Bill_Period_To).trim() === "") && periodTo !== "" && periodTo !== undefined && periodTo !== null) patch.Bill_Period_To = periodTo;
+    if (!String(r.Purpose || "").trim() && purpose) patch.Purpose = purpose;
     return Object.keys(patch).length ? Object.assign({}, r, patch) : r;
   });
 }

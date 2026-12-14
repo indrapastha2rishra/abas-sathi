@@ -95,6 +95,11 @@ const HEADER_ALIASES: Record<string, string> = {
   Calc_Method: 'Calculation_Method',
   Electricity_Meter_Reading: 'Electricity_Meter_Reading',
   Electricity_Meter_Reading_Date: 'Electricity_Meter_Reading_Date',
+  Billing_Period_From: 'Bill_Period_From',
+  Period_From: 'Bill_Period_From',
+  Billing_Period_To: 'Bill_Period_To',
+  Period_To: 'Bill_Period_To',
+  Invoice_Purpose: 'Purpose',
 };
 
 // Only true numeric/monetary/area/quantity/order fields should be coerced from strings to JS Numbers.

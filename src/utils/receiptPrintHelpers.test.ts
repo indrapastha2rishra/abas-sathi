@@ -301,3 +301,60 @@ test('resolveBankNameForReceipt resolves Bank_Name from matching BankAccountMast
   );
   assert.equal(resolveBankNameForReceipt({ Bank_Account: '' }, bankAccounts), '');
 });
+
+test('enrichReceiptAllocationRows resolves Billing Period and Purpose from enriched BillWiseDetails metadata when prior-FY invoice is omitted in Resident preview', () => {
+  const rows = enrichReceiptAllocationRows(
+    [
+      {
+        Allocation_ID: 'AL-PREV-1',
+        Transaction_ID: 'TXN-2026-01',
+        InvoiceID: 'INV-PREV-2025',
+        Invoice_Number: 'INV-2025-0011',
+        PropertyID: 'PROP-101',
+        Ownership_ID: 'OSH-101',
+        OwnerID: 'OWNR-1',
+        Allocation_Date: '2026-06-05',
+        Bill_Period_From: '2025-09-01',
+        Bill_Period_To: '2025-09-30',
+        Purpose: 'Sinking Fund',
+        Invoice_Amount: 2500,
+        Previously_Paid: 0,
+        Outstanding_Before: 2500,
+        Allocated_Amount: 2500,
+        Outstanding_After: 0,
+        Remarks: '',
+        Created_By: 'USR-1',
+        Created_At: '2026-06-05',
+      } as any,
+      {
+        Allocation_ID: 'AL-PREV-2',
+        Transaction_ID: 'TXN-2026-01',
+        InvoiceID: 'INV-PREV-2025-B',
+        Invoice_Number: 'INV-2025-0012',
+        PropertyID: 'PROP-101',
+        Ownership_ID: 'OSH-101',
+        OwnerID: 'OWNR-1',
+        Allocation_Date: '2026-06-05',
+        Billing_Period_From: '2025-10-01',
+        Billing_Period_To: '2025-10-31',
+        Invoice_Purpose: 'Monthly Maintenance',
+        Invoice_Amount: 1500,
+        Previously_Paid: 0,
+        Outstanding_Before: 1500,
+        Allocated_Amount: 1500,
+        Outstanding_After: 0,
+        Remarks: '',
+        Created_By: 'USR-1',
+        Created_At: '2026-06-05',
+      } as any,
+    ],
+    []
+  );
+
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].billingPeriod, '01-Sep-2025 to 30-Sep-2025');
+  assert.equal(rows[0].purpose, 'Sinking Fund');
+  assert.equal(rows[1].billingPeriod, '01-Oct-2025 to 31-Oct-2025');
+  assert.equal(rows[1].purpose, 'Monthly Maintenance');
+});
+
