@@ -30,9 +30,47 @@ export function isExcludedInvoiceStatus(status: unknown): boolean {
   return EXCLUDED_INVOICE_STATUSES.has(String(status ?? '').trim().toLowerCase());
 }
 
-export function isExcludedAllocationStatus(row: { Allocation_Status?: unknown; Status?: unknown } | null | undefined): boolean {
+const INVALID_ALLOCATION_TOKENS = new Set([
+  'UNALLOCATED_ADVANCE',
+  '#N/A',
+  '#VALUE!',
+  '#REF!',
+  '#NAME?',
+]);
+
+export function isLegacyUnallocatedAdvanceRow(
+  row: {
+    InvoiceID?: unknown;
+    Invoice_ID?: unknown;
+    Invoice_Number?: unknown;
+    Invoice_No?: unknown;
+    Invoice_Amount?: unknown;
+  } | null | undefined
+): boolean {
+  if (!row) return false;
+  const invId = String(row.InvoiceID ?? row.Invoice_ID ?? '').trim().toUpperCase();
+  const invNum = String(row.Invoice_Number ?? row.Invoice_No ?? '').trim().toUpperCase();
+  const invAmt = String(row.Invoice_Amount ?? '').trim().toUpperCase();
+  if (invId === 'UNALLOCATED_ADVANCE') return true;
+  if (INVALID_ALLOCATION_TOKENS.has(invId) || INVALID_ALLOCATION_TOKENS.has(invNum)) return true;
+  if (!invId && !invNum && invAmt === '#N/A') return true;
+  return false;
+}
+
+export function isExcludedAllocationStatus(
+  row: {
+    Allocation_Status?: unknown;
+    Status?: unknown;
+    InvoiceID?: unknown;
+    Invoice_ID?: unknown;
+    Invoice_Number?: unknown;
+    Invoice_No?: unknown;
+    Invoice_Amount?: unknown;
+  } | null | undefined
+): boolean {
   const status = String(row?.Allocation_Status || row?.Status || '').trim().toLowerCase();
-  return Boolean(status && EXCLUDED_ALLOCATION_STATUSES.has(status));
+  if (status && EXCLUDED_ALLOCATION_STATUSES.has(status)) return true;
+  return isLegacyUnallocatedAdvanceRow(row);
 }
 
 export function isConfirmedReceipt(receipt: { Receipt_Status?: unknown; Status?: unknown } | null | undefined): boolean {
@@ -60,7 +98,7 @@ export function toInvoiceAmount(value: unknown): number {
  *   Outstanding Bills = Net_Charge_Amount (Invoice_Register) - SUM(Allocated_Amount from Bill Wise Details by InvoiceID)
  * Multiple payment allocations for the same InvoiceID are summed and deducted from Net_Charge_Amount.
  * Allocations tied to a known non-confirmed receipt (e.g., Pending Verification, Cancelled, Rejected, Bounced)
- * are excluded when receipt records are present.
+ * or legacy UNALLOCATED_ADVANCE / #N/A placeholder rows are excluded.
  */
 export function computeInvoiceOutstandingBills(
   invoices: InvoiceRegister[],
@@ -100,7 +138,7 @@ export function computeInvoiceOutstandingBills(
       canonicalInvoiceIdByUpper.get(rawInvoiceId.toUpperCase()) ||
       invoiceIdByNumberUpper.get(rawInvoiceNum.toUpperCase()) ||
       rawInvoiceId;
-    if (!invoiceId) return;
+    if (!invoiceId || isLegacyUnallocatedAdvanceRow({ InvoiceID: invoiceId })) return;
     const allocated = Math.max(0, toInvoiceAmount(row.Allocated_Amount));
     if (!Number.isFinite(allocated)) return;
 

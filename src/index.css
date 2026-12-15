@@ -21,9 +21,35 @@
   font-family: 'Noto Sans Bengali', 'Inter', sans-serif;
 }
 
+.font-accounting-print {
+  font-family: Arial, Helvetica, sans-serif;
+}
+
 @page ownership-onepage {
   size: A4 portrait;
   margin: 7mm;
+}
+
+@page ownership-outstanding-landscape {
+  size: A4 landscape;
+  margin: 8mm;
+}
+
+@page ownership-statement {
+  size: A4 portrait;
+  margin: 7mm 7mm 11mm 7mm;
+  @bottom-left {
+    content: "OWNERSHIP-WISE STATEMENT";
+    font-family: 'Inter', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
+    font-size: 7pt;
+    color: #64748b;
+  }
+  @bottom-right {
+    content: "Page " counter(page) " of " counter(pages);
+    font-family: 'Inter', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
+    font-size: 7pt;
+    color: #64748b;
+  }
 }
 
 @page receipt-half-a4 {
@@ -62,6 +88,8 @@
   /* Hide #root whenever any dedicated print modal is open via portal so Page 1 starts cleanly at the top */
   html:has(.ownership-pdf-modal-overlay),
   body:has(.ownership-pdf-modal-overlay),
+  html:has(.ownership-statement-print-overlay),
+  body:has(.ownership-statement-print-overlay),
   html:has(.monthly-statement-print-overlay),
   body:has(.monthly-statement-print-overlay),
   html:has(.receipt-print-overlay),
@@ -75,6 +103,7 @@
   }
 
   body:has(.ownership-pdf-modal-overlay) #root,
+  body:has(.ownership-statement-print-overlay) #root,
   body:has(.monthly-statement-print-overlay) #root,
   body:has(.receipt-print-overlay) #root,
   body:has(.invoice-doc-print-overlay) #root {
@@ -84,6 +113,9 @@
   .ownership-pdf-modal-overlay,
   .ownership-pdf-modal-overlay > div,
   .ownership-pdf-modal-scroll,
+  .ownership-statement-print-overlay,
+  .ownership-statement-print-overlay > div,
+  .ownership-statement-print-scroll,
   .monthly-statement-print-overlay,
   .monthly-statement-print-overlay > div,
   .monthly-statement-print-scroll,
@@ -113,6 +145,34 @@
   .ownership-onepage-sheet,
   .monthly-statement-sheet {
     page: ownership-onepage;
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .ownership-outstanding-landscape-sheet {
+    page: ownership-outstanding-landscape;
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .ownership-statement-sheet {
+    page: ownership-statement;
     display: block !important;
     width: 100% !important;
     max-width: none !important;
@@ -200,6 +260,7 @@
   }
 
   .ownership-outstanding-print-table,
+  .ownership-statement-print-table,
   .monthly-statement-table {
     width: 100% !important;
     border-collapse: collapse !important;
@@ -208,28 +269,33 @@
   }
 
   .ownership-outstanding-print-table thead,
+  .ownership-statement-print-table thead,
   .monthly-statement-table thead {
     display: table-header-group !important;
   }
 
   .ownership-outstanding-print-table tbody,
+  .ownership-statement-print-table tbody,
   .monthly-statement-table tbody {
     display: table-row-group !important;
   }
 
   .ownership-outstanding-print-table tfoot,
+  .ownership-statement-print-table tfoot,
   .monthly-statement-table tfoot {
     display: table-row-group !important;
   }
 
   .ownership-outstanding-print-table tr,
+  .ownership-statement-print-table tr,
   .monthly-statement-table tr {
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }
 
   .ownership-outstanding-print-table tr.ownership-purpose-header-row,
-  .ownership-outstanding-print-table tr.ownership-group-header-row {
+  .ownership-outstanding-print-table tr.ownership-group-header-row,
+  .ownership-statement-print-table tr.ownership-group-header-row {
     break-after: avoid !important;
     page-break-after: avoid !important;
   }

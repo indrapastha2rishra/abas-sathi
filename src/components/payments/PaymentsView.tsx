@@ -72,6 +72,7 @@ import {
   computePreviouslyPaidByInvoiceId,
   type RecordPaymentPreviewDraft,
 } from '../../utils/recordPaymentHelpers';
+import { buildAdvanceRegisterSummary } from '../../utils/advancePaymentHelpers';
 import {
   MONTH_OPTIONS,
   buildFinancialYearOptions,
@@ -149,6 +150,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
     getPrivateFile,
     confirmAndAllocatePayment,
     recordConfirmedPayment,
+    reconcileAdvanceBalances,
     fetchPropertyBillingHistory,
     ensureBankAccountsLoaded,
     setPreviewReceipt,
@@ -181,7 +183,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
     }
   };
 
-  // Financial Year & Month filtering state for Staff Receipt Register (defaults to ALL so no historical transactions are hidden)
+  // Financial Year & Month filtering state for Staff Receipt Register (Financial Year defaults to present FY)
   const isStaffReceiptRegister = activeRole !== 'Resident' && subTab === 'receipts';
   const fyOptions = useMemo(() => buildFinancialYearOptions(financialYears), [financialYears]);
   const residentActiveFyOption = useMemo(
@@ -190,8 +192,8 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
   );
   const defaultFyId = useMemo(() => resolveDefaultFinancialYearId(fyOptions), [fyOptions]);
   const defaultMonth = useMemo(() => resolveDefaultMonth(), []);
-  const [selectedFyId, setSelectedFyId] = useState<string>('ALL');
-  const [selectedMonth, setSelectedMonth] = useState<number>(0);
+  const [selectedFyId, setSelectedFyId] = useState<string>(() => resolveDefaultFinancialYearId(buildFinancialYearOptions(financialYears)));
+  const [selectedMonth, setSelectedMonth] = useState<number>(() => resolveDefaultMonth());
   const [registerPage, setRegisterPage] = useState<number>(1);
   const registerLimit = 50;
   const [registerReceipts, setRegisterReceipts] = useState<FundInflowRegister[]>([]);
@@ -204,9 +206,9 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
 
   useEffect(() => {
     if (selectedFyId !== 'ALL' && !fyOptions.some((opt) => opt.fyId === selectedFyId)) {
-      setSelectedFyId('ALL');
+      setSelectedFyId(defaultFyId);
     }
-  }, [fyOptions, selectedFyId]);
+  }, [fyOptions, selectedFyId, defaultFyId]);
 
   const activeFyOption = useMemo(
     () => (selectedFyId === 'ALL' ? undefined : fyOptions.find((opt) => opt.fyId === selectedFyId) || fyOptions[0]),
@@ -297,7 +299,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
   ]);
 
   const handleFyChange = (nextFyId: string) => {
-    setSelectedFyId(nextFyId || 'ALL');
+    setSelectedFyId(nextFyId || defaultFyId);
     setRegisterPage(1);
   };
 
@@ -307,8 +309,8 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
   };
 
   const handleResetPeriodFilter = () => {
-    setSelectedFyId('ALL');
-    setSelectedMonth(0);
+    setSelectedFyId(defaultFyId);
+    setSelectedMonth(defaultMonth);
     setReceiptSearch('');
     setReceiptStatusFilter('All');
     setReceiptNumberFilter('');
@@ -1257,13 +1259,71 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
     }
   };
 
-  const advanceReceipts = useMemo(
+  const [advanceSearch, setAdvanceSearch] = useState('');
+  const [reconcilingAdvance, setReconcilingAdvance] = useState(false);
+  const [reconcileMessage, setReconcileMessage] = useState('');
+  const [reconcileError, setReconcileError] = useState('');
+
+  const advanceSummary = useMemo(
     () =>
-      receipts.filter(
-        (r) => isConfirmedReceipt(r as any) && toAmt(r.Unallocated_Amount) > 0
-      ),
-    [receipts]
+      buildAdvanceRegisterSummary({
+        receipts,
+        billAllocations,
+        properties,
+        owners,
+        ownerships,
+      }),
+    [receipts, billAllocations, properties, owners, ownerships]
   );
+
+  const filteredAdvanceRows = useMemo(() => {
+    const q = advanceSearch.trim().toLowerCase();
+    if (!q) return advanceSummary.rows;
+    return advanceSummary.rows.filter((row) =>
+      [
+        row.receiptNumber,
+        row.transactionId,
+        row.flatNo,
+        row.ownerName,
+        row.ownershipId,
+        row.paymentMode,
+        row.receivedReference,
+      ]
+        .join(' ')
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [advanceSummary.rows, advanceSearch]);
+
+  const canReconcileAdvances =
+    activeRole !== 'Resident' &&
+    !isAdminResidentPreview &&
+    hasPermission('Payments', 'Can_Edit') &&
+    hasPermission('Bill Wise Details', 'Can_Edit');
+
+  const handleReconcileAdvances = async () => {
+    if (!canReconcileAdvances || reconcilingAdvance) return;
+    setReconcilingAdvance(true);
+    setReconcileMessage('');
+    setReconcileError('');
+    try {
+      const res = await reconcileAdvanceBalances();
+      setReconcileMessage(
+        tx(
+          language,
+          `Reconciled successfully: ${res.voidedLegacyRowsCount} legacy UNALLOCATED_ADVANCE row(s) marked Void (history preserved) and ${res.updatedReceiptsCount} receipt balance(s) synced.`,
+          `সফলভাবে সমন্বয় সম্পন্ন হয়েছে: ${res.voidedLegacyRowsCount}টি পুরানো UNALLOCATED_ADVANCE সারি Void হিসেবে চিহ্নিত (ইতিহাস সংরক্ষিত) এবং ${res.updatedReceiptsCount}টি রসিদের ব্যালেন্স আপডেট করা হয়েছে।`
+        )
+      );
+    } catch (err: any) {
+      setReconcileError(
+        err?.message ||
+          tx(language, 'Advance reconciliation failed.', 'অগ্রিম ব্যালেন্স সমন্বয় ব্যর্থ হয়েছে।')
+      );
+    } finally {
+      setReconcilingAdvance(false);
+    }
+  };
 
   // Selected invoices total sum
   const payableTotal = myInvoices
@@ -1536,7 +1596,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
                     : 'text-[#29352D]/70 hover:text-[#29352D]'
                 }`}
               >
-                {t.navAdvancePayments} ({advanceReceipts.length})
+                {t.navAdvancePayments} ({advanceSummary.rows.length})
               </button>
             </>
           )}
@@ -2369,7 +2429,7 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
           receiptNumberFilter ||
           fromDateFilter ||
           toDateFilter ||
-          (isStaffReceiptRegister && (selectedFyId !== 'ALL' || selectedMonth !== 0)) ||
+          (isStaffReceiptRegister && (selectedFyId !== defaultFyId || selectedMonth !== defaultMonth)) ||
           (activeRole === 'Resident' && residentMonth !== 0)
         );
         const residentHistoryIssue = classifyResidentPaymentHistoryIssue({
@@ -3399,32 +3459,206 @@ export const PaymentsView: React.FC<Props> = ({ initialSubTab = 'receipts' }) =>
 
       {/* SUBTAB 4: ADVANCE BALANCES */}
       {subTab === 'advances' && (
-        <div className="rounded-2xl border border-[#E8E1D4] bg-white overflow-hidden shadow-2xs">
-          <div className="p-4 border-b border-[#E8E1D4] bg-[#F7F4EC]">
-            <h3 className="font-bold text-[#29352D] text-sm">{tx(language, 'Advance Payments Register', 'অগ্রিম পেমেন্ট রেজিস্টার')}</h3>
-            <p className="text-xs text-gray-500">{tx(language, 'Unallocated payments held for future monthly billing', 'ভবিষ্যতের মাসিক বিলের জন্য সংরক্ষিত অসমন্বিত অগ্রিম টাকা')}</p>
+        <div className="rounded-2xl border border-[#E8E1D4] bg-white overflow-hidden shadow-2xs" data-testid="advance-payments-register">
+          <div className="p-4 border-b border-[#E8E1D4] bg-[#F7F4EC] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div>
+              <h3 className="font-bold text-[#29352D] text-sm">
+                {tx(language, 'Advance Payments Register', 'অগ্রিম পেমেন্ট রেজিস্টার')}
+              </h3>
+              <p className="text-xs text-gray-500">
+                {tx(
+                  language,
+                  'Authoritative Confirmed advance balances from Fund Inflow Register (Confirmed Received − Valid Bill-Wise Allocations)',
+                  'Fund Inflow Register অনুযায়ী নিশ্চিতকৃত অগ্রিম ব্যালেন্স (নিশ্চিত প্রাপ্তি − বৈধ বিল সমন্বয়)'
+                )}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-gray-400" />
+                <input
+                  type="text"
+                  value={advanceSearch}
+                  onChange={(e) => setAdvanceSearch(e.target.value)}
+                  placeholder={tx(language, 'Search receipt, txn, flat, owner...', 'রসিদ, ফ্ল্যাট, মালিক খুঁজুন...')}
+                  className="rounded-xl border border-[#E8E1D4] bg-white pl-8 pr-3 py-1.5 text-xs text-[#29352D] focus:border-[#536B4D] focus:outline-hidden"
+                />
+              </div>
+              {canReconcileAdvances && advanceSummary.needsReconciliation && (
+                <button
+                  type="button"
+                  disabled={reconcilingAdvance}
+                  onClick={handleReconcileAdvances}
+                  data-testid="reconcile-advances-button"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
+                >
+                  {reconcilingAdvance ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                  <span>{tx(language, 'Reconcile Advance Balances', 'অগ্রিম ব্যালেন্স সমন্বয় করুন')}</span>
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="p-6 space-y-4">
-            {advanceReceipts.map((rec) => (
-              <div
-                key={rec.Transaction_ID}
-                className="flex items-center justify-between p-4 rounded-xl bg-amber-50/60 border border-amber-200 text-xs"
-              >
-                <div>
-                  <span className="font-bold text-amber-900 text-sm">{tx(language, 'Flat', 'ফ্ল্যাট')} {rec.Flat_No} • {rec.Owner_Name}</span>
-                  <p className="text-gray-600 mt-0.5">
-                    {tx(language, 'Receipt:', 'রসিদ:')} {rec.Receipt_Number || rec.Transaction_ID} | {tx(language, 'Received:', 'প্রাপ্তি:')} ₹{fmtAmt(rec.Received_Amount)} {tx(language, 'via', 'মাধ্যমে')} {rec.Received_Mode}
-                  </p>
-                </div>
-                <div className="text-right">
-                  <span className="text-[10px] text-gray-500 block">{tx(language, 'Available Advance Credit', 'উপলব্ধ অগ্রিম স্থিতি')}</span>
-                  <span className="text-lg font-bold text-amber-900">₹{fmtAmt(rec.Unallocated_Amount)}</span>
-                </div>
+          <div className="p-4 space-y-4">
+            {/* Society Advance Summary Cards */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] p-3">
+                <span className="text-[11px] text-gray-500 block">
+                  {tx(language, 'Advance Receipts', 'অগ্রিম রসিদ সংখ্যা')}
+                </span>
+                <strong className="text-lg text-[#29352D]">{advanceSummary.rows.length}</strong>
               </div>
-            ))}
-            {advanceReceipts.length === 0 && (
-              <p className="text-xs text-gray-500 italic text-center p-6">{tx(language, 'No advance balances remaining.', 'কোনো অগ্রিম স্থিতি অবশিষ্ট নেই।')}</p>
+              <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] p-3">
+                <span className="text-[11px] text-gray-500 block">
+                  {tx(language, 'Original Received Total', 'মোট প্রাপ্ত পরিমাণ')}
+                </span>
+                <strong className="text-lg text-[#29352D]">₹{fmtAmt(advanceSummary.totalOriginalReceived)}</strong>
+              </div>
+              <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] p-3">
+                <span className="text-[11px] text-gray-500 block">
+                  {tx(language, 'Valid Allocations Total', 'মোট বৈধ বিল সমন্বয়')}
+                </span>
+                <strong className="text-lg text-[#29352D]">₹{fmtAmt(advanceSummary.totalAllocated)}</strong>
+              </div>
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3">
+                <span className="text-[11px] text-amber-800 font-semibold block">
+                  {tx(language, 'Total Society Available Advance', 'সোসাইটির মোট উপলব্ধ অগ্রিম')}
+                </span>
+                <strong className="text-lg text-amber-900" data-testid="society-total-available-advance">
+                  ₹{fmtAmt(advanceSummary.totalAvailableAdvance)}
+                </strong>
+              </div>
+            </div>
+
+            {reconcileMessage && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-900 flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>{reconcileMessage}</span>
+              </div>
+            )}
+
+            {reconcileError && (
+              <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-800 flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{reconcileError}</span>
+              </div>
+            )}
+
+            {advanceSummary.needsReconciliation && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-950 space-y-1.5" data-testid="advance-reconciliation-banner">
+                <div className="flex items-center gap-2 font-bold">
+                  <AlertCircle className="h-4 w-4 text-amber-700 shrink-0" />
+                  <span>
+                    {tx(
+                      language,
+                      'Legacy UNALLOCATED_ADVANCE rows / balance mismatch detected (excluded automatically from invoice totals)',
+                      'পুরানো UNALLOCATED_ADVANCE সারি / ব্যালেন্স অমিল শনাক্ত হয়েছে (বিলের হিসাব থেকে স্বয়ংক্রিয়ভাবে বাদ দেওয়া হয়েছে)'
+                    )}
+                  </span>
+                </div>
+                <p className="text-[11px] text-amber-900">
+                  {tx(
+                    language,
+                    `${advanceSummary.legacyInvalidRows.length} invalid placeholder row(s) and ${advanceSummary.receiptMismatches.length} receipt balance mismatch(es) found. Historical rows are never deleted; click "Reconcile Advance Balances" to mark placeholder rows Void and sync Fund Inflow Register.`,
+                    `${advanceSummary.legacyInvalidRows.length}টি অবৈধ প্লেসহোল্ডার সারি এবং ${advanceSummary.receiptMismatches.length}টি রসিদ ব্যালেন্স অমিল পাওয়া গেছে। পুরানো রেকর্ড মুছে ফেলা হয় না; প্লেসহোল্ডার সারি Void চিহ্নিত করে ব্যালেন্স সিঙ্ক করতে "অগ্রিম ব্যালেন্স সমন্বয় করুন" ক্লিক করুন।`
+                  )}
+                </p>
+                {advanceSummary.legacyInvalidRows.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {advanceSummary.legacyInvalidRows.slice(0, 6).map((issue, idx) => (
+                      <span
+                        key={`${issue.allocationId}-${idx}`}
+                        className="inline-flex items-center rounded-md bg-white border border-amber-200 px-2 py-0.5 font-mono text-[10px] text-amber-900"
+                      >
+                        {issue.allocationId || 'ROW'} • {issue.transactionId} • {issue.invoiceId || '#N/A'} (₹{fmtAmt(issue.allocatedAmount)})
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {filteredAdvanceRows.length === 0 ? (
+              <p className="text-xs text-gray-500 italic text-center p-6">
+                {tx(language, 'No advance balances remaining.', 'কোনো অগ্রিম স্থিতি অবশিষ্ট নেই।')}
+              </p>
+            ) : (
+              <div className="rounded-xl border border-[#E8E1D4] overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#536B4D] text-white">
+                    <tr>
+                      <th className="px-3 py-2.5 font-semibold whitespace-nowrap">{tx(language, 'Receipt Number', 'রসিদ নম্বর')}</th>
+                      <th className="px-3 py-2.5 font-semibold whitespace-nowrap">{tx(language, 'Transaction ID', 'লেনদেন আইডি')}</th>
+                      <th className="px-3 py-2.5 font-semibold whitespace-nowrap">{tx(language, 'Flat No', 'ফ্ল্যাট')}</th>
+                      <th className="px-3 py-2.5 font-semibold whitespace-nowrap">{tx(language, 'Owner Name', 'মালিকের নাম')}</th>
+                      <th className="px-3 py-2.5 font-semibold whitespace-nowrap">{tx(language, 'Ownership ID', 'মালিকানা আইডি')}</th>
+                      <th className="px-3 py-2.5 font-semibold whitespace-nowrap">{tx(language, 'Date Received', 'প্রাপ্তির তারিখ')}</th>
+                      <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">{tx(language, 'Original Received', 'মোট প্রাপ্তি')}</th>
+                      <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">{tx(language, 'Total Allocated', 'মোট সমন্বয়')}</th>
+                      <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">{tx(language, 'Available Advance', 'উপলব্ধ অগ্রিম')}</th>
+                      <th className="px-3 py-2.5 font-semibold whitespace-nowrap">{tx(language, 'Payment Mode', 'পেমেন্ট মাধ্যম')}</th>
+                      <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">{tx(language, 'Receipt', 'রসিদ')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E8E1D4]">
+                    {filteredAdvanceRows.map((row) => (
+                      <tr
+                        key={row.transactionId}
+                        data-testid={`advance-row-${row.transactionId}`}
+                        className={row.needsReconciliation ? 'bg-amber-50/40 hover:bg-amber-50/70' : 'bg-white hover:bg-neutral-50'}
+                      >
+                        <td className="px-3 py-2.5 font-bold text-[#29352D] whitespace-nowrap">
+                          {row.receiptNumber || '—'}
+                        </td>
+                        <td className="px-3 py-2.5 font-mono text-[11px] text-[#536B4D] whitespace-nowrap">
+                          {row.transactionId}
+                        </td>
+                        <td className="px-3 py-2.5 font-bold text-[#29352D] whitespace-nowrap">
+                          {row.flatNo || row.propertyId || '—'}
+                        </td>
+                        <td className="px-3 py-2.5 whitespace-nowrap">
+                          {row.ownerName || '—'}
+                        </td>
+                        <td className="px-3 py-2.5 font-mono text-[11px] text-gray-600 whitespace-nowrap">
+                          {row.ownershipId || '—'}
+                        </td>
+                        <td className="px-3 py-2.5 whitespace-nowrap">
+                          {row.dateReceived ? formatDateDisplay(row.dateReceived) : '—'}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-medium whitespace-nowrap">
+                          ₹{fmtAmt(row.originalReceivedAmount)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right text-gray-700 whitespace-nowrap">
+                          ₹{fmtAmt(row.totalAllocatedAmount)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                          <span className="inline-block rounded-md bg-amber-100 px-2 py-0.5 font-bold text-amber-900">
+                            ₹{fmtAmt(row.availableAdvanceBalance)}
+                          </span>
+                          {row.needsReconciliation && (
+                            <span className="block text-[10px] text-amber-800 mt-0.5">
+                              {tx(language, 'Needs reconciliation', 'সমন্বয় প্রয়োজন')}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 whitespace-nowrap">
+                          {row.paymentMode || '—'}
+                        </td>
+                        <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => setPreviewReceipt(row.receipt)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#E8E1D4] bg-white px-2 py-1 text-[11px] font-semibold text-[#536B4D] hover:bg-[#F7F4EC] cursor-pointer"
+                          >
+                            <Eye className="h-3 w-3" />
+                            <span>{tx(language, 'View', 'দেখুন')}</span>
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
         </div>

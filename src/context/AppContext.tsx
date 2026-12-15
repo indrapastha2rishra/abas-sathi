@@ -224,37 +224,60 @@ interface AppContextType {
     previousMeterReading?: number;
     meterResetApproved?: boolean;
     meterResetReason?: string;
-  }) => Promise<InvoiceRegister>;
-  generateInvoicesBatch: (items: Array<{
-    propertyId: string;
-    flatNo?: string;
-    rateId: string;
-    billingDate?: string;
-    billPeriodFrom: string;
-    billPeriodTo: string;
-    dueDate: string;
-    lateFee?: number;
-    discount?: number;
-    adjustment?: number;
-    invoiceDescription?: string;
-    remarks?: string;
-    quantity?: number;
-    electricityMeterReading?: number;
-    electricityMeterReadingDate?: string;
-    previousMeterReading?: number;
-    meterResetApproved?: boolean;
-    meterResetReason?: string;
-  }>) => Promise<{
+    adjustAdvance?: boolean;
+  }) => Promise<InvoiceRegister & {
+    advanceAdjusted?: number;
+    advanceUsage?: Array<{
+      transactionId: string;
+      receiptNumber: string;
+      dateOfReceived: string;
+      adjustedAmount: number;
+      remainingAdvance: number;
+    }>;
+  }>;
+  generateInvoicesBatch: (
+    items: Array<{
+      propertyId: string;
+      flatNo?: string;
+      rateId: string;
+      billingDate?: string;
+      billPeriodFrom: string;
+      billPeriodTo: string;
+      dueDate: string;
+      lateFee?: number;
+      discount?: number;
+      adjustment?: number;
+      invoiceDescription?: string;
+      remarks?: string;
+      quantity?: number;
+      electricityMeterReading?: number;
+      electricityMeterReadingDate?: string;
+      previousMeterReading?: number;
+      meterResetApproved?: boolean;
+      meterResetReason?: string;
+      adjustAdvance?: boolean;
+    }>,
+    options?: { adjustAdvance?: boolean }
+  ) => Promise<{
     summary: {
       totalSelected: number;
       successCount: number;
       failedCount: number;
       duplicateCount: number;
       totalAmount: number;
+      totalAdvanceAdjusted?: number;
+      totalOutstandingAmount?: number;
     };
     generatedInvoices: InvoiceRegister[];
     failures: Array<{ propertyId: string; flatNo: string; reason: string }>;
     duplicates: Array<{ propertyId: string; flatNo: string; reason: string }>;
+    advanceUsageByInvoiceId?: Record<string, Array<{
+      transactionId: string;
+      receiptNumber: string;
+      dateOfReceived: string;
+      adjustedAmount: number;
+      remainingAdvance: number;
+    }>>;
   }>;
   fetchElectricityPreviousReadings: () => Promise<Record<string, ElectricityReadingSnapshot>>;
 
@@ -289,6 +312,18 @@ interface AppContextType {
     allocations: BillWiseDetails[];
     transactionId: string;
     receiptNo: string;
+  }>;
+
+  reconcileAdvanceBalances: () => Promise<{
+    voidedLegacyRowsCount: number;
+    voidedAllocationIds: string[];
+    updatedReceiptsCount: number;
+    updatedReceipts: Array<{
+      Transaction_ID: string;
+      Receipt_Number: string;
+      Previous_Unallocated_Amount: number;
+      Unallocated_Amount: number;
+    }>;
   }>;
 
   addExpense: (params: Omit<ExpenseRegister, 'Expense_ID' | 'Voucher_No' | 'Created_At' | 'Created_By' | 'Approved_At' | 'Approved_By' | 'Cancelled_At' | 'Cancelled_By' | 'Cancellation_Reason'>) => Promise<ExpenseRegister>;
@@ -665,8 +700,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     // ledger. Reusing the same ID makes an ambiguous network retry idempotent.
     const idempotentActions = new Set([
       'createRecord','updateRecord','cancelRecord','generateInvoice','generateInvoicesBatch','cancelInvoice',
-      'submitPayment','confirmPayment','rejectPayment','allocatePayment','recordConfirmedPayment','createExpense',
-      'updateExpense','approveExpense','markExpensePaid','cancelExpense',
+      'submitPayment','confirmPayment','rejectPayment','allocatePayment','recordConfirmedPayment','reconcileAdvanceBalances',
+      'createExpense','updateExpense','approveExpense','markExpensePaid','cancelExpense',
       'postOpeningBalances','finalizeYearEndClosing'
     ]);
     const heavyReadActions = new Set(['getDashboardSummary','getRoleDashboardData','getDashboardData','getReports','getFundBalanceSummary','getYearEndClosingPreview']);
@@ -702,11 +737,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
           moduleDataCache.current.clear();
           invalidateScopedSnapshotModules(scopeKey);
           clearPeriodPageCache();
-          if (['generateInvoice', 'generateInvoicesBatch', 'cancelInvoice', 'submitPayment', 'confirmPayment', 'rejectPayment', 'allocatePayment', 'recordConfirmedPayment', 'createExpense', 'updateExpense', 'approveExpense', 'markExpensePaid', 'cancelExpense'].includes(action)) {
+          if (['generateInvoice', 'generateInvoicesBatch', 'cancelInvoice', 'submitPayment', 'confirmPayment', 'rejectPayment', 'allocatePayment', 'recordConfirmedPayment', 'reconcileAdvanceBalances', 'createExpense', 'updateExpense', 'approveExpense', 'markExpensePaid', 'cancelExpense'].includes(action)) {
             setPeriodDataRevision((v) => v + 1);
           }
         }
-        if (['confirmPayment','recordConfirmedPayment','markExpensePaid','cancelExpense','postOpeningBalances','finalizeYearEndClosing'].includes(action)) {
+        if (['generateInvoice','generateInvoicesBatch','confirmPayment','allocatePayment','recordConfirmedPayment','reconcileAdvanceBalances','markExpensePaid','cancelExpense','postOpeningBalances','finalizeYearEndClosing'].includes(action)) {
           clearFundBalanceCache(saved.societyCode, saved.user?.userId);
         }
         try {
@@ -873,7 +908,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       dashboard: activeRole === 'Resident' ? ['properties','owners','ownershipHistory','tenants','financialYears','invoices','receipts','billWiseDetails','activityRequests','notices','gallery','galleryPhotos','propertyUtilityDetails'] : ['properties','owners','ownershipHistory','tenants','rates','financialYears','invoices','receipts','billWiseDetails','activityRequests','notices','gallery','galleryPhotos','expenses','bankAccounts','preventiveMaintenance'],
       properties_all: ['properties','owners','ownershipHistory','tenants'], properties_owners: ['properties','owners','ownershipHistory','tenants'],
       properties_history: ['ownershipHistory','owners','properties','tenants'], properties_tenants: ['tenants','properties','owners','ownershipHistory'],
-      invoices_generate: ['properties','rates','ownershipHistory','owners','invoices','ratePropertyMapping'],
+      invoices_generate: ['properties','rates','ownershipHistory','owners','invoices','ratePropertyMapping','receipts','billWiseDetails'],
       invoices_register: activeRole === 'Resident'
         ? ['financialYears','properties','owners','rates','ratePropertyMapping','ownershipHistory','billWiseDetails','receipts']
         : ['financialYears','properties','owners','rates','ratePropertyMapping','ownershipHistory','billWiseDetails'],
@@ -897,6 +932,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       reports_property_due: ['invoices','receipts','billWiseDetails','properties','owners','ownershipHistory'],
       reports_owner_due: ['invoices','receipts','billWiseDetails','properties','owners','ownershipHistory'],
       reports_ownership_due: ['invoices','receipts','billWiseDetails','properties','owners','ownershipHistory'],
+      reports_ownership_statement: ['invoices','receipts','billWiseDetails','properties','owners','ownershipHistory','financialYears','rates'],
       reports_balancesheet: ['invoices','receipts','expenses','bankAccounts','accountHeads','financialYears'],
       reports_year_end: ['financialYears','bankAccounts'],
       financial_rv: ['accountHeads','financialYears'], financial_pv: ['accountHeads','financialYears'], financial_jv: ['accountHeads','financialYears'], financial_cv: ['accountHeads','financialYears'],
@@ -2226,18 +2262,48 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     setInvoices(prev=>prev.map(x=>x.InvoiceID===invoiceId?{...x,Invoice_Status:'Cancelled',Cancellation_Reason:reason}:x));
   };
 
+  const applyAdvanceMutationResults = (data: any) => {
+    const rawAllocations = Array.isArray(data?.allocationRows) ? data.allocationRows : [];
+    const newAllocRows = rawAllocations.length > 0 ? (normalizeModuleRows(rawAllocations) as BillWiseDetails[]) : [];
+    if (newAllocRows.length > 0) {
+      setBillAllocations((prev) => {
+        const seen = new Set(newAllocRows.map((a) => String(a.Allocation_ID || '').trim().toUpperCase()).filter(Boolean));
+        return [...newAllocRows, ...prev.filter((a) => !seen.has(String(a.Allocation_ID || '').trim().toUpperCase()))];
+      });
+    }
+    const rawReceiptUpdates = Array.isArray(data?.receiptUpdates) ? data.receiptUpdates : [];
+    if (rawReceiptUpdates.length > 0) {
+      const updateByTxn = new Map<string, number>();
+      rawReceiptUpdates.forEach((u: any) => {
+        const txnKey = String(u?.Transaction_ID || '').trim().toUpperCase();
+        if (txnKey && Number.isFinite(Number(u?.Unallocated_Amount))) {
+          updateByTxn.set(txnKey, Math.max(0, roundMoney(Number(u.Unallocated_Amount))));
+        }
+      });
+      if (updateByTxn.size > 0) {
+        setReceipts((prev) =>
+          prev.map((rec) => {
+            const k = String(rec.Transaction_ID || '').trim().toUpperCase();
+            if (!updateByTxn.has(k)) return rec;
+            return { ...rec, Unallocated_Amount: updateByTxn.get(k)! };
+          })
+        );
+      }
+    }
+  };
+
   // Generate invoice on the server; UI state changes only after server confirmation.
   const generateInvoice = async (params: {
     propertyId: string; rateId: string; billingDate?: string; billPeriodFrom: string; billPeriodTo: string; dueDate: string;
     lateFee?: number; discount?: number; adjustment?: number; invoiceDescription?: string; remarks?: string; quantity?: number;
     electricityMeterReading?: number; electricityMeterReadingDate?: string; previousMeterReading?: number;
-    meterResetApproved?: boolean; meterResetReason?: string;
-  }): Promise<InvoiceRegister> => {
+    meterResetApproved?: boolean; meterResetReason?: string; adjustAdvance?: boolean;
+  }): Promise<InvoiceRegister & { advanceAdjusted?: number; advanceUsage?: any[] }> => {
     const result: any = await apiCall('generateInvoice', { ...params });
     const rawInvoice = result.data?.invoice;
     const normalizedInv = rawInvoice ? (normalizeModuleRows([rawInvoice])[0] as InvoiceRegister) : undefined;
     if (!normalizedInv) throw new Error('The server did not return the generated invoice. Refresh the invoice register before retrying.');
-    const invoice: InvoiceRegister = {
+    const invoice: InvoiceRegister & { advanceAdjusted?: number; advanceUsage?: any[] } = {
       ...normalizedInv,
       Created_By_Name:
         normalizedInv.Created_By_Name ||
@@ -2249,18 +2315,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         (String(normalizedInv.Approved_By || '').trim().toUpperCase() === String(currentUser.UserID || '').trim().toUpperCase()
           ? currentUser.Full_Name
           : undefined),
+      advanceAdjusted: Number(result.data?.advanceAdjusted || 0),
+      advanceUsage: Array.isArray(result.data?.advanceUsage) ? result.data.advanceUsage : [],
     };
     setInvoices(prev => [invoice, ...prev.filter(x => x.InvoiceID !== invoice.InvoiceID)]);
+    applyAdvanceMutationResults(result.data);
+    void refreshActiveData().catch(() => {});
     return invoice;
   };
 
-  const generateInvoicesBatch = async (items: Array<{
-    propertyId: string; flatNo?: string; rateId: string; billingDate?: string; billPeriodFrom: string; billPeriodTo: string; dueDate: string;
-    lateFee?: number; discount?: number; adjustment?: number; invoiceDescription?: string; remarks?: string; quantity?: number;
-    electricityMeterReading?: number; electricityMeterReadingDate?: string; previousMeterReading?: number;
-    meterResetApproved?: boolean; meterResetReason?: string;
-  }>) => {
-    const result: any = await apiCall('generateInvoicesBatch', { items });
+  const generateInvoicesBatch = async (
+    items: Array<{
+      propertyId: string; flatNo?: string; rateId: string; billingDate?: string; billPeriodFrom: string; billPeriodTo: string; dueDate: string;
+      lateFee?: number; discount?: number; adjustment?: number; invoiceDescription?: string; remarks?: string; quantity?: number;
+      electricityMeterReading?: number; electricityMeterReadingDate?: string; previousMeterReading?: number;
+      meterResetApproved?: boolean; meterResetReason?: string; adjustAdvance?: boolean;
+    }>,
+    options?: { adjustAdvance?: boolean }
+  ) => {
+    const result: any = await apiCall('generateInvoicesBatch', {
+      items,
+      ...(options?.adjustAdvance ? { adjustAdvance: true } : {}),
+    });
     const rawGenerated = Array.isArray(result.data?.generatedInvoices) ? result.data.generatedInvoices : [];
     const curUid = String(currentUser.UserID || '').trim().toUpperCase();
     const generatedInvoices = (normalizeModuleRows(rawGenerated) as InvoiceRegister[]).map((inv) => ({
@@ -2276,6 +2352,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       const seen = new Set(generatedInvoices.map((inv) => inv.InvoiceID));
       setInvoices((prev) => [...generatedInvoices, ...prev.filter((x) => !seen.has(x.InvoiceID))]);
     }
+    applyAdvanceMutationResults(result.data);
+    if (generatedInvoices.length > 0) {
+      void refreshActiveData().catch(() => {});
+    }
     return {
       summary: result.data?.summary || {
         totalSelected: items.length,
@@ -2283,10 +2363,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         failedCount: 0,
         duplicateCount: 0,
         totalAmount: generatedInvoices.reduce((s, inv) => s + toInvoiceAmount(inv.Net_Charge_Amount), 0),
+        totalAdvanceAdjusted: 0,
+        totalOutstandingAmount: generatedInvoices.reduce((s, inv) => s + toInvoiceAmount(inv.Outstanding_Amount), 0),
       },
       generatedInvoices,
       failures: Array.isArray(result.data?.failures) ? result.data.failures : [],
       duplicates: Array.isArray(result.data?.duplicates) ? result.data.duplicates : [],
+      advanceUsageByInvoiceId: result.data?.advanceUsageByInvoiceId || {},
     };
   };
 
@@ -2541,6 +2624,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     };
   };
 
+  const reconcileAdvanceBalances = async () => {
+    const result: any = await apiCall('reconcileAdvanceBalances', {});
+    const data = result?.data || {};
+    const voidedIds = new Set<string>(
+      (Array.isArray(data.voidedAllocationIds) ? data.voidedAllocationIds : [])
+        .map((id: unknown) => String(id || '').trim().toUpperCase())
+        .filter(Boolean)
+    );
+    if (voidedIds.size > 0) {
+      setBillAllocations((prev) =>
+        prev.map((row) =>
+          voidedIds.has(String(row.Allocation_ID || '').trim().toUpperCase())
+            ? ({
+                ...row,
+                Allocation_Status: 'Void',
+                Remarks: [String(row.Remarks || '').trim(), '[RECONCILED_LEGACY_ADVANCE]']
+                  .filter(Boolean)
+                  .join(' | '),
+              } as BillWiseDetails)
+            : row
+        )
+      );
+    }
+    applyAdvanceMutationResults({ receiptUpdates: data.updatedReceipts });
+    void refreshActiveData().catch(() => {});
+    return {
+      voidedLegacyRowsCount: Number(data.voidedLegacyRowsCount || 0),
+      voidedAllocationIds: Array.isArray(data.voidedAllocationIds) ? data.voidedAllocationIds : [],
+      updatedReceiptsCount: Number(data.updatedReceiptsCount || 0),
+      updatedReceipts: Array.isArray(data.updatedReceipts) ? data.updatedReceipts : [],
+    };
+  };
+
   // Create expense in the server ledger. Expenses always begin Pending Approval.
   const addExpense = async (params: Omit<ExpenseRegister,
     'Expense_ID' | 'Voucher_No' | 'Created_At' | 'Created_By' | 'Approved_At' | 'Approved_By' | 'Cancelled_At' | 'Cancelled_By' | 'Cancellation_Reason'
@@ -2744,6 +2860,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         submitResidentPayment,
         confirmAndAllocatePayment,
         recordConfirmedPayment,
+        reconcileAdvanceBalances,
         addExpense,
         updateExpense,
         approveExpense,

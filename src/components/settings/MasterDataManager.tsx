@@ -41,7 +41,8 @@ export const MasterDataManager: React.FC = () => {
     if(!selected)return;
     setLoading(true);setError('');
     try {
-      const session=JSON.parse(localStorage.getItem('abasSathiSession')||'{}');
+      let session:any={};
+      try{session=JSON.parse(localStorage.getItem('abasSathiSession')||'{}');}catch{session={};}
       const previewPayload=actualRole==='Admin'&&activeRole!=='Admin'?{previewRole:activeRole}:{};
       const schema:any=await authRequest({action:'getModuleSchema',token:session.token,module:selected.key,...previewPayload});
       const data:any=await authRequest({action:'getModuleData',token:session.token,module:selected.key,page:1,limit:200,...previewPayload});

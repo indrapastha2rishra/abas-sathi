@@ -523,7 +523,16 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
       return;
     }
 
-    if (!amount || Number(amount) <= 0) return;
+    if (!amount || Number(amount) <= 0) {
+      setFormError(
+        tx(
+          language,
+          'Please enter a valid expense amount greater than 0.',
+          'অনুগ্রহ করে ০-এর বেশি একটি সঠিক খরচের পরিমাণ লিখুন।'
+        )
+      );
+      return;
+    }
     setSavingExpense(true);
     setFormError('');
     setActionError('');

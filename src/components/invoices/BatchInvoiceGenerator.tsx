@@ -9,12 +9,15 @@ import {
   AlertCircle,
   Calculator,
   CheckCircle2,
+  FileText,
+  Layers,
   Loader2,
   MessageCircle,
   Printer,
   RotateCcw,
   Search,
   Sparkles,
+  Wallet,
   Zap,
 } from 'lucide-react';
 import {
@@ -30,6 +33,11 @@ import {
   resolveRateUnitAmount,
   toIsoDateOnly,
 } from '../../utils/invoiceGenerationHelpers';
+import {
+  AdvanceReceiptUsageItem,
+  computeBatchFifoAdvancePreview,
+  computeFifoAdvancePreviewForProperty,
+} from '../../utils/advancePaymentHelpers';
 import { isElectricityPurpose, normalizeCalculationMethod } from '../../utils/calculations';
 import { formatDateDisplay } from '../../utils/dateFormat';
 import { generateNextFormattedInvoiceNumber } from '../../utils/invoiceNumbering';
@@ -53,6 +61,14 @@ interface BatchInvoiceGeneratorProps {
   onInvoicesGenerated?: () => void;
 }
 
+type AdvanceUsageResultItem = Partial<AdvanceReceiptUsageItem> & {
+  transactionId: string;
+  receiptNumber: string;
+  dateOfReceived?: string;
+  adjustedAmount?: number;
+  remainingAdvance?: number;
+};
+
 interface BatchGenerationResult {
   summary: {
     totalSelected: number;
@@ -60,11 +76,21 @@ interface BatchGenerationResult {
     failedCount: number;
     duplicateCount: number;
     totalAmount: number;
+    totalAdvanceAdjusted?: number;
+    totalOutstandingAmount?: number;
   };
   generatedInvoices: InvoiceRegister[];
   failures: Array<{ propertyId: string; flatNo: string; reason: string }>;
   duplicates: Array<{ propertyId: string; flatNo: string; reason: string }>;
   previousReadingByInvoiceId: Record<string, number | null>;
+  advanceUsageByInvoiceId?: Record<string, AdvanceUsageResultItem[]>;
+}
+
+interface SingleGenerationResult {
+  invoice: InvoiceRegister;
+  advanceAdjusted: number;
+  advanceUsage: AdvanceUsageResultItem[];
+  previousReading: number | null;
 }
 
 function getTodayIso(): string {
@@ -107,15 +133,24 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
     rates,
     ratePropertyMappings,
     invoices,
+    receipts,
+    billAllocations,
     societySettings,
     activeRole,
     actualRole,
+    generateInvoice,
     generateInvoicesBatch,
     fetchElectricityPreviousReadings,
     setPreviewInvoice,
+    hasPermission,
     language,
     t,
   } = useApp();
+
+  const [generationMode, setGenerationMode] = useState<'batch' | 'single'>('batch');
+  const canAdjustAdvance = hasPermission('Bill Wise Details', 'Can_Edit');
+  const [adjustAdvance, setAdjustAdvance] = useState<boolean>(false);
+  const effectiveAdjustAdvance = canAdjustAdvance && adjustAdvance;
 
   const activePurposes = useMemo(() => getActiveInvoicePurposes(rates), [rates]);
   const [purpose, setPurpose] = useState<string>(() => {
@@ -363,10 +398,67 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
     previewRows.reduce((sum, r) => sum + (r.valid ? r.netChargeAmount : 0), 0)
   );
 
-  // Step 4: Submission & Batch Result
+  // Batch advance preview (FIFO across selected flats without double-spending any receipt)
+  const batchAdvancePreview = useMemo(
+    () =>
+      computeBatchFifoAdvancePreview({
+        items: previewRows.map((row) => ({
+          propertyId: row.property.PropertyID,
+          ownershipId: String(row.ownership?.Ownership_ID || ''),
+          invoiceAmount: row.netChargeAmount,
+          valid: row.valid,
+        })),
+        receipts,
+        billAllocations,
+      }),
+    [previewRows, receipts, billAllocations]
+  );
+
+  // Single-mode flat selection & live preview
+  const [singlePropertyId, setSinglePropertyId] = useState<string>('');
+  useEffect(() => {
+    if (!eligibilityList.length) return;
+    const stillValid = singlePropertyId && eligibilityByPropId.has(singlePropertyId);
+    if (!stillValid) {
+      const firstEligible = eligibilityList.find((e) => e.eligible) || eligibilityList[0];
+      if (firstEligible) setSinglePropertyId(firstEligible.property.PropertyID);
+    }
+  }, [eligibilityList, eligibilityByPropId, singlePropertyId]);
+
+  const singleEligibility = useMemo(
+    () => (singlePropertyId ? eligibilityByPropId.get(singlePropertyId) || null : null),
+    [singlePropertyId, eligibilityByPropId]
+  );
+
+  const singlePreviewRow = useMemo<ComputedInvoicePreviewRow | null>(() => {
+    if (!singleEligibility) return null;
+    const draft = getDraftForProperty(singleEligibility.property.PropertyID);
+    return computePropertyInvoicePreviewRow({
+      eligibility: singleEligibility,
+      draft,
+      userRole: actualRole,
+      purpose,
+    });
+  }, [singleEligibility, rowDrafts, defaultLateFee, defaultDiscount, defaultAdjustment, defaultReadingDate, actualRole, purpose]);
+
+  const singleAdvancePreview = useMemo(() => {
+    const pid = singleEligibility?.property.PropertyID || '';
+    const oid = String(singleEligibility?.ownership?.Ownership_ID || '');
+    const invAmt = singlePreviewRow?.valid ? singlePreviewRow.netChargeAmount : 0;
+    return computeFifoAdvancePreviewForProperty({
+      propertyId: pid,
+      ownershipId: oid,
+      invoiceAmount: invAmt,
+      receipts,
+      billAllocations,
+    });
+  }, [singleEligibility, singlePreviewRow, receipts, billAllocations]);
+
+  // Step 4: Submission & Result
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState<string>('');
   const [batchResult, setBatchResult] = useState<BatchGenerationResult | null>(null);
+  const [singleResult, setSingleResult] = useState<SingleGenerationResult | null>(null);
 
   const toggleSelectProperty = (propertyId: string, checked: boolean) => {
     setBatchResult(null);
@@ -392,6 +484,95 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
     setBatchResult(null);
     setSubmitError('');
     setSelectedPropertyIds([]);
+  };
+
+  const handleGenerateSingle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitError('');
+    setSingleResult(null);
+
+    if (!purpose) {
+      setSubmitError(tx(language, 'Please select an active billing Purpose.', 'একটি সক্রিয় বিলিং উদ্দেশ্য নির্বাচন করুন।'));
+      return;
+    }
+    if (!billPeriodFrom || !billPeriodTo || !dueDate || !billingDate) {
+      setSubmitError(
+        tx(language, 'Billing Date, Period From, Period To, and Due Date are required.', 'বিলিং তারিখ, সময়কাল শুরু, শেষ এবং শেষ তারিখ আবশ্যক।')
+      );
+      return;
+    }
+    if (toIsoDateOnly(billPeriodFrom) > toIsoDateOnly(billPeriodTo)) {
+      setSubmitError(
+        tx(language, 'Period From date cannot be later than Period To date.', 'সময়কাল শুরুর তারিখ শেষ তারিখের পর হতে পারে না।')
+      );
+      return;
+    }
+    if (!singleEligibility || !singleEligibility.eligible || !singleEligibility.rate) {
+      setSubmitError(
+        singleEligibility?.reason ||
+          tx(language, 'Please select an eligible flat before generating the invoice.', 'ইনভয়েস তৈরির আগে অনুগ্রহ করে একটি যোগ্য ফ্ল্যাট নির্বাচন করুন।')
+      );
+      return;
+    }
+    if (!singlePreviewRow || !singlePreviewRow.valid) {
+      setSubmitError(
+        singlePreviewRow?.error ||
+          tx(language, 'Please fix the validation issue before generating the invoice.', 'ইনভয়েস তৈরির আগে অনুগ্রহ করে ত্রুটিটি সংশোধন করুন।')
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const created = await generateInvoice({
+        propertyId: singlePreviewRow.property.PropertyID,
+        rateId: singleEligibility.rate.RateID,
+        billingDate,
+        billPeriodFrom,
+        billPeriodTo,
+        dueDate,
+        lateFee: singlePreviewRow.lateFee,
+        discount: singlePreviewRow.originalDiscount,
+        adjustment: singlePreviewRow.adjustment,
+        invoiceDescription: commonDescription.trim() || undefined,
+        remarks: commonRemarks.trim() || undefined,
+        quantity: singlePreviewRow.isElectricity ? (singlePreviewRow.unitsConsumed ?? 0) : 1,
+        electricityMeterReading:
+          singlePreviewRow.isElectricity && singlePreviewRow.currentReading !== null
+            ? singlePreviewRow.currentReading
+            : undefined,
+        electricityMeterReadingDate: singlePreviewRow.isElectricity ? singlePreviewRow.readingDate : undefined,
+        previousMeterReading:
+          singlePreviewRow.isElectricity && singlePreviewRow.previousReading !== null
+            ? singlePreviewRow.previousReading
+            : undefined,
+        meterResetApproved: singlePreviewRow.isElectricity && singlePreviewRow.meterResetApproved ? true : undefined,
+        meterResetReason:
+          singlePreviewRow.isElectricity && singlePreviewRow.meterResetApproved
+            ? singlePreviewRow.meterResetReason.trim()
+            : undefined,
+        adjustAdvance: effectiveAdjustAdvance,
+      });
+
+      setSingleResult({
+        invoice: created,
+        advanceAdjusted: Number(created.advanceAdjusted || 0),
+        advanceUsage: Array.isArray(created.advanceUsage) ? created.advanceUsage : [],
+        previousReading: singlePreviewRow.previousReading ?? null,
+      });
+      if (isElectric) {
+        fetchElectricityPreviousReadings()
+          .then((map) => setBackendReadingsMap(map || {}))
+          .catch(() => undefined);
+      }
+      onInvoicesGenerated?.();
+    } catch (err: any) {
+      setSubmitError(
+        err?.message || tx(language, 'Single invoice generation failed. Please review and retry.', 'একক ইনভয়েস তৈরি ব্যর্থ হয়েছে। তথ্য যাচাই করে আবার চেষ্টা করুন।')
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleGenerateBatch = async (e: React.FormEvent) => {
@@ -462,12 +643,15 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
           row.isElectricity && row.meterResetApproved
             ? row.meterResetReason.trim()
             : undefined,
+        adjustAdvance: effectiveAdjustAdvance,
       };
     });
 
     setSubmitting(true);
     try {
-      const result = await generateInvoicesBatch(payloadItems);
+      const result = await generateInvoicesBatch(payloadItems, {
+        adjustAdvance: effectiveAdjustAdvance,
+      });
       const previousReadingByInvoiceId: Record<string, number | null> = {};
       (result.generatedInvoices || []).forEach((inv) => {
         const key = String(inv.PropertyID || '').trim().toUpperCase();
@@ -493,13 +677,16 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
     }
   };
 
-  const handleOpenBatchWhatsApp = () => {
-    if (!batchResult || !batchResult.generatedInvoices.length) return;
+  const handleOpenWhatsAppForGeneratedInvoices = (
+    generatedList: InvoiceRegister[],
+    previousReadingByInvoiceId: Record<string, number | null>
+  ) => {
+    if (!generatedList.length) return;
     const socName = societySettings.societyName || translations.en.appName;
-    const bulkItems: BulkWhatsAppRecipientInput[] = batchResult.generatedInvoices.map((inv, idx) => {
+    const bulkItems: BulkWhatsAppRecipientInput[] = generatedList.map((inv, idx) => {
       const contact = resolveOwnerContactForRecord(inv, owners, ownerships);
       const prevReading =
-        batchResult.previousReadingByInvoiceId[inv.InvoiceID] ??
+        previousReadingByInvoiceId[inv.InvoiceID] ??
         lookupLatestElectricityReading({
           propertyId: inv.PropertyID,
           ownershipId: inv.Ownership_ID,
@@ -521,7 +708,11 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
           societyName: socName,
           ownerName: contact.ownerName,
           paidAmount: toInvoiceAmount(inv.Paid_Amount),
-          outstandingAmount: toInvoiceAmount(inv.Outstanding_Amount || inv.Net_Charge_Amount),
+          outstandingAmount: toInvoiceAmount(
+            inv.Outstanding_Amount !== undefined && inv.Outstanding_Amount !== null && String(inv.Outstanding_Amount).trim() !== ''
+              ? inv.Outstanding_Amount
+              : inv.Net_Charge_Amount
+          ),
           previousMeterReading: prevReading,
           unitsConsumed: units,
         }),
@@ -532,13 +723,88 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
     onOpenBulkWhatsApp(
       bulkItems,
       `Send Generated Invoices via WhatsApp (${bulkItems.length})`,
+      previousReadingByInvoiceId
+    );
+  };
+
+  const handleOpenBatchWhatsApp = () => {
+    if (!batchResult || !batchResult.generatedInvoices.length) return;
+    handleOpenWhatsAppForGeneratedInvoices(
+      batchResult.generatedInvoices,
       batchResult.previousReadingByInvoiceId
     );
   };
 
+  const fmtCur = (val: number) =>
+    roundMoney(val).toLocaleString('en-IN', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+
   return (
     <div className="space-y-5" data-testid="batch-invoice-generator">
-      <form onSubmit={handleGenerateBatch} className="space-y-5 text-xs">
+      {/* Generation Mode Switcher: Batch vs Single */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-[#E8E1D4] bg-white p-4 shadow-2xs">
+        <div>
+          <h2 className="text-sm font-bold text-[#29352D]">
+            {tx(language, 'Invoice Generation Mode', 'ইনভয়েস তৈরির মোড')}
+          </h2>
+          <p className="text-[11px] text-gray-500">
+            {generationMode === 'single'
+              ? tx(
+                  language,
+                  'Generate a single flat invoice with optional FIFO advance balance adjustment.',
+                  'ঐচ্ছিক FIFO অগ্রিম সমন্বয়সহ একটি ফ্ল্যাটের জন্য একক ইনভয়েস তৈরি করুন।'
+                )
+              : tx(
+                  language,
+                  'Generate invoices for multiple eligible flats together with optional FIFO advance adjustment.',
+                  'ঐচ্ছিক FIFO অগ্রিম সমন্বয়সহ একসাথে একাধিক যোগ্য ফ্ল্যাটের ইনভয়েস তৈরি করুন।'
+                )}
+          </p>
+        </div>
+        <div className="inline-flex rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] p-1 gap-1 self-start sm:self-auto">
+          <button
+            type="button"
+            data-testid="mode-batch-invoice"
+            onClick={() => {
+              setGenerationMode('batch');
+              setSubmitError('');
+              setSingleResult(null);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+              generationMode === 'batch'
+                ? 'bg-[#536B4D] text-white shadow-2xs'
+                : 'text-[#29352D] hover:bg-white/70'
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5" />
+            <span>{tx(language, 'Batch Invoice Generation', 'ব্যাচ ইনভয়েস তৈরি')}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="mode-single-invoice"
+            onClick={() => {
+              setGenerationMode('single');
+              setSubmitError('');
+              setBatchResult(null);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+              generationMode === 'single'
+                ? 'bg-[#536B4D] text-white shadow-2xs'
+                : 'text-[#29352D] hover:bg-white/70'
+            }`}
+          >
+            <FileText className="h-3.5 w-3.5" />
+            <span>{tx(language, 'Single Invoice Generation', 'একক ইনভয়েস তৈরি')}</span>
+          </button>
+        </div>
+      </div>
+
+      <form
+        onSubmit={generationMode === 'single' ? handleGenerateSingle : handleGenerateBatch}
+        className="space-y-5 text-xs"
+      >
         {/* STEP 1: Common Invoice Info */}
         <section className="rounded-2xl border border-[#E8E1D4] bg-white p-5 shadow-2xs space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#E8E1D4] pb-3">
@@ -584,6 +850,7 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                     setPurpose(e.target.value);
                     setSelectedRateScheduleId('AUTO');
                     setBatchResult(null);
+                    setSingleResult(null);
                     setSubmitError('');
                   }}
                   className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 font-semibold text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
@@ -607,6 +874,7 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                   onChange={(e) => {
                     setSelectedRateScheduleId(e.target.value);
                     setBatchResult(null);
+                    setSingleResult(null);
                   }}
                   className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 font-medium text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
                 >
@@ -719,6 +987,376 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
           )}
         </section>
 
+        {generationMode === 'single' ? (
+          <>
+            {/* SINGLE MODE STEP 2: Flat Selection */}
+            <section className="rounded-2xl border border-[#E8E1D4] bg-white p-5 shadow-2xs space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#E8E1D4] pb-3">
+                <div>
+                  <h2 className="text-base font-bold text-[#29352D]">
+                    {tx(language, `Step 2: Select Flat for ${purpose || 'Single Invoice'}`, `ধাপ ২: ${purpose || 'একক ইনভয়েস'}-এর জন্য ফ্ল্যাট নির্বাচন করুন`)}
+                  </h2>
+                  <p className="text-[11px] text-gray-500">
+                    {tx(
+                      language,
+                      'Available advance is strictly matched to the selected Flat (PropertyID) and its current Ownership_ID.',
+                      'উপলব্ধ অগ্রিম শুধুমাত্র নির্বাচিত ফ্ল্যাট (PropertyID) ও তার বর্তমান Ownership_ID অনুযায়ী যাচাই করা হয়।'
+                    )}
+                  </p>
+                </div>
+                {singleEligibility && (
+                  <div className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-1.5 text-xs font-semibold text-emerald-900">
+                    <Wallet className="h-3.5 w-3.5 text-emerald-700" />
+                    <span>{tx(language, 'Available Advance:', 'উপলব্ধ অগ্রিম:')}</span>
+                    <strong data-testid="single-available-advance">₹{fmtCur(singleAdvancePreview.availableAdvance)}</strong>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+                <div>
+                  <label htmlFor="single-property-select" className="block font-semibold text-[#29352D] mb-1">
+                    {tx(language, 'Flat / Property *', 'ফ্ল্যাট / প্রপার্টি *')}
+                  </label>
+                  <select
+                    id="single-property-select"
+                    data-testid="single-property-select"
+                    value={singlePropertyId}
+                    onChange={(e) => {
+                      setSinglePropertyId(e.target.value);
+                      setSingleResult(null);
+                      setSubmitError('');
+                    }}
+                    className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 font-semibold text-[#29352D] focus:border-[#536B4D] focus:outline-hidden cursor-pointer"
+                  >
+                    {eligibilityList.map((item) => (
+                      <option key={item.property.PropertyID} value={item.property.PropertyID}>
+                        Flat {item.property.Flat_No}
+                        {item.property.Block_Tower ? ` (Block ${item.property.Block_Tower})` : ''} — {item.owner?.Owner_Name || 'No Owner'}
+                        {item.ownership?.Ownership_ID ? ` [${item.ownership.Ownership_ID}]` : ''}
+                        {item.eligible ? '' : ` — (${item.reason})`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {singleEligibility && (
+                  <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC]/70 p-3 space-y-1 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-[#29352D]">
+                        {tx(language, 'Flat', 'ফ্ল্যাট')} {singleEligibility.property.Flat_No} • {singleEligibility.owner?.Owner_Name || '—'}
+                      </span>
+                      {singleEligibility.eligible ? (
+                        <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                          {tx(language, 'Eligible', 'যোগ্য')}
+                        </span>
+                      ) : (
+                        <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                          {singleEligibility.reason}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-gray-600">
+                      {tx(language, 'Property:', 'প্রপার্টি:')}{' '}
+                      <span className="font-mono">{singleEligibility.property.PropertyID}</span> •{' '}
+                      {tx(language, 'Ownership:', 'মালিকানা:')}{' '}
+                      <span className="font-mono">{singleEligibility.ownership?.Ownership_ID || '—'}</span>
+                    </p>
+                    {singleEligibility.rate && (
+                      <p className="text-[11px] text-[#536B4D] font-semibold">
+                        {tx(language, 'Rate:', 'রেট:')} {singleEligibility.rate.RateID} (
+                        {normalizeCalculationMethod(singleEligibility.rate.Calculation_Method, singleEligibility.rate.Area_Basis)} @ ₹
+                        {resolveRateUnitAmount(singleEligibility.rate as unknown as Record<string, unknown>).toFixed(2)})
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* SINGLE MODE STEP 3: Calculation, Advance Payment Option & Submit */}
+            {singleEligibility && singlePreviewRow && (
+              <section className="rounded-2xl border border-[#E8E1D4] bg-white p-5 shadow-2xs space-y-4">
+                <div className="border-b border-[#E8E1D4] pb-3">
+                  <h2 className="text-base font-bold text-[#29352D]">
+                    {tx(language, 'Step 3: Invoice Calculation & Advance Payment Adjustment', 'ধাপ ৩: ইনভয়েস হিসাব ও অগ্রিম পেমেন্ট সমন্বয়')}
+                  </h2>
+                </div>
+
+                {(() => {
+                  const pid = singlePreviewRow.property.PropertyID;
+                  const draft = getDraftForProperty(pid);
+                  const canEditPrev =
+                    singlePreviewRow.isElectricity &&
+                    (!singlePreviewRow.hasPreviousReadingHistory || (actualRole === 'Admin' && draft.meterResetApproved));
+                  return (
+                    <div className="space-y-4">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
+                        {singlePreviewRow.isElectricity ? (
+                          <>
+                            <div>
+                              <label className="block font-semibold text-[#29352D] mb-1">
+                                {tx(language, 'Previous Reading', 'পূর্ববর্তী রিডিং')}
+                              </label>
+                              {canEditPrev ? (
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  value={draft.previousReadingInput}
+                                  onChange={(e) => updateRowDraft(pid, { previousReadingInput: e.target.value })}
+                                  className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-semibold text-[#29352D]"
+                                />
+                              ) : (
+                                <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 font-bold text-[#29352D]">
+                                  {singlePreviewRow.previousReading ?? '—'}
+                                </div>
+                              )}
+                            </div>
+                            <div>
+                              <label className="block font-semibold text-[#29352D] mb-1">
+                                {tx(language, 'Current Reading *', 'বর্তমান রিডিং *')}
+                              </label>
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                value={draft.currentReadingInput}
+                                onChange={(e) => updateRowDraft(pid, { currentReadingInput: e.target.value })}
+                                className="w-full rounded-xl border border-[#E8E1D4] bg-white px-3 py-2 text-xs font-semibold text-[#29352D]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block font-semibold text-[#29352D] mb-1">
+                                {tx(language, 'Reading Date *', 'রিডিং তারিখ *')}
+                              </label>
+                              <input
+                                type="date"
+                                value={draft.readingDate}
+                                onChange={(e) => updateRowDraft(pid, { readingDate: e.target.value })}
+                                className="w-full rounded-xl border border-[#E8E1D4] bg-white px-3 py-2 text-xs text-[#29352D]"
+                              />
+                            </div>
+                          </>
+                        ) : (
+                          <div>
+                            <label className="block font-semibold text-[#29352D] mb-1">
+                              {tx(language, 'Basis / Basic Charge', 'ভিত্তি / মূল চার্জ')}
+                            </label>
+                            <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 font-semibold text-[#29352D]">
+                              {singlePreviewRow.areaSqFt} {singlePreviewRow.unitOfMeasure} • ₹{singlePreviewRow.chargeAmount.toFixed(2)}
+                            </div>
+                          </div>
+                        )}
+
+                        <div>
+                          <label className="block font-semibold text-[#29352D] mb-1">{tx(language, 'Late Fee', 'বিলম্ব ফি')}</label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={draft.lateFee}
+                            onChange={(e) => updateRowDraft(pid, { lateFee: Number(e.target.value) })}
+                            className="w-full rounded-xl border border-[#E8E1D4] bg-white px-3 py-2 text-xs text-[#29352D]"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block font-semibold text-[#29352D] mb-1">{tx(language, 'Discount', 'ছাড়')}</label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={draft.discount}
+                            onChange={(e) => updateRowDraft(pid, { discount: Number(e.target.value) })}
+                            className="w-full rounded-xl border border-[#E8E1D4] bg-white px-3 py-2 text-xs text-[#29352D]"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block font-semibold text-[#29352D] mb-1">{tx(language, 'Adjustment (+/-)', 'সমন্বয় (+/-)')}</label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={draft.adjustment}
+                            onChange={(e) => updateRowDraft(pid, { adjustment: Number(e.target.value) })}
+                            className="w-full rounded-xl border border-[#E8E1D4] bg-white px-3 py-2 text-xs text-[#29352D]"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block font-semibold text-[#29352D] mb-1">{tx(language, 'Net Invoice Amount', 'নিট ইনভয়েস পরিমাণ')}</label>
+                          <div className="rounded-xl border border-[#536B4D]/30 bg-[#F7F4EC] px-3 py-2 font-bold text-[#536B4D]">
+                            ₹{singlePreviewRow.netChargeAmount.toFixed(2)}
+                          </div>
+                        </div>
+                      </div>
+
+                      {!singlePreviewRow.valid && singlePreviewRow.error && (
+                        <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-800">
+                          {singlePreviewRow.error}
+                        </div>
+                      )}
+
+                      {/* Adjust Available Advance Payment Checkbox & Preview */}
+                      <div
+                        data-testid="single-advance-panel"
+                        className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] p-4 space-y-3"
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <label
+                            className={`inline-flex items-start gap-2.5 ${
+                              canAdjustAdvance ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              data-testid="adjust-advance-checkbox"
+                              disabled={!canAdjustAdvance}
+                              checked={effectiveAdjustAdvance}
+                              onChange={(e) => setAdjustAdvance(e.target.checked)}
+                              className="mt-0.5 h-4 w-4 accent-[#536B4D]"
+                            />
+                            <span>
+                              <span className="block text-xs font-bold text-[#29352D]">
+                                {tx(language, 'Adjust Available Advance Payment', 'উপলব্ধ অগ্রিম পেমেন্ট সমন্বয় করুন')}
+                              </span>
+                              <span className="block text-[11px] text-gray-600">
+                                {canAdjustAdvance
+                                  ? tx(
+                                      language,
+                                      'Automatically adjusts Confirmed advance receipts strictly for this Flat & Ownership ID in FIFO (oldest first) order.',
+                                      'শুধুমাত্র এই ফ্ল্যাট ও Ownership ID-এর নিশ্চিতকৃত অগ্রিম রসিদ FIFO (পুরানো আগে) ক্রমে স্বয়ংক্রিয়ভাবে সমন্বয় করবে।'
+                                    )
+                                  : tx(
+                                      language,
+                                      'Requires "Bill Wise Details" Edit permission in Role_Permission to adjust advance.',
+                                      'অগ্রিম সমন্বয় করতে Role_Permission-এ "Bill Wise Details" সম্পাদনার অনুমতি প্রয়োজন।'
+                                    )}
+                              </span>
+                            </span>
+                          </label>
+                          <span className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-[#E8E1D4] px-3 py-1 text-xs font-semibold text-[#29352D]">
+                            <span>{tx(language, 'Available Advance:', 'উপলব্ধ অগ্রিম:')}</span>
+                            <strong className="text-emerald-700">₹{fmtCur(singleAdvancePreview.availableAdvance)}</strong>
+                          </span>
+                        </div>
+
+                        {effectiveAdjustAdvance && (
+                          <div data-testid="single-advance-preview" className="space-y-3 border-t border-[#E8E1D4] pt-3">
+                            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
+                              <div className="rounded-lg border border-[#E8E1D4] bg-white p-2.5">
+                                <span className="block text-[10px] text-gray-500">{tx(language, 'Invoice Amount', 'ইনভয়েস পরিমাণ')}</span>
+                                <strong className="text-sm text-[#29352D]">₹{fmtCur(singleAdvancePreview.invoiceAmount)}</strong>
+                              </div>
+                              <div className="rounded-lg border border-[#E8E1D4] bg-white p-2.5">
+                                <span className="block text-[10px] text-gray-500">{tx(language, 'Available Advance', 'উপলব্ধ অগ্রিম')}</span>
+                                <strong className="text-sm text-emerald-700">₹{fmtCur(singleAdvancePreview.availableAdvance)}</strong>
+                              </div>
+                              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2.5">
+                                <span className="block text-[10px] text-emerald-700">{tx(language, 'Advance Amount to be Adjusted', 'সমন্বয়যোগ্য অগ্রিম')}</span>
+                                <strong className="text-sm text-emerald-800" data-testid="single-preview-adjusted">
+                                  ₹{fmtCur(singleAdvancePreview.adjustedAmount)}
+                                </strong>
+                              </div>
+                              <div className="rounded-lg border border-[#E8E1D4] bg-white p-2.5">
+                                <span className="block text-[10px] text-gray-500">{tx(language, 'Remaining Advance', 'অবশিষ্ট অগ্রিম')}</span>
+                                <strong className="text-sm text-[#536B4D]" data-testid="single-preview-remaining-advance">
+                                  ₹{fmtCur(singleAdvancePreview.remainingAdvance)}
+                                </strong>
+                              </div>
+                              <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5">
+                                <span className="block text-[10px] text-amber-800">{tx(language, 'Outstanding Invoice Amount', 'বকেয়া ইনভয়েস পরিমাণ')}</span>
+                                <strong className="text-sm text-amber-900" data-testid="single-preview-outstanding">
+                                  ₹{fmtCur(singleAdvancePreview.outstandingInvoiceAmount)}
+                                </strong>
+                              </div>
+                            </div>
+
+                            {singleAdvancePreview.receiptUsages.length > 0 ? (
+                              <div className="rounded-lg border border-[#E8E1D4] bg-white overflow-x-auto">
+                                <table className="w-full text-left text-[11px]">
+                                  <thead className="bg-[#536B4D]/10 text-[#29352D]">
+                                    <tr>
+                                      <th className="px-2.5 py-1.5 font-semibold">{tx(language, 'FIFO Receipt No', 'FIFO রসিদ নং')}</th>
+                                      <th className="px-2.5 py-1.5 font-semibold">{tx(language, 'Transaction ID', 'ট্রানজেকশন আইডি')}</th>
+                                      <th className="px-2.5 py-1.5 font-semibold">{tx(language, 'Date Received', 'প্রাপ্তির তারিখ')}</th>
+                                      <th className="px-2.5 py-1.5 font-semibold text-right">{tx(language, 'Available Before', 'পূর্ববর্তী অগ্রিম')}</th>
+                                      <th className="px-2.5 py-1.5 font-semibold text-right">{tx(language, 'Adjusted Now', 'সমন্বিত')}</th>
+                                      <th className="px-2.5 py-1.5 font-semibold text-right">{tx(language, 'Remaining After', 'পরবর্তী অবশিষ্ট')}</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-[#E8E1D4]">
+                                    {singleAdvancePreview.receiptUsages.map((u) => (
+                                      <tr key={u.transactionId}>
+                                        <td className="px-2.5 py-1.5 font-semibold text-[#29352D]">{u.receiptNumber}</td>
+                                        <td className="px-2.5 py-1.5 font-mono text-gray-600">{u.transactionId}</td>
+                                        <td className="px-2.5 py-1.5 text-gray-600">{formatDateDisplay(u.dateOfReceived, '—')}</td>
+                                        <td className="px-2.5 py-1.5 text-right">₹{fmtCur(u.availableBefore)}</td>
+                                        <td className="px-2.5 py-1.5 text-right font-bold text-emerald-700">₹{fmtCur(u.usedAmount)}</td>
+                                        <td className="px-2.5 py-1.5 text-right font-semibold text-[#536B4D]">₹{fmtCur(u.remainingAfter)}</td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            ) : (
+                              <p className="text-[11px] text-gray-600 italic">
+                                {tx(
+                                  language,
+                                  'No confirmed advance balance is available for this Flat & Ownership ID. The invoice will be generated as Unpaid without advance deduction.',
+                                  'এই ফ্ল্যাট ও Ownership ID-এর জন্য কোনো নিশ্চিতকৃত অগ্রিম ব্যালেন্স নেই। অগ্রিম সমন্বয় ছাড়াই ইনভয়েসটি Unpaid হিসেবে তৈরি হবে।'
+                                )}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+                  {onCancel && (
+                    <button
+                      type="button"
+                      onClick={onCancel}
+                      className="rounded-xl border border-[#E8E1D4] bg-white px-4 py-2.5 text-xs font-semibold text-[#29352D] hover:bg-neutral-100 cursor-pointer"
+                    >
+                      {tx(language, 'Back to Register', 'রেজিস্টারে ফিরুন')}
+                    </button>
+                  )}
+                  <button
+                    type="submit"
+                    data-testid="generate-single-invoice-btn"
+                    disabled={submitting || !singleEligibility.eligible || !singlePreviewRow.valid}
+                    className="inline-flex items-center gap-2 rounded-xl bg-[#536B4D] px-5 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[#3F523A] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    {submitting ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>{tx(language, 'Generating Invoice...', 'ইনভয়েস তৈরি হচ্ছে...')}</span>
+                      </>
+                    ) : (
+                      <span>{tx(language, 'GENERATE INVOICE', 'ইনভয়েস তৈরি করুন')}</span>
+                    )}
+                  </button>
+                </div>
+
+                {submitError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-800 flex items-center gap-2"
+                  >
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>{submitError}</span>
+                  </div>
+                )}
+              </section>
+            )}
+          </>
+        ) : (
+          <>
         {/* STEP 2: Multi-Flat Selection */}
         <section className="rounded-2xl border border-[#E8E1D4] bg-white p-5 shadow-2xs space-y-3">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-[#E8E1D4] pb-3">
@@ -986,6 +1624,13 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                     <th className="px-2 py-2 font-semibold text-right">{tx(language, 'Discount', 'ছাড়')}</th>
                     <th className="px-2 py-2 font-semibold text-right">{tx(language, 'Adj (+/-)', 'সমন্বয় (+/-)')}</th>
                     <th className="px-2 py-2 font-semibold text-right">{tx(language, 'Net Amount', 'নিট পরিমাণ')}</th>
+                    {effectiveAdjustAdvance && (
+                      <>
+                        <th className="px-2 py-2 font-semibold text-right">{tx(language, 'Avail. Adv.', 'উপলব্ধ অগ্রিম')}</th>
+                        <th className="px-2 py-2 font-semibold text-right">{tx(language, 'Adv. Adjusted', 'সমন্বিত অগ্রিম')}</th>
+                        <th className="px-2 py-2 font-semibold text-right">{tx(language, 'Est. Due', 'সম্ভাব্য বকেয়া')}</th>
+                      </>
+                    )}
                     <th className="px-2 py-2 font-semibold">{tx(language, 'Status / Checks', 'অবস্থা / যাচাই')}</th>
                   </tr>
                 </thead>
@@ -997,6 +1642,7 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                     const canEditPrev =
                       row.isElectricity &&
                       (!row.hasPreviousReadingHistory || (actualRole === 'Admin' && draft.meterResetApproved));
+                    const advRow = batchAdvancePreview.byPropertyId[pid];
 
                     return (
                       <tr
@@ -1178,6 +1824,31 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                           ₹{row.netChargeAmount.toFixed(2)}
                         </td>
 
+                        {effectiveAdjustAdvance && (
+                          <>
+                            <td className="px-2 py-2 align-top text-right whitespace-nowrap text-gray-700">
+                              ₹{fmtCur(advRow?.availableAdvance || 0)}
+                            </td>
+                            <td className="px-2 py-2 align-top text-right whitespace-nowrap">
+                              <div className="font-bold text-emerald-700">
+                                ₹{fmtCur(advRow?.adjustedAmount || 0)}
+                              </div>
+                              {advRow && advRow.receiptUsages.length > 0 && (
+                                <div className="mt-0.5 space-y-0.5 text-[10px] text-gray-500">
+                                  {advRow.receiptUsages.map((u) => (
+                                    <div key={u.transactionId}>
+                                      {u.receiptNumber}: ₹{u.usedAmount.toFixed(2)}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-2 py-2 align-top text-right font-bold text-amber-800 whitespace-nowrap">
+                              ₹{fmtCur(advRow ? advRow.outstandingInvoiceAmount : row.netChargeAmount)}
+                            </td>
+                          </>
+                        )}
+
                         <td className="px-2 py-2 align-top min-w-[140px]">
                           {row.valid ? (
                             <span className="inline-block rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
@@ -1226,6 +1897,82 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
               </table>
             </div>
           )}
+
+          {/* Batch Advance Adjustment Option & Preview */}
+          <div
+            data-testid="batch-advance-panel"
+            className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] p-4 space-y-3"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <label
+                className={`inline-flex items-start gap-2.5 ${
+                  canAdjustAdvance ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  data-testid="adjust-advance-checkbox"
+                  disabled={!canAdjustAdvance}
+                  checked={effectiveAdjustAdvance}
+                  onChange={(e) => setAdjustAdvance(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-[#536B4D]"
+                />
+                <span>
+                  <span className="block text-xs font-bold text-[#29352D]">
+                    {tx(language, 'Adjust Available Advance Payment', 'উপলব্ধ অগ্রিম পেমেন্ট সমন্বয় করুন')}
+                  </span>
+                  <span className="block text-[11px] text-gray-600">
+                    {canAdjustAdvance
+                      ? tx(
+                          language,
+                          'Adjusts Confirmed advance receipts strictly matching each flat’s PropertyID + Ownership_ID in FIFO order.',
+                          'প্রতিটি ফ্ল্যাটের PropertyID ও Ownership_ID অনুযায়ী নিশ্চিতকৃত অগ্রিম রসিদ FIFO ক্রমে স্বয়ংক্রিয়ভাবে সমন্বয় করে।'
+                        )
+                      : tx(
+                          language,
+                          'Requires "Bill Wise Details" Edit permission in Role_Permission to adjust advance.',
+                          'অগ্রিম সমন্বয় করতে Role_Permission-এ "Bill Wise Details" সম্পাদনার অনুমতি প্রয়োজন।'
+                        )}
+                  </span>
+                </span>
+              </label>
+
+              {previewRows.length > 0 && (
+                <span className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-[#E8E1D4] px-3 py-1 text-xs font-semibold text-[#29352D]">
+                  <span>{tx(language, 'Available Advance (Selected):', 'উপলব্ধ অগ্রিম (নির্বাচিত):')}</span>
+                  <strong className="text-emerald-700">₹{fmtCur(batchAdvancePreview.totalAvailableAdvance)}</strong>
+                </span>
+              )}
+            </div>
+
+            {effectiveAdjustAdvance && previewRows.length > 0 && (
+              <div
+                data-testid="batch-advance-preview"
+                className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 border-t border-[#E8E1D4] pt-3 text-xs"
+              >
+                <div className="rounded-lg border border-[#E8E1D4] bg-white p-2.5">
+                  <span className="block text-[10px] text-gray-500">{tx(language, 'Invoice Amount', 'ইনভয়েস পরিমাণ')}</span>
+                  <strong className="text-sm text-[#29352D]">₹{fmtCur(batchAdvancePreview.totalInvoiceAmount)}</strong>
+                </div>
+                <div className="rounded-lg border border-[#E8E1D4] bg-white p-2.5">
+                  <span className="block text-[10px] text-gray-500">{tx(language, 'Available Advance', 'উপলব্ধ অগ্রিম')}</span>
+                  <strong className="text-sm text-emerald-700">₹{fmtCur(batchAdvancePreview.totalAvailableAdvance)}</strong>
+                </div>
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2.5">
+                  <span className="block text-[10px] text-emerald-700">{tx(language, 'Advance Amount to be Adjusted', 'সমন্বয়যোগ্য অগ্রিম')}</span>
+                  <strong className="text-sm text-emerald-800">₹{fmtCur(batchAdvancePreview.totalAdjustedAmount)}</strong>
+                </div>
+                <div className="rounded-lg border border-[#E8E1D4] bg-white p-2.5">
+                  <span className="block text-[10px] text-gray-500">{tx(language, 'Remaining Advance', 'অবশিষ্ট অগ্রিম')}</span>
+                  <strong className="text-sm text-[#536B4D]">₹{fmtCur(batchAdvancePreview.totalRemainingAdvance)}</strong>
+                </div>
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5">
+                  <span className="block text-[10px] text-amber-800">{tx(language, 'Outstanding Invoice Amount', 'বকেয়া ইনভয়েস পরিমাণ')}</span>
+                  <strong className="text-sm text-amber-900">₹{fmtCur(batchAdvancePreview.totalOutstandingInvoiceAmount)}</strong>
+                </div>
+              </div>
+            )}
+          </div>
 
           {/* Step 4 Action Bar */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl bg-[#F7F4EC] border border-[#E8E1D4] p-4">
@@ -1296,7 +2043,99 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
             </div>
           )}
         </section>
+          </>
+        )}
       </form>
+
+      {/* SINGLE INVOICE GENERATION RESULT */}
+      {singleResult && (
+        <section
+          data-testid="single-generation-summary"
+          className="rounded-2xl border border-emerald-200 bg-white p-5 shadow-2xs space-y-4"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#E8E1D4] pb-3">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="h-5 w-5 text-emerald-700" />
+              <div>
+                <h3 className="text-sm font-bold text-[#29352D]">
+                  {tx(language, 'Invoice Generated Successfully', 'ইনভয়েস সফলভাবে তৈরি হয়েছে')}
+                </h3>
+                <p className="text-[11px] text-gray-500">
+                  {singleResult.invoice.Invoice_Number} • Flat {singleResult.invoice.Flat_Number} •{' '}
+                  {singleResult.invoice.Owner_Name || '—'}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPreviewInvoice(singleResult.invoice)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3.5 py-2 text-xs font-bold text-[#29352D] hover:bg-[#EFE9DC] cursor-pointer"
+              >
+                <Printer className="h-3.5 w-3.5 text-[#536B4D]" />
+                <span>{tx(language, 'View / Print Invoice', 'ইনভয়েস দেখুন / প্রিন্ট')}</span>
+              </button>
+              {canUseWhatsAppMessaging(activeRole) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleOpenWhatsAppForGeneratedInvoices([singleResult.invoice], {
+                      [singleResult.invoice.InvoiceID]: singleResult.previousReading,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  <span>{tx(language, 'SEND VIA WHATSAPP', 'WhatsApp-এ পাঠান')}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] p-3">
+              <span className="text-[11px] text-gray-500 block">{tx(language, 'Invoice Amount', 'ইনভয়েস পরিমাণ')}</span>
+              <strong className="text-lg text-[#29352D]">₹{fmtCur(toInvoiceAmount(singleResult.invoice.Net_Charge_Amount))}</strong>
+            </div>
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
+              <span className="text-[11px] text-emerald-700 block">{tx(language, 'Advance Adjusted', 'অগ্রিম সমন্বিত')}</span>
+              <strong className="text-lg text-emerald-800">₹{fmtCur(singleResult.advanceAdjusted)}</strong>
+            </div>
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3">
+              <span className="text-[11px] text-amber-800 block">{tx(language, 'Outstanding Balance', 'বকেয়া পরিমাণ')}</span>
+              <strong className="text-lg text-amber-900">
+                ₹{fmtCur(
+                  singleResult.invoice.Outstanding_Amount !== undefined && singleResult.invoice.Outstanding_Amount !== null
+                    ? toInvoiceAmount(singleResult.invoice.Outstanding_Amount)
+                    : Math.max(0, toInvoiceAmount(singleResult.invoice.Net_Charge_Amount) - singleResult.advanceAdjusted)
+                )}
+              </strong>
+            </div>
+            <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] p-3">
+              <span className="text-[11px] text-gray-500 block">{tx(language, 'Invoice Status', 'ইনভয়েস অবস্থা')}</span>
+              <strong className="text-lg text-[#536B4D]">{singleResult.invoice.Invoice_Status}</strong>
+            </div>
+          </div>
+
+          {singleResult.advanceUsage.length > 0 && (
+            <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC]/70 p-3 text-xs space-y-1">
+              <p className="font-bold text-[#29352D]">{tx(language, 'Advance Receipts Applied (FIFO):', 'প্রয়োগকৃত অগ্রিম রসিদ (FIFO):')}</p>
+              <div className="flex flex-wrap gap-2">
+                {singleResult.advanceUsage.map((u) => (
+                  <span
+                    key={u.transactionId}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-900"
+                  >
+                    <span>{u.receiptNumber || u.transactionId}</span>
+                    <span>•</span>
+                    <span>₹{fmtCur(Number((u as any).usedAmount ?? (u as any).adjustedAmount ?? 0))}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* STEP 4 RESULTS: Batch Summary & Bulk WhatsApp */}
       {batchResult && (
@@ -1339,7 +2178,7 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 text-xs">
             <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] p-3">
               <span className="text-[11px] text-gray-500 block">{tx(language, 'Total Selected', 'মোট নির্বাচিত')}</span>
               <strong className="text-lg text-[#29352D]">{batchResult.summary.totalSelected}</strong>
@@ -1359,10 +2198,23 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
             <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] p-3">
               <span className="text-[11px] text-gray-500 block">{tx(language, 'Total Invoice Amount', 'মোট ইনভয়েস পরিমাণ')}</span>
               <strong className="text-lg text-[#536B4D]">
-                ₹{roundMoney(batchResult.summary.totalAmount).toLocaleString('en-IN', {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}
+                ₹{fmtCur(batchResult.summary.totalAmount)}
+              </strong>
+            </div>
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
+              <span className="text-[11px] text-emerald-700 block">{tx(language, 'Advance Adjusted', 'অগ্রিম সমন্বিত')}</span>
+              <strong className="text-lg text-emerald-800">
+                ₹{fmtCur(batchResult.summary.totalAdvanceAdjusted || 0)}
+              </strong>
+            </div>
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3">
+              <span className="text-[11px] text-amber-800 block">{tx(language, 'Total Outstanding', 'মোট বকেয়া')}</span>
+              <strong className="text-lg text-amber-900">
+                ₹{fmtCur(
+                  batchResult.summary.totalOutstandingAmount !== undefined
+                    ? batchResult.summary.totalOutstandingAmount
+                    : Math.max(0, roundMoney(batchResult.summary.totalAmount - (batchResult.summary.totalAdvanceAdjusted || 0)))
+                )}
               </strong>
             </div>
           </div>
@@ -1393,31 +2245,58 @@ export const BatchInvoiceGenerator: React.FC<BatchInvoiceGeneratorProps> = ({
                     <th className="px-3 py-2 font-semibold">{tx(language, 'Owner', 'মালিক')}</th>
                     <th className="px-3 py-2 font-semibold">{tx(language, 'Purpose', 'উদ্দেশ্য')}</th>
                     <th className="px-3 py-2 font-semibold text-right">{tx(language, 'Net Amount', 'নিট পরিমাণ')}</th>
+                    <th className="px-3 py-2 font-semibold text-right">{tx(language, 'Adv. Adjusted', 'অগ্রিম সমন্বিত')}</th>
+                    <th className="px-3 py-2 font-semibold text-right">{tx(language, 'Outstanding', 'বকেয়া')}</th>
+                    <th className="px-3 py-2 font-semibold">{tx(language, 'Status / Receipts', 'অবস্থা / রসিদ')}</th>
                     <th className="px-3 py-2 font-semibold text-right">{tx(language, 'Print / View', 'প্রিন্ট / দেখুন')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E8E1D4]">
-                  {batchResult.generatedInvoices.map((inv) => (
-                    <tr key={inv.InvoiceID} className="hover:bg-neutral-50">
-                      <td className="px-3 py-2 font-bold text-[#29352D]">{inv.Invoice_Number}</td>
-                      <td className="px-3 py-2 font-semibold text-[#536B4D]">{inv.Flat_Number}</td>
-                      <td className="px-3 py-2">{inv.Owner_Name || '—'}</td>
-                      <td className="px-3 py-2">{inv.Purpose}</td>
-                      <td className="px-3 py-2 text-right font-bold">
-                        ₹{toInvoiceAmount(inv.Net_Charge_Amount).toFixed(2)}
-                      </td>
-                      <td className="px-3 py-2 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setPreviewInvoice(inv)}
-                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#536B4D] hover:underline cursor-pointer"
-                        >
-                          <Printer className="h-3.5 w-3.5" />
-                          <span>{tx(language, 'View / Print', 'দেখুন / প্রিন্ট')}</span>
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {batchResult.generatedInvoices.map((inv) => {
+                    const paid = toInvoiceAmount(inv.Paid_Amount);
+                    const outstanding =
+                      inv.Outstanding_Amount !== undefined && inv.Outstanding_Amount !== null && String(inv.Outstanding_Amount).trim() !== ''
+                        ? toInvoiceAmount(inv.Outstanding_Amount)
+                        : Math.max(0, roundMoney(toInvoiceAmount(inv.Net_Charge_Amount) - paid));
+                    const usages = batchResult.advanceUsageByInvoiceId?.[inv.InvoiceID] || [];
+                    return (
+                      <tr key={inv.InvoiceID} className="hover:bg-neutral-50">
+                        <td className="px-3 py-2 font-bold text-[#29352D]">{inv.Invoice_Number}</td>
+                        <td className="px-3 py-2 font-semibold text-[#536B4D]">{inv.Flat_Number}</td>
+                        <td className="px-3 py-2">{inv.Owner_Name || '—'}</td>
+                        <td className="px-3 py-2">{inv.Purpose}</td>
+                        <td className="px-3 py-2 text-right font-bold">
+                          ₹{toInvoiceAmount(inv.Net_Charge_Amount).toFixed(2)}
+                        </td>
+                        <td className="px-3 py-2 text-right font-semibold text-emerald-700">
+                          ₹{paid.toFixed(2)}
+                        </td>
+                        <td className="px-3 py-2 text-right font-semibold text-amber-800">
+                          ₹{outstanding.toFixed(2)}
+                        </td>
+                        <td className="px-3 py-2">
+                          <span className="inline-block rounded-md bg-[#F7F4EC] border border-[#E8E1D4] px-2 py-0.5 text-[10px] font-bold text-[#29352D]">
+                            {inv.Invoice_Status}
+                          </span>
+                          {usages.length > 0 && (
+                            <div className="mt-0.5 text-[10px] text-emerald-800">
+                              {usages.map((u) => `${u.receiptNumber}: ₹${Number((u as any).usedAmount ?? (u as any).adjustedAmount ?? 0).toFixed(2)}`).join(', ')}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setPreviewInvoice(inv)}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-[#536B4D] hover:underline cursor-pointer"
+                          >
+                            <Printer className="h-3.5 w-3.5" />
+                            <span>{tx(language, 'View / Print', 'দেখুন / প্রিন্ট')}</span>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

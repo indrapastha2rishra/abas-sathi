@@ -5,7 +5,7 @@
 
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { Printer, X, Layers } from 'lucide-react';
+import { Printer, X } from 'lucide-react';
 import { formatDateDisplay } from '../../utils/dateFormat';
 import {
   computeFloorSummaryFromPurposeGroups,
@@ -38,7 +38,8 @@ interface OwnershipOutstandingPrintModalProps {
   societyRegistrationNo?: string;
 }
 
-const PRINT_TARGET_HEIGHT_PX = 930;
+// A4 landscape (210mm height - 16mm margins = 194mm ~ 733px at 96dpi); keep target slightly below to ensure single-page fit
+const PRINT_TARGET_HEIGHT_PX = 685;
 const ZOOM_STEPS: Array<{ factor: number; className: string }> = [
   { factor: 0.95, className: 'ownership-print-zoom-95' },
   { factor: 0.9, className: 'ownership-print-zoom-90' },
@@ -73,7 +74,6 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
   printedDate,
   societyName,
   societyAddress,
-  societyRegistrationNo,
 }) => {
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const [printZoomClass, setPrintZoomClass] = useState<string>('');
@@ -148,25 +148,23 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
     });
   });
 
-  const hasMultiplePurposes = effectivePurposeGroups.length > 1;
   const totalVisualRows =
     totalUnits +
     totalFloorBlocks +
-    floorSummaryRows.length +
-    effectivePurposeGroups.length * (hasMultiplePurposes ? 3 : 2);
+    effectivePurposeGroups.length * 2;
   const isUltraCompact = totalVisualRows > 38;
-  const isCompact = !isUltraCompact && totalVisualRows > 20;
+  const isCompact = !isUltraCompact && totalVisualRows > 18;
 
   const cellPad = isUltraCompact
-    ? 'px-1.5 py-0.5'
+    ? 'px-2 py-[2px]'
     : isCompact
-      ? 'px-2 py-0.5'
-      : 'px-2 py-1';
+      ? 'px-2 py-[2.5px]'
+      : 'px-2.5 py-1';
   const tableText = isUltraCompact
-    ? 'text-[9.5px] leading-tight'
+    ? 'text-[8.5px] leading-tight'
     : isCompact
-      ? 'text-[10px] leading-tight'
-      : 'text-[11px] leading-snug';
+      ? 'text-[9px] leading-tight'
+      : 'text-[9.5px] leading-snug';
 
   const handlePrintClick = () => {
     flushSync(() => {
@@ -185,20 +183,20 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
       }}
       className="invoice-print-overlay ownership-pdf-modal-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto backdrop-blur-xs print:static print:bg-transparent print:p-0 print:overflow-visible"
     >
-      <div className="relative w-full max-w-5xl max-h-[92vh] flex flex-col rounded-2xl bg-[#F7F4EC] shadow-2xl overflow-hidden border border-[#E8E1D4] animate-in fade-in zoom-in-95 duration-200 print:block print:h-auto print:max-h-none print:bg-white print:shadow-none print:border-none print:overflow-visible">
-        {/* Modal Controls Header */}
+      <div className="relative w-full max-w-7xl max-h-[92vh] flex flex-col rounded-2xl bg-[#F7F4EC] shadow-2xl overflow-hidden border border-[#E8E1D4] animate-in fade-in zoom-in-95 duration-200 print:block print:h-auto print:max-h-none print:bg-white print:shadow-none print:border-none print:overflow-visible">
+        {/* Modal Controls Header (Screen-only) */}
         <div className="invoice-print-controls shrink-0 flex items-center justify-between gap-3 border-b border-[#E8E1D4] bg-[#F7F4EC] px-6 py-3.5">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="h-3 w-3 rounded-full bg-[#536B4D] shrink-0"></span>
-            <span id="ownership-print-modal-title" className="font-semibold text-[#29352D] text-sm md:text-base truncate">
-              Ownership-wise Outstanding Report (Purpose &amp; Floor-wise · One-Page Format)
+            <span className="h-3 w-3 rounded-full bg-[#162D4C] shrink-0"></span>
+            <span id="ownership-print-modal-title" className="font-semibold text-[#162D4C] text-sm md:text-base truncate">
+              Ownership-wise Outstanding Report (A4 Landscape · One-Page Print View)
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={handlePrintClick}
-              className="flex items-center gap-2 rounded-lg bg-[#536B4D] px-4 py-2 text-xs md:text-sm font-medium text-white shadow-xs hover:bg-[#3F523A] transition-colors cursor-pointer"
+              className="flex items-center gap-2 rounded-lg bg-[#162D4C] px-4 py-2 text-xs md:text-sm font-medium text-white shadow-xs hover:bg-[#0F1F36] transition-colors cursor-pointer"
             >
               <Printer className="h-4 w-4" />
               <span>Print / Download PDF</span>
@@ -214,238 +212,232 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
           </div>
         </div>
 
-        {/* Printable One-Page Sheet Body */}
+        {/* Printable A4 Landscape One-Page Sheet Body */}
         <div className="ownership-pdf-modal-scroll p-4 md:p-6 overflow-y-auto flex-1 print:block print:p-0 print:overflow-visible">
           <div
             ref={sheetRef}
-            className={`ownership-onepage-sheet ${printZoomClass} mx-auto w-full max-w-[760px] bg-white text-[#29352D] rounded-xl border border-[#E8E1D4] p-5 shadow-xs space-y-2.5 print:rounded-none print:border-0 print:p-0 print:shadow-none print:space-y-2`}
+            className={`ownership-outstanding-landscape-sheet font-accounting-print ${printZoomClass} mx-auto w-full max-w-[1060px] bg-white text-[#1E293B] border border-[#CBD5E1] p-5 shadow-xs space-y-2 print:max-w-none print:border-0 print:p-0 print:shadow-none print:space-y-1.5`}
           >
-            {/* Compact Society Letterhead */}
-            <div className="flex flex-col sm:flex-row sm:items-start justify-between border-b-2 border-[#536B4D] pb-2 gap-2">
+            {/* 2-Column Accounting Header */}
+            <div className="flex items-end justify-between border-b-[1.5px] border-[#162D4C] pb-1.5 gap-4">
               <div className="min-w-0">
-                <h1 className="text-base md:text-lg font-bold tracking-tight text-[#29352D] leading-tight">
+                <h1 className="text-[17px] font-bold uppercase tracking-tight text-[#162D4C] leading-tight">
                   {societyName || '[Society Name]'}
                 </h1>
-                {(societyAddress || societyRegistrationNo) && (
-                  <p className="mt-0.5 text-[10px] text-[#29352D]/80 leading-snug">
-                    {societyAddress && <span>{societyAddress}</span>}
-                    {societyAddress && societyRegistrationNo && <span> · </span>}
-                    {societyRegistrationNo && (
-                      <span>
-                        <strong>Reg. No.:</strong> {societyRegistrationNo}
-                      </span>
-                    )}
+                {societyAddress && (
+                  <p className="mt-0.5 text-[9px] text-[#475569] leading-snug">
+                    {societyAddress}
                   </p>
                 )}
               </div>
-              <div className="text-left sm:text-right shrink-0">
-                <span className="inline-block rounded bg-[#536B4D]/10 px-2 py-0.5 text-[10px] font-bold tracking-wider text-[#536B4D] uppercase border border-[#536B4D]/30">
-                  OWNERSHIP-WISE OUTSTANDING REPORT
-                </span>
-                <p className="mt-0.5 text-[10px] text-gray-500">
+              <div className="text-right shrink-0">
+                <div className="text-[15px] font-bold uppercase leading-[1.12] tracking-tight text-[#162D4C]">
+                  OWNERSHIP-WISE
+                  <br />
+                  OUTSTANDING REPORT
+                </div>
+                <p className="mt-0.5 text-[9px] text-[#475569]">
                   Report Date: {formatDateDisplay(printedDate)}
                 </p>
               </div>
             </div>
 
-            {/* Compact Summary Strip */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px]">
-              <div className="rounded-lg bg-[#F7F4EC] border border-[#E8E1D4] px-2.5 py-1.5 flex items-center justify-between gap-1">
-                <span className="text-gray-600">Purposes</span>
-                <strong className="text-xs font-bold text-[#29352D]">{effectivePurposeGroups.length}</strong>
+            {/* 4 Summary Cards Row */}
+            <div className="grid grid-cols-4 gap-2">
+              <div className="rounded-[2px] bg-[#EFF3F7] border border-[#CBD5E1] px-2.5 py-1.5">
+                <span className="block text-[7.5px] font-semibold uppercase tracking-wider text-[#64748B]">
+                  PURPOSES
+                </span>
+                <strong className="block text-[13px] font-bold text-[#0F172A] tabular-nums leading-tight mt-0.5">
+                  {effectivePurposeGroups.length}
+                </strong>
               </div>
-              <div className="rounded-lg bg-[#F7F4EC] border border-[#E8E1D4] px-2.5 py-1.5 flex items-center justify-between gap-1">
-                <span className="text-gray-600">Floors</span>
-                <strong className="text-xs font-bold text-[#29352D]">{uniqueFloorKeys.size}</strong>
+              <div className="rounded-[2px] bg-[#EFF3F7] border border-[#CBD5E1] px-2.5 py-1.5">
+                <span className="block text-[7.5px] font-semibold uppercase tracking-wider text-[#64748B]">
+                  FLOORS
+                </span>
+                <strong className="block text-[13px] font-bold text-[#0F172A] tabular-nums leading-tight mt-0.5">
+                  {uniqueFloorKeys.size}
+                </strong>
               </div>
-              <div className="rounded-lg bg-[#F7F4EC] border border-[#E8E1D4] px-2.5 py-1.5 flex items-center justify-between gap-1">
-                <span className="text-gray-600">Ownerships</span>
-                <strong className="text-xs font-bold text-[#29352D]">{ownershipCount}</strong>
+              <div className="rounded-[2px] bg-[#EFF3F7] border border-[#CBD5E1] px-2.5 py-1.5">
+                <span className="block text-[7.5px] font-semibold uppercase tracking-wider text-[#64748B]">
+                  OWNERSHIPS
+                </span>
+                <strong className="block text-[13px] font-bold text-[#0F172A] tabular-nums leading-tight mt-0.5">
+                  {ownershipCount}
+                </strong>
               </div>
-              <div className="rounded-lg bg-red-50 border border-red-200 px-2.5 py-1.5 flex items-center justify-between gap-1">
-                <span className="text-red-800">Total Due</span>
-                <strong className="text-xs font-bold text-red-700">{formatINR(totalOutstanding)}</strong>
+              <div className="rounded-[2px] bg-[#EFF3F7] border border-[#CBD5E1] px-2.5 py-1.5">
+                <span className="block text-[7.5px] font-semibold uppercase tracking-wider text-[#64748B]">
+                  TOTAL DUE
+                </span>
+                <strong className="block text-[13.5px] font-bold text-[#B91C1C] tabular-nums leading-tight mt-0.5">
+                  {formatINR(totalOutstanding)}
+                </strong>
               </div>
             </div>
 
             {unlinkedInvoiceCount > 0 && (
-              <div className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-[10px] text-amber-900">
+              <div className="rounded-[2px] border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 py-1 text-[8.5px] text-[#334155]">
                 Note: {unlinkedInvoiceCount} unlinked legacy invoice(s) have no Ownership_ID assigned.
               </div>
             )}
 
-            {/* Compact Purpose-wise Totals Ribbon */}
-            {effectivePurposeGroups.length > 0 && (
-              <div className="rounded-lg border border-[#E8E1D4] bg-[#F7F4EC]/50 px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
-                <span className="font-bold uppercase tracking-wider text-[#536B4D] inline-flex items-center gap-1 mr-1">
-                  <Layers className="h-3 w-3" />
-                  Purpose Summary:
-                </span>
-                {effectivePurposeGroups.map((pGrp) => (
-                  <span
-                    key={pGrp.purposeKey}
-                    className="inline-flex items-center gap-1 rounded border border-[#E8E1D4] bg-white px-1.5 py-0.5"
-                  >
-                    <span className="font-bold text-[#29352D]">{pGrp.purposeLabel}:</span>
-                    <span className="font-bold text-red-700">{formatINR(pGrp.totalOutstanding)}</span>
-                    <span className="text-gray-500">({pGrp.ownershipCount})</span>
+            {/* Two-Column Purpose Summary & Floor-wise Summary Strip */}
+            {(effectivePurposeGroups.length > 0 || floorSummaryRows.length > 0) && (
+              <div className="rounded-[2px] border border-[#CBD5E1] bg-[#F8FAFC] grid grid-cols-1 sm:grid-cols-[1.05fr_1fr] print:grid-cols-[1.05fr_1fr] text-[8.5px] break-inside-avoid">
+                {/* Left Section: PURPOSE SUMMARY */}
+                <div className="px-2.5 py-1.5 sm:border-r print:border-r border-[#CBD5E1] flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                  <span className="font-bold uppercase tracking-wide text-[#475569] mr-1">
+                    PURPOSE SUMMARY
                   </span>
-                ))}
+                  {effectivePurposeGroups.map((pGrp, idx) => (
+                    <React.Fragment key={pGrp.purposeKey}>
+                      {idx > 0 && <span className="text-[#94A3B8] px-0.5">|</span>}
+                      <span className="text-[#334155]">
+                        {pGrp.purposeLabel}:{' '}
+                        <strong className="font-bold text-[#B91C1C] tabular-nums">
+                          {formatINR(pGrp.totalOutstanding)}
+                        </strong>{' '}
+                        <span className="text-[#475569]">({pGrp.ownershipCount})</span>
+                      </span>
+                    </React.Fragment>
+                  ))}
+                </div>
+
+                {/* Right Section: FLOOR-WISE SUMMARY */}
+                <div
+                  data-testid="ownership-print-floor-summary"
+                  className="px-2.5 py-1.5 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5"
+                >
+                  <span className="font-bold uppercase tracking-wide text-[#475569] mr-0.5">
+                    FLOOR-WISE SUMMARY
+                  </span>
+                  {floorSummaryRows.map((fs) => (
+                    <span key={fs.floorKey} className="text-[#334155] whitespace-nowrap">
+                      {fs.floorLabel}:{' '}
+                      <strong className="font-bold text-[#B91C1C] tabular-nums">
+                        {formatINR(fs.totalOutstanding)}
+                      </strong>
+                    </span>
+                  ))}
+                </div>
               </div>
             )}
 
-            {/* Compact Floor-wise Summary Ribbon (Same style as Purpose Summary, Outstanding Amount only) */}
-            {floorSummaryRows.length > 0 && (
-              <div
-                data-testid="ownership-print-floor-summary"
-                className="rounded-lg border border-[#E8E1D4] bg-[#F7F4EC]/50 px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 text-[10px]"
-              >
-                <span className="font-bold uppercase tracking-wider text-[#536B4D] inline-flex items-center gap-1 mr-1">
-                  <Layers className="h-3 w-3" />
-                  Floor-wise Summary:
-                </span>
-                {floorSummaryRows.map((fs) => (
-                  <span
-                    key={fs.floorKey}
-                    className="inline-flex items-center gap-1 rounded border border-[#E8E1D4] bg-white px-1.5 py-0.5"
-                  >
-                    <span className="font-bold text-[#29352D]">{fs.floorLabel}:</span>
-                    <span className="font-bold text-red-700">{formatINR(fs.totalOutstanding)}</span>
-                  </span>
-                ))}
-              </div>
-            )}
-
-            {/* Single Unified Purpose-Segregated & Floor-Grouped Table */}
+            {/* Ownership Details Table (6-column Traditional Accounting Format) */}
             {effectivePurposeGroups.length === 0 ? (
-              <div className="rounded-lg border border-[#E8E1D4] p-6 text-center text-xs text-gray-500">
+              <div className="rounded-[2px] border border-[#CBD5E1] p-6 text-center text-xs text-[#64748B]">
                 No outstanding ownership dues found.
               </div>
             ) : (
-              <div className="ownership-table-wrap rounded-lg border border-[#E8E1D4] overflow-hidden print:overflow-visible print:rounded-none">
-                <table className={`ownership-outstanding-print-table w-full text-left border-collapse ${tableText}`}>
-                  <thead className="bg-[#536B4D] text-white print:bg-[#EFECE4] print:text-[#29352D] print:border-b-2 print:border-[#536B4D]">
+              <div className="ownership-table-wrap overflow-hidden print:overflow-visible">
+                <table className={`ownership-outstanding-print-table w-full table-fixed text-left border-collapse ${tableText}`}>
+                  <thead className="bg-[#E9EFF5] text-[#162D4C] border-t border-b border-[#CBD5E1]">
                     <tr>
-                      <th className={`${cellPad} font-bold whitespace-nowrap`}>Ownership ID</th>
-                      <th className={`${cellPad} font-bold whitespace-nowrap`}>Flat No.</th>
-                      <th className={`${cellPad} font-bold`}>Owner</th>
-                      <th className={`${cellPad} font-bold whitespace-nowrap`}>Ownership Period</th>
-                      <th className={`${cellPad} font-bold text-right whitespace-nowrap`}>Outstanding</th>
-                      <th className={`${cellPad} font-bold text-right whitespace-nowrap`}>Due Month</th>
+                      <th className={`${cellPad} w-[10%] text-left font-bold whitespace-nowrap`}>Ownership ID</th>
+                      <th className={`${cellPad} w-[8%] text-center font-bold whitespace-nowrap`}>Flat No.</th>
+                      <th className={`${cellPad} w-[33%] text-left font-bold`}>Owner</th>
+                      <th className={`${cellPad} w-[25%] text-left font-bold whitespace-nowrap`}>Ownership Period</th>
+                      <th className={`${cellPad} w-[13%] text-right font-bold whitespace-nowrap`}>Outstanding</th>
+                      <th className={`${cellPad} w-[11%] text-right font-bold whitespace-nowrap`}>Due Month</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {effectivePurposeGroups.map((pGrp, pIdx) => (
-                      <React.Fragment key={pGrp.purposeKey}>
-                        {pIdx > 0 && (
-                          <tr aria-hidden="true" className="border-0 bg-white">
-                            <td colSpan={6} className="h-2 border-0 bg-white p-0" />
-                          </tr>
-                        )}
-                        {/* Highlighted Purpose Section Header Row */}
-                        <tr
-                          data-testid={`ownership-purpose-header-${pGrp.purposeKey}`}
-                          className="ownership-purpose-header-row bg-[#536B4D]/15 print:bg-[#E2E8DF] border-t-2 border-b-2 border-[#536B4D] border-l-4 border-l-[#536B4D]"
-                        >
-                          <td colSpan={6} className={`${cellPad} py-1.5 text-[#29352D]`}>
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                                <span className="inline-block rounded bg-[#536B4D] px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-white print:bg-[#29352D] print:text-white">
-                                  Purpose
-                                </span>
-                                <span className="text-xs font-extrabold uppercase tracking-wide text-[#29352D]">
-                                  {pGrp.purposeLabel}
-                                </span>
-                                <span className="text-[10px] font-semibold text-[#3F523A]">
-                                  — Below details are for {pGrp.purposeLabel} dues only ({pGrp.ownershipCount}{' '}
-                                  ownership{pGrp.ownershipCount === 1 ? '' : 's'})
-                                </span>
-                              </div>
-                            </div>
-                          </td>
-                        </tr>
-                        {pGrp.floorGroups.map((grp) => (
-                          <React.Fragment key={`${pGrp.purposeKey}-${grp.floorKey}`}>
-                            {/* Floor Group Header Row */}
-                            <tr className="ownership-group-header-row bg-[#F7F4EC] border-t border-b border-[#536B4D]/30">
-                              <td colSpan={6} className={`${cellPad} font-bold text-[#29352D]`}>
-                                <div className="flex items-center justify-between gap-2">
-                                  <span>
-                                    {grp.floorLabel}{' '}
-                                    <span className="font-normal text-gray-600">
-                                      ({grp.ownershipCount} ownership{grp.ownershipCount === 1 ? '' : 's'})
-                                    </span>
-                                  </span>
-                                </div>
-                              </td>
+                    {effectivePurposeGroups.map((pGrp, pIdx) => {
+                      const isElectricitySection =
+                        pGrp.purposeKey.includes('electric') || (!pGrp.purposeKey.includes('maintenance') && pIdx % 2 === 1);
+                      const purposeHeaderBg = isElectricitySection ? 'bg-[#162D4C]' : 'bg-[#2D5F5D]';
+                      return (
+                        <React.Fragment key={pGrp.purposeKey}>
+                          {pIdx > 0 && (
+                            <tr aria-hidden="true" className="border-0 bg-white">
+                              <td colSpan={6} className="h-1.5 border-0 bg-white p-0" />
                             </tr>
+                          )}
+                          {/* Full-width Purpose Section Header */}
+                          <tr
+                            data-testid={`ownership-purpose-header-${pGrp.purposeKey}`}
+                            className={`ownership-purpose-header-row ${purposeHeaderBg} text-white`}
+                          >
+                            <td colSpan={6} className={`${cellPad} py-1 font-bold`}>
+                              PURPOSE {pGrp.purposeLabel.toUpperCase()} — Below details are for {pGrp.purposeLabel} dues only (
+                              {pGrp.ownershipCount} ownership{pGrp.ownershipCount === 1 ? '' : 's'})
+                            </td>
+                          </tr>
 
-                            {/* Floor Rows */}
-                            {grp.rows.map((r: any, idx: number) => {
-                              return (
+                          {pGrp.floorGroups.map((grp) => (
+                            <React.Fragment key={`${pGrp.purposeKey}-${grp.floorKey}`}>
+                              {/* Floor Group Header Row */}
+                              <tr className="ownership-group-header-row bg-[#F4EFE4] border-t border-b border-[#E2DCD0]">
+                                <td colSpan={6} className={`${cellPad} font-bold text-[#1E293B]`}>
+                                  {grp.floorLabel} ({grp.ownershipCount} ownership{grp.ownershipCount === 1 ? '' : 's'})
+                                </td>
+                              </tr>
+
+                              {/* Floor Rows */}
+                              {grp.rows.map((r: any, idx: number) => (
                                 <tr
                                   key={`${pGrp.purposeKey}-${r.Ownership_ID}-${r.PropertyID}-${idx}`}
-                                  className="border-b border-[#E8E1D4]/80 break-inside-avoid"
+                                  className="bg-white border-b border-[#E2E8F0] break-inside-avoid"
                                 >
-                                  <td className={`${cellPad} font-mono text-gray-700 whitespace-nowrap`}>
+                                  <td className={`${cellPad} text-left text-[#475569] whitespace-nowrap`}>
                                     {r.Ownership_ID}
                                   </td>
-                                  <td className={`${cellPad} whitespace-nowrap`}>
-                                    <span className="font-bold text-[#536B4D] print:text-[#29352D]">
-                                      {r.Flat_No || '—'}
-                                    </span>
+                                  <td className={`${cellPad} text-center text-[#334155] whitespace-nowrap`}>
+                                    {r.Flat_No || '—'}
                                   </td>
-                                  <td className={`${cellPad} font-medium text-[#29352D]`}>
+                                  <td className={`${cellPad} text-left text-[#334155] break-words`}>
                                     {r.Owner_Name || r.OwnerID || '—'}
                                   </td>
-                                  <td className={`${cellPad} whitespace-nowrap text-gray-600`}>
+                                  <td className={`${cellPad} text-left text-[#475569] whitespace-nowrap`}>
                                     {formatDateDisplay(r.Ownership_Start_Date, '—')} to{' '}
                                     {formatDateDisplay(r.Ownership_End_Date, 'Current')}
                                   </td>
-                                  <td className={`${cellPad} text-right font-bold text-red-700 whitespace-nowrap`}>
+                                  <td className={`${cellPad} text-right font-bold text-[#B91C1C] whitespace-nowrap tabular-nums`}>
                                     {formatINR(r.Outstanding)}
                                   </td>
-                                  <td className={`${cellPad} text-right whitespace-nowrap text-gray-700 font-medium`}>
+                                  <td className={`${cellPad} text-right text-[#334155] whitespace-nowrap tabular-nums`}>
                                     {formatDueMonthsLabel(r.Due_Months, 'en')}
                                   </td>
                                 </tr>
-                              );
-                            })}
-                          </React.Fragment>
-                        ))}
+                              ))}
+                            </React.Fragment>
+                          ))}
 
-                        {/* Purpose Subtotal Row when multiple purposes exist */}
-                        {hasMultiplePurposes && (
-                          <tr className="bg-[#536B4D]/10 border-b-2 border-[#536B4D]/40 font-bold text-[#29352D]">
+                          {/* Purpose Subtotal Row */}
+                          <tr className="bg-[#DFECEB] border-t border-b border-[#CBD5E1] font-bold text-[#0F172A] break-inside-avoid">
                             <td colSpan={4} className={`${cellPad} text-right`}>
-                              {pGrp.purposeLabel} Subtotal ({pGrp.ownershipCount} ownership{pGrp.ownershipCount === 1 ? '' : 's'})
+                              {pGrp.purposeLabel} Subtotal ({pGrp.ownershipCount} ownership
+                              {pGrp.ownershipCount === 1 ? '' : 's'})
                             </td>
-                            <td className={`${cellPad} text-right text-red-700 whitespace-nowrap`}>
+                            <td className={`${cellPad} text-right font-bold text-[#B91C1C] whitespace-nowrap tabular-nums`}>
                               {formatINR(pGrp.totalOutstanding)}
                             </td>
                             <td className={cellPad}></td>
                           </tr>
-                        )}
-                      </React.Fragment>
-                    ))}
+                        </React.Fragment>
+                      );
+                    })}
                   </tbody>
-                  <tfoot className="bg-[#EFECE4] border-t-2 border-[#536B4D] font-bold text-[#29352D]">
-                    <tr>
-                      <td colSpan={4} className={`${cellPad} uppercase tracking-wide`}>
-                        Grand Total ({effectivePurposeGroups.length} Purpose{effectivePurposeGroups.length === 1 ? '' : 's'} · {ownershipCount} Ownership{ownershipCount === 1 ? '' : 's'})
-                      </td>
-                      <td className={`${cellPad} text-right text-red-700 whitespace-nowrap`}>
-                        {formatINR(totalOutstanding)}
-                      </td>
-                      <td className={cellPad}></td>
-                    </tr>
-                  </tfoot>
                 </table>
               </div>
             )}
 
-            {/* Compact Calculation Footnote */}
-            <p className="text-[9.5px] text-gray-500 pt-0.5">
+            {/* Full-Width Grand Total Row */}
+            <div className="bg-[#E9EFF5] border-t-2 border-[#162D4C] border-b border-[#CBD5E1] px-2.5 py-1 flex items-center justify-between text-[9.5px] font-bold text-[#162D4C] break-inside-avoid">
+              <span className="uppercase tracking-wide">
+                GRAND TOTAL ({effectivePurposeGroups.length} PURPOSE{effectivePurposeGroups.length === 1 ? '' : 'S'} ·{' '}
+                {ownershipCount} OWNERSHIP{ownershipCount === 1 ? '' : 'S'})
+              </span>
+              <span className="text-right font-bold text-[#B91C1C] tabular-nums">
+                {formatINR(totalOutstanding)}
+              </span>
+            </div>
+
+            {/* Existing Calculation Basis Description */}
+            <p className="text-[8.5px] text-[#64748B] pt-0.5">
               Calculation Basis: Invoice Register Net_Charge_Amount − Bill Wise Details Allocated_Amount (Invoice &amp; Owner wise), segregated by Purpose and grouped by Floor.
             </p>
           </div>

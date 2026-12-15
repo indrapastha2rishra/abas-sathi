@@ -24,6 +24,7 @@ test('resolveReportKey and tabForReportKey map all sidebar and internal report t
     ['reports_property_due', 'property_due'],
     ['reports_owner_due', 'owner_due'],
     ['reports_ownership_due', 'ownership_due'],
+    ['reports_ownership_statement', 'ownership_statement'],
     ['reports_balancesheet', 'balancesheet'],
     ['reports_year_end', 'year_end'],
   ];

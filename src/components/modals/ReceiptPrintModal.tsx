@@ -80,7 +80,19 @@ export const ReceiptPrintModal: React.FC = () => {
     ? societyLogo
     : '';
 
-  const isVisible = Boolean(previewReceipt && isConfirmedReceipt(previewReceipt as any) && previewReceipt.Receipt_Number);
+  const displayReceipt = useMemo(() => {
+    if (!previewReceipt) return null;
+    const txnId = String(previewReceipt.Transaction_ID || '').trim().toUpperCase();
+    const recNo = String(previewReceipt.Receipt_Number || '').trim().toUpperCase();
+    const matchedInState = receipts.find(
+      (r) =>
+        (txnId && String(r.Transaction_ID || '').trim().toUpperCase() === txnId) ||
+        (recNo && String(r.Receipt_Number || '').trim().toUpperCase() === recNo)
+    );
+    return matchedInState ? { ...previewReceipt, ...matchedInState } : previewReceipt;
+  }, [previewReceipt, receipts]);
+
+  const isVisible = Boolean(displayReceipt && isConfirmedReceipt(displayReceipt as any) && displayReceipt.Receipt_Number);
 
   const baseInvoices = useMemo(() => {
     const prevFy = Array.isArray(residentFinancialSummary?.unpaidPreviousFyInvoices)
@@ -118,8 +130,8 @@ export const ReceiptPrintModal: React.FC = () => {
   }, [activeRole, residentProperty?.PropertyID, residentOwnershipId, isAdminResidentPreview, currentUser.PropertyID, currentUser.Ownership_ID, currentUser.OwnerID, ownerships]);
 
   const allocations = useMemo(() => {
-    if (!previewReceipt) return [];
-    const targetTxn = String(previewReceipt.Transaction_ID || '').trim().toUpperCase();
+    if (!displayReceipt) return [];
+    const targetTxn = String(displayReceipt.Transaction_ID || '').trim().toUpperCase();
     const residentPid = String(residentProperty?.PropertyID || (!isAdminResidentPreview ? currentUser.PropertyID : '') || '').trim();
     const residentOid = String(residentOwnershipId ?? currentUser.Ownership_ID ?? '').trim();
     const scopedPool =
@@ -129,17 +141,17 @@ export const ReceiptPrintModal: React.FC = () => {
             residentPid,
             residentOid,
             baseInvoices,
-            [previewReceipt],
+            [displayReceipt],
             residentOwnerIds
           )
         : billAllocations;
     return scopedPool.filter(
       (a) => String(a.Transaction_ID || '').trim().toUpperCase() === targetTxn
     );
-  }, [previewReceipt, billAllocations, activeRole, residentProperty?.PropertyID, residentOwnershipId, isAdminResidentPreview, currentUser.PropertyID, currentUser.Ownership_ID, baseInvoices, residentOwnerIds]);
+  }, [displayReceipt, billAllocations, activeRole, residentProperty?.PropertyID, residentOwnershipId, isAdminResidentPreview, currentUser.PropertyID, currentUser.Ownership_ID, baseInvoices, residentOwnerIds]);
 
   const lookupPropertyId = String(
-    previewReceipt?.PropertyID ||
+    displayReceipt?.PropertyID ||
       allocations[0]?.PropertyID ||
       residentProperty?.PropertyID ||
       ''
@@ -231,11 +243,11 @@ export const ReceiptPrintModal: React.FC = () => {
   useLayoutEffect(() => {
     if (!isVisible) return;
     recomputePrintZoom();
-  }, [isVisible, previewReceipt, allocations.length, mergedInvoices.length, recomputePrintZoom]);
+  }, [isVisible, displayReceipt, allocations.length, mergedInvoices.length, recomputePrintZoom]);
 
   const ownerDetails = useMemo(
-    () => resolveStrictOwnerDetails(previewReceipt, owners, ownerships),
-    [previewReceipt, owners, ownerships]
+    () => resolveStrictOwnerDetails(displayReceipt, owners, ownerships),
+    [displayReceipt, owners, ownerships]
   );
 
   const enrichedAllocations = useMemo(
@@ -243,49 +255,37 @@ export const ReceiptPrintModal: React.FC = () => {
     [allocations, mergedInvoices]
   );
 
-  const effectivePreviewReceipt = useMemo(() => {
-    if (!previewReceipt) return null;
-    const txnId = String(previewReceipt.Transaction_ID || '').trim().toUpperCase();
-    const recNo = String(previewReceipt.Receipt_Number || '').trim().toUpperCase();
-    const matchedInState = receipts.find(
-      (r) =>
-        (txnId && String(r.Transaction_ID || '').trim().toUpperCase() === txnId) ||
-        (recNo && String(r.Receipt_Number || '').trim().toUpperCase() === recNo)
-    );
-    return matchedInState ? { ...previewReceipt, ...matchedInState } : previewReceipt;
-  }, [previewReceipt, receipts]);
-
   const canViewBankDetails = activeRole === 'Admin' || activeRole === 'Accountant';
 
   useEffect(() => {
-    if (!isVisible || !canViewBankDetails || !effectivePreviewReceipt?.Bank_Account) return;
-    if ((effectivePreviewReceipt as any).Bank_Name) return;
+    if (!isVisible || !canViewBankDetails || !displayReceipt?.Bank_Account) return;
+    if ((displayReceipt as any).Bank_Name) return;
     if (bankAccounts.length === 0) {
       void ensureBankAccountsLoaded();
     }
   }, [
     isVisible,
     canViewBankDetails,
-    effectivePreviewReceipt,
+    displayReceipt,
     bankAccounts.length,
     ensureBankAccountsLoaded,
   ]);
 
   const approvedByName = useMemo(
-    () => resolveApprovedByName(effectivePreviewReceipt, { users, currentUser, auditLogs }),
-    [effectivePreviewReceipt, users, currentUser, auditLogs]
+    () => resolveApprovedByName(displayReceipt, { users, currentUser, auditLogs }),
+    [displayReceipt, users, currentUser, auditLogs]
   );
 
   const bankNameDisplay = useMemo(
-    () => resolveBankNameForReceipt(effectivePreviewReceipt as any, bankAccounts) || '—',
-    [effectivePreviewReceipt, bankAccounts]
+    () => resolveBankNameForReceipt(displayReceipt as any, bankAccounts) || '—',
+    [displayReceipt, bankAccounts]
   );
 
-  if (!isVisible || !previewReceipt) return null;
+  if (!isVisible || !displayReceipt) return null;
 
-  const receiptDateDisplay = formatDateDisplay(previewReceipt.Date_Of_Received, '—');
-  const flatNoDisplay = String(previewReceipt.Flat_No || '').trim() || '—';
-  const modeWithRef = formatPaymentModeWithRef(previewReceipt.Received_Mode, previewReceipt.Received_Reference);
+  const receiptDateDisplay = formatDateDisplay(displayReceipt.Date_Of_Received, '—');
+  const flatNoDisplay = String(displayReceipt.Flat_No || '').trim() || '—';
+  const modeWithRef = formatPaymentModeWithRef(displayReceipt.Received_Mode, displayReceipt.Received_Reference);
 
   const handlePrint = () => {
     flushSync(() => {
@@ -296,7 +296,7 @@ export const ReceiptPrintModal: React.FC = () => {
 
   const handleDownloadPdf = () => {
     const pdf = generateReceiptPdfFile({
-      receipt: effectivePreviewReceipt || previewReceipt,
+      receipt: displayReceipt,
       allocations,
       invoices: mergedInvoices,
       owners,
@@ -344,7 +344,7 @@ export const ReceiptPrintModal: React.FC = () => {
           <div className="flex items-center gap-2 min-w-0">
             <span className="h-3 w-3 rounded-full bg-emerald-600 shrink-0"></span>
             <span className="font-semibold text-[#29352D] text-sm md:text-base truncate">
-              {t.actionPrint} - {previewReceipt.Receipt_Number}
+              {t.actionPrint} - {displayReceipt.Receipt_Number}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 max-w-full">
@@ -433,15 +433,15 @@ export const ReceiptPrintModal: React.FC = () => {
                 <span className="inline-block rounded bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-emerald-800 uppercase">
                   MONEY RECEIPT
                 </span>
-                <p className="mt-1 text-sm font-bold text-[#29352D] leading-tight">{previewReceipt.Receipt_Number}</p>
-                {previewReceipt.Transaction_ID && (
+                <p className="mt-1 text-sm font-bold text-[#29352D] leading-tight">{displayReceipt.Receipt_Number}</p>
+                {displayReceipt.Transaction_ID && (
                   <p className="text-[10px] font-mono text-gray-500">
-                    Transaction ID: {previewReceipt.Transaction_ID}
+                    Transaction ID: {displayReceipt.Transaction_ID}
                   </p>
                 )}
                 <p className="text-[11px] text-gray-500">
                   Date: {receiptDateDisplay} ·{' '}
-                  <span className="font-semibold text-emerald-700">{previewReceipt.Receipt_Status}</span>
+                  <span className="font-semibold text-emerald-700">{displayReceipt.Receipt_Status}</span>
                 </p>
               </div>
             </div>
@@ -474,23 +474,23 @@ export const ReceiptPrintModal: React.FC = () => {
                 Received with thanks from <strong>{ownerDetails.ownerName}</strong> (Flat No:{' '}
                 <strong>{flatNoDisplay}</strong>) the sum of{' '}
                 <strong data-testid="receipt-rupees-figures" className="text-sm text-emerald-900">
-                  {formatRupeesInFigures(previewReceipt.Received_Amount)}
+                  {formatRupeesInFigures(displayReceipt.Received_Amount)}
                 </strong>{' '}
-                (<strong data-testid="receipt-rupees-words" className="text-[#29352D]">{formatRupeesInWords(previewReceipt.Received_Amount)}</strong>){' '}
+                (<strong data-testid="receipt-rupees-words" className="text-[#29352D]">{formatRupeesInWords(displayReceipt.Received_Amount)}</strong>){' '}
                 <span>{modeWithRef}</span>.
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 border-t border-[#E8E1D4]/80 text-[11px]">
                 <div>
                   <span className="text-gray-500">Rupees in Figures:</span>{' '}
-                  <strong className="text-emerald-900">{formatRupeesInFigures(previewReceipt.Received_Amount)}</strong>
+                  <strong className="text-emerald-900">{formatRupeesInFigures(displayReceipt.Received_Amount)}</strong>
                 </div>
                 <div>
                   <span className="text-gray-500">Rupees in Words:</span>{' '}
-                  <strong className="text-[#29352D]">{formatRupeesInWords(previewReceipt.Received_Amount)}</strong>
+                  <strong className="text-[#29352D]">{formatRupeesInWords(displayReceipt.Received_Amount)}</strong>
                 </div>
               </div>
-              {previewReceipt.Remarks && (
-                <p className="text-[11px] text-[#29352D]/70 italic">Remarks: {previewReceipt.Remarks}</p>
+              {displayReceipt.Remarks && (
+                <p className="text-[11px] text-[#29352D]/70 italic">Remarks: {displayReceipt.Remarks}</p>
               )}
             </div>
 
@@ -542,16 +542,16 @@ export const ReceiptPrintModal: React.FC = () => {
               )}
 
               <div className={`mt-1.5 flex justify-between items-center text-[11px] px-2.5 py-1 rounded-lg border ${
-                toInvoiceAmount(previewReceipt.Unallocated_Amount) > 0
+                toInvoiceAmount(displayReceipt.Unallocated_Amount) > 0
                   ? 'bg-amber-50 border-amber-200 text-amber-900'
                   : 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
               }`}>
                 <span className="font-medium">
-                  {toInvoiceAmount(previewReceipt.Unallocated_Amount) > 0
+                  {toInvoiceAmount(displayReceipt.Unallocated_Amount) > 0
                     ? 'Unallocated Advance Balance (to be adjusted against future bills):'
                     : 'Unallocated / Advance Balance:'}
                 </span>
-                <span className="font-bold text-xs">₹{toInvoiceAmount(previewReceipt.Unallocated_Amount).toFixed(2)}</span>
+                <span className="font-bold text-xs">₹{toInvoiceAmount(displayReceipt.Unallocated_Amount).toFixed(2)}</span>
               </div>
             </div>
 
@@ -589,25 +589,25 @@ export const ReceiptPrintModal: React.FC = () => {
         </div>
       </div>
       {showWhatsAppModal && (() => {
-        const contact = resolveOwnerContactForRecord(previewReceipt, owners, ownerships);
+        const contact = resolveOwnerContactForRecord(displayReceipt, owners, ownerships);
         return (
           <WhatsAppShareModal
             isOpen={showWhatsAppModal}
             onClose={() => setShowWhatsAppModal(false)}
             activeRole={activeRole}
-            title={`Send Money Receipt via WhatsApp — ${previewReceipt.Receipt_Number || previewReceipt.Transaction_ID}`}
+            title={`Send Money Receipt via WhatsApp — ${displayReceipt.Receipt_Number || displayReceipt.Transaction_ID}`}
             recipientName={contact.ownerName}
-            flatNo={String(previewReceipt.Flat_No || previewReceipt.PropertyID || '')}
+            flatNo={String(displayReceipt.Flat_No || displayReceipt.PropertyID || '')}
             initialPhone={contact.mobileNo}
             initialMessage={buildReceiptWhatsAppMessage({
-              receipt: previewReceipt,
+              receipt: displayReceipt,
               allocations,
               societyName,
               ownerName: contact.ownerName,
             })}
             createPdf={() =>
               generateReceiptPdfFile({
-                receipt: effectivePreviewReceipt || previewReceipt,
+                receipt: displayReceipt,
                 allocations,
                 invoices: mergedInvoices,
                 owners,

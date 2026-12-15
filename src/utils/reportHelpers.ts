@@ -21,6 +21,7 @@ export type ReportKey =
   | 'property_due'
   | 'owner_due'
   | 'ownership_due'
+  | 'ownership_statement'
   | 'expense_summary'
   | 'balancesheet'
   | 'year_end';
@@ -39,6 +40,8 @@ export function resolveReportKey(tab?: string): ReportKey {
       return 'owner_due';
     case 'reports_ownership_due':
       return 'ownership_due';
+    case 'reports_ownership_statement':
+      return 'ownership_statement';
     case 'reports_year_end':
       return 'year_end';
     case 'reports_monthly':
@@ -61,6 +64,8 @@ export function tabForReportKey(key: ReportKey): string {
       return 'reports_owner_due';
     case 'ownership_due':
       return 'reports_ownership_due';
+    case 'ownership_statement':
+      return 'reports_ownership_statement';
     case 'year_end':
       return 'reports_year_end';
     case 'monthly':
@@ -408,8 +413,10 @@ export interface OwnershipFloorGroup<T = any> {
   ownershipCount: number;
   invoiceCount: number;
   totalBilled: number;
+  totalReceived?: number;
   totalPaid: number;
   totalOutstanding: number;
+  totalAdvance?: number;
   rows: T[];
 }
 
@@ -444,8 +451,10 @@ export function groupOwnershipOutstandingByFloor<T extends Record<string, any>>(
         ownershipCount: 0,
         invoiceCount: 0,
         totalBilled: 0,
+        totalReceived: 0,
         totalPaid: 0,
         totalOutstanding: 0,
+        totalAdvance: 0,
         rows: [],
       };
       groups.set(meta.floorKey, grp);
@@ -458,8 +467,10 @@ export function groupOwnershipOutstandingByFloor<T extends Record<string, any>>(
     grp.ownershipCount += 1;
     grp.invoiceCount += Number(row.Invoice_Count || 0);
     grp.totalBilled = Math.round((grp.totalBilled + toReportAmount(row.Total_Billed)) * 100) / 100;
+    grp.totalReceived = Math.round(((grp.totalReceived || 0) + toReportAmount(row.Total_Received)) * 100) / 100;
     grp.totalPaid = Math.round((grp.totalPaid + toReportAmount(row.Total_Paid)) * 100) / 100;
     grp.totalOutstanding = Math.round((grp.totalOutstanding + toReportAmount(row.Outstanding)) * 100) / 100;
+    grp.totalAdvance = Math.round(((grp.totalAdvance || 0) + toReportAmount(row.Advance_Balance)) * 100) / 100;
   });
 
   return Array.from(groups.values())
@@ -1086,6 +1097,666 @@ export function computeOwnershipOutstandingClient(params: {
       totalOutstanding,
       unlinkedInvoiceCount,
     },
+  };
+}
+
+export type OwnershipBalanceStatus = 'Outstanding' | 'Zero Balance' | 'Advance' | 'Outstanding & Advance';
+
+export interface OwnershipStatementRow {
+  Ownership_ID: string;
+  PropertyID: string;
+  Flat_No: string;
+  Floor_No: number | string;
+  OwnerID: string;
+  Owner_Name: string;
+  Ownership_Start_Date: string;
+  Ownership_End_Date: string;
+  Ownership_Status: string;
+  Purposes: string[];
+  Invoice_Count: number;
+  Pending_Invoice_Count: number;
+  Due_Months: number;
+  Oldest_Pending_Date: string;
+  Total_Billed: number;
+  Total_Received: number;
+  Total_Paid: number;
+  Outstanding: number;
+  Advance_Balance: number;
+  Balance_Status: OwnershipBalanceStatus;
+  Data_Link_Status: string;
+}
+
+export interface OwnershipStatementSummary {
+  ownershipCount: number;
+  outstandingOwnersCount: number;
+  zeroBalanceOwnersCount: number;
+  advanceBalanceOwnersCount: number;
+  totalBilled: number;
+  totalReceived: number;
+  totalAllocatedPaid: number;
+  totalOutstanding: number;
+  totalAdvanceBalance: number;
+  unlinkedInvoiceCount: number;
+}
+
+export function summarizeOwnershipStatementRows(
+  rows: OwnershipStatementRow[],
+  unlinkedInvoiceCount = 0
+): OwnershipStatementSummary {
+  const safeRows = rows || [];
+  let outstandingOwnersCount = 0;
+  let zeroBalanceOwnersCount = 0;
+  let advanceBalanceOwnersCount = 0;
+  let totalBilled = 0;
+  let totalReceived = 0;
+  let totalAllocatedPaid = 0;
+  let totalOutstanding = 0;
+  let totalAdvanceBalance = 0;
+
+  safeRows.forEach((r) => {
+    const out = roundMoney(Math.max(0, toReportAmount(r.Outstanding)));
+    const adv = roundMoney(Math.max(0, toReportAmount(r.Advance_Balance)));
+    totalBilled = roundMoney(totalBilled + toReportAmount(r.Total_Billed));
+    totalReceived = roundMoney(totalReceived + toReportAmount(r.Total_Received));
+    totalAllocatedPaid = roundMoney(totalAllocatedPaid + toReportAmount(r.Total_Paid));
+    totalOutstanding = roundMoney(totalOutstanding + out);
+    totalAdvanceBalance = roundMoney(totalAdvanceBalance + adv);
+    if (out > 0) outstandingOwnersCount += 1;
+    if (out === 0 && adv === 0) zeroBalanceOwnersCount += 1;
+    if (adv > 0) advanceBalanceOwnersCount += 1;
+  });
+
+  return {
+    ownershipCount: safeRows.length,
+    outstandingOwnersCount,
+    zeroBalanceOwnersCount,
+    advanceBalanceOwnersCount,
+    totalBilled,
+    totalReceived,
+    totalAllocatedPaid,
+    totalOutstanding,
+    totalAdvanceBalance,
+    unlinkedInvoiceCount,
+  };
+}
+
+/**
+ * Computes Ownership-wise Statement across ALL ownerships & owners:
+ * - Includes owners with outstanding dues, zero balance, advance balance, fully paid bills, or no invoices.
+ * - Uses Ownership_ID as the unique grouping key (never transfers liability across ownership changes, never duplicates rows).
+ * - Excludes Draft, Pending_Approval, Cancelled invoices; non-Confirmed receipts; Void/Reversed/legacy UNALLOCATED_ADVANCE allocations.
+ */
+export function computeOwnershipStatementClient(params: {
+  invoices: InvoiceRegister[];
+  receipts: FundInflowRegister[];
+  billAllocations: BillWiseDetails[];
+  ownerships: OwnershipHistory[];
+  properties: PropertyMaster[];
+  owners: OwnerMaster[];
+  rates?: RateMaster[];
+  fyStartDate?: string;
+  fyEndDate?: string;
+  asOfDate?: string;
+}): {
+  data: OwnershipStatementRow[];
+  summary: OwnershipStatementSummary;
+} {
+  const {
+    invoices = [],
+    receipts = [],
+    billAllocations = [],
+    ownerships = [],
+    properties = [],
+    owners = [],
+    rates = [],
+    fyStartDate = '',
+    fyEndDate = '',
+    asOfDate = '',
+  } = params;
+
+  const normName = (v: unknown) => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const fyStart = toReportDateKey(fyStartDate);
+  const fyEnd = toReportDateKey(fyEndDate);
+  const asOf = toReportDateKey(asOfDate);
+  const hasFyBounds = Boolean(fyStart && fyEnd);
+
+  const isDateInScope = (dateKey: string, enforceFy: boolean): boolean => {
+    if (asOf && dateKey && dateKey > asOf) return false;
+    if (enforceFy && hasFyBounds) {
+      if (!dateKey) return false;
+      if (dateKey < fyStart || dateKey > fyEnd) return false;
+    }
+    return true;
+  };
+
+  const ownershipByIdUpper = new Map<string, OwnershipHistory>();
+  (ownerships || []).forEach((o) => {
+    const id = String(o.Ownership_ID || (o as any).OwnershipID || '').trim();
+    if (id) ownershipByIdUpper.set(id.toUpperCase(), o);
+  });
+
+  const propByIdUpper = new Map<string, PropertyMaster>();
+  (properties || []).forEach((p) => {
+    const id = String(p.PropertyID || (p as any).Property_ID || '').trim();
+    if (id) propByIdUpper.set(id.toUpperCase(), p);
+  });
+
+  const ownerByIdUpper = new Map<string, OwnerMaster>();
+  (owners || []).forEach((o) => {
+    const id = String(o.OwnerID || (o as any).Owner_ID || '').trim();
+    if (id) ownerByIdUpper.set(id.toUpperCase(), o);
+  });
+
+  const rateByIdUpper = new Map<string, RateMaster>();
+  (rates || []).forEach((rt) => {
+    const id = String(rt.RateID || (rt as any).Rate_ID || '').trim();
+    if (id) rateByIdUpper.set(id.toUpperCase(), rt);
+  });
+
+  const keyByUpperKey = new Map<string, string>();
+  const keysByPropertyAndOwnerUpper = new Map<string, Set<string>>();
+  const representedOwnerIdsUpper = new Set<string>();
+  const grouped = new Map<string, any>();
+
+  const registerPropertyOwnerMapping = (propertyId: string, ownerId: string, key: string) => {
+    if (ownerId) representedOwnerIdsUpper.add(ownerId.toUpperCase());
+    if (propertyId && ownerId) {
+      const poKey = `${propertyId.toUpperCase()}::${ownerId.toUpperCase()}`;
+      const set = keysByPropertyAndOwnerUpper.get(poKey) || new Set<string>();
+      set.add(key);
+      keysByPropertyAndOwnerUpper.set(poKey, set);
+    }
+  };
+
+  const ensureGroupEntry = (opts: {
+    key: string;
+    ownershipId: string;
+    propertyId: string;
+    ownerId: string;
+    flatNo?: string;
+    floorNo?: unknown;
+    ownerName?: string;
+    history?: OwnershipHistory;
+    linkStatus?: string;
+  }) => {
+    const { key, ownershipId, propertyId, ownerId, flatNo, floorNo, ownerName, history, linkStatus } = opts;
+    keyByUpperKey.set(key.toUpperCase(), key);
+    const prop = propertyId ? propByIdUpper.get(propertyId.toUpperCase()) : undefined;
+    const owner = ownerId ? ownerByIdUpper.get(ownerId.toUpperCase()) : undefined;
+    const resolvedOwnerName = String(ownerName || owner?.Owner_Name || '').trim();
+    const resolvedFloor =
+      floorNo !== undefined && floorNo !== null && String(floorNo).trim() !== ''
+        ? floorNo
+        : resolveFloorValue(prop, undefined, history);
+    const resolvedFlat = String(flatNo || prop?.Flat_No || (prop as any)?.['Flat No.'] || '').trim();
+
+    registerPropertyOwnerMapping(propertyId, ownerId, key);
+
+    let entry = grouped.get(key);
+    if (!entry) {
+      entry = {
+        Ownership_ID: ownershipId || 'Not linked',
+        PropertyID: propertyId,
+        Flat_No: resolvedFlat,
+        Floor_No: resolvedFloor,
+        OwnerID: ownerId,
+        Owner_Name: resolvedOwnerName,
+        Ownership_Start_Date: history?.Ownership_Start_Date || '',
+        Ownership_End_Date: history?.Ownership_End_Date || '',
+        Ownership_Status: history?.Ownership_Status || (ownershipId ? 'Current' : 'Unlinked'),
+        Invoice_Count: 0,
+        Total_Billed: 0,
+        Total_Received: 0,
+        Total_Paid: 0,
+        Outstanding: 0,
+        Advance_Balance: 0,
+        Data_Link_Status: linkStatus || (ownershipId && history?.Ownership_ID ? 'Linked' : 'Needs review'),
+        _hasOwnershipId: Boolean(ownershipId),
+        _invoices: [] as Array<{
+          invId: string;
+          invNum: string;
+          net: number;
+          refDate: string;
+          billPeriodMonth: string;
+          purpose: string;
+        }>,
+        _confirmedReceipts: [] as Array<{
+          txnIdUpper: string;
+          receivedAmount: number;
+        }>,
+      };
+      grouped.set(key, entry);
+    } else {
+      if (entry.Floor_No === '' && resolvedFloor !== '') entry.Floor_No = resolvedFloor;
+      if (!entry.Flat_No && resolvedFlat) entry.Flat_No = resolvedFlat;
+      if (!entry.OwnerID && ownerId) entry.OwnerID = ownerId;
+      if (!entry.Owner_Name && resolvedOwnerName) entry.Owner_Name = resolvedOwnerName;
+      if (!entry.PropertyID && propertyId) entry.PropertyID = propertyId;
+    }
+    return entry;
+  };
+
+  // 1. Seed ALL Ownership History records so zero-invoice / zero-balance / historical ownerships always appear
+  (ownerships || []).forEach((hist) => {
+    const ownershipId = String(hist.Ownership_ID || (hist as any).OwnershipID || '').trim();
+    const propertyId = String(hist.PropertyID || (hist as any).Property_ID || '').trim();
+    const ownerId = String(hist.OwnerID || (hist as any).Owner_ID || '').trim();
+    const key = ownershipId || `UNLINKED:${propertyId}:${ownerId}`;
+    ensureGroupEntry({
+      key,
+      ownershipId,
+      propertyId,
+      ownerId,
+      history: hist,
+      linkStatus: ownershipId ? 'Linked' : 'Needs review',
+    });
+  });
+
+  interface IssuedInvoiceMeta {
+    key: string;
+    invId: string;
+    invNum: string;
+    ownershipId: string;
+    propertyId: string;
+    ownerId: string;
+    ownerName: string;
+  }
+
+  const issuedInvoiceByIdUpper = new Map<string, IssuedInvoiceMeta>();
+  const issuedInvoiceByNumberUpper = new Map<string, IssuedInvoiceMeta>();
+
+  // 2. Process Issued Invoices within reporting period / As on Date
+  (invoices || []).forEach((inv) => {
+    if (isExcludedInvoiceStatus(inv.Invoice_Status)) return;
+    const invDate =
+      toReportDateKey(inv.Billing_Date) ||
+      toReportDateKey(inv.Bill_Period_From) ||
+      toReportDateKey(inv.Due_Date) ||
+      toReportDateKey(inv.Created_At);
+    if (!isDateInScope(invDate, true)) return;
+
+    const rawOwnershipId = String(inv.Ownership_ID || (inv as any).OwnershipID || '').trim();
+    const history = rawOwnershipId ? ownershipByIdUpper.get(rawOwnershipId.toUpperCase()) : undefined;
+    const ownershipId = String(history?.Ownership_ID || rawOwnershipId).trim();
+    const propertyId = String(inv.PropertyID || (inv as any).Property_ID || history?.PropertyID || '').trim();
+    const ownerId = String(inv.OwnerID || (inv as any).Owner_ID || history?.OwnerID || '').trim();
+    const key = ownershipId || `UNLINKED:${propertyId}:${ownerId}`;
+
+    const entry = ensureGroupEntry({
+      key,
+      ownershipId,
+      propertyId,
+      ownerId,
+      flatNo: String(inv.Flat_Number || (inv as any).Flat_No || ''),
+      floorNo: (inv as any).Floor_No,
+      ownerName: String(inv.Owner_Name || '').trim(),
+      history,
+    });
+
+    const invId = String(inv.InvoiceID || (inv as any).Invoice_ID || '').trim();
+    const invNum = String(inv.Invoice_Number || (inv as any).Invoice_No || '').trim();
+    const meta: IssuedInvoiceMeta = {
+      key,
+      invId,
+      invNum,
+      ownershipId,
+      propertyId,
+      ownerId,
+      ownerName: entry.Owner_Name,
+    };
+    if (invId) issuedInvoiceByIdUpper.set(invId.toUpperCase(), meta);
+    if (invNum) issuedInvoiceByNumberUpper.set(invNum.toUpperCase(), meta);
+
+    const net = Math.max(0, toReportAmount(inv.Net_Charge_Amount));
+    const billPeriodMonth = extractBillPeriodMonthKey(inv.Bill_Period_From);
+    const rateId = String(inv.RateID || (inv as any).Rate_ID || '').trim();
+    const rateObj = rateId ? rateByIdUpper.get(rateId.toUpperCase()) : undefined;
+    const purpose = normalizePurposeLabel(inv.Purpose || rateObj?.Purpose);
+
+    entry.Invoice_Count += 1;
+    entry.Total_Billed = roundMoney(entry.Total_Billed + net);
+    entry._invoices.push({ invId, invNum, net, refDate: invDate, billPeriodMonth, purpose });
+  });
+
+  // 3. Process ALL Receipts (track status & date for allocation validation; Confirmed receipts in scope accumulate Total_Received)
+  const allReceiptMetaByTxnUpper = new Map<
+    string,
+    { status: string; recDate: string; ownerId: string; ownerName: string; ownershipId: string; propertyId: string; receivedAmount: number }
+  >();
+  const seenConfirmedTxnUpper = new Set<string>();
+
+  (receipts || []).forEach((r) => {
+    const txnIdUpper = String(r.Transaction_ID || (r as any).TransactionID || '').trim().toUpperCase();
+    const status = String(r.Receipt_Status || (r as any).Status || '').trim().toLowerCase();
+    const recDate = toReportDateKey(r.Date_Of_Received) || toReportDateKey(r.Created_At);
+    const rawOwnershipId = String(r.Ownership_ID || (r as any).OwnershipID || '').trim();
+    const history = rawOwnershipId ? ownershipByIdUpper.get(rawOwnershipId.toUpperCase()) : undefined;
+    const ownershipId = String(history?.Ownership_ID || rawOwnershipId).trim();
+    const propertyId = String(r.PropertyID || (r as any).Property_ID || history?.PropertyID || '').trim();
+    const ownerId = String(r.OwnerID || (r as any).Owner_ID || history?.OwnerID || '').trim();
+    const ownerName = String(r.Owner_Name || '').trim();
+    const receivedAmount = Math.max(0, toReportAmount(r.Received_Amount));
+
+    if (txnIdUpper) {
+      allReceiptMetaByTxnUpper.set(txnIdUpper, {
+        status,
+        recDate,
+        ownerId,
+        ownerName,
+        ownershipId,
+        propertyId,
+        receivedAmount,
+      });
+    }
+
+    if (status !== 'confirmed') return;
+    if (!isDateInScope(recDate, true)) return;
+    if (txnIdUpper) {
+      if (seenConfirmedTxnUpper.has(txnIdUpper)) return;
+      seenConfirmedTxnUpper.add(txnIdUpper);
+    }
+
+    let resolvedKey = '';
+    if (ownershipId) {
+      resolvedKey = keyByUpperKey.get(ownershipId.toUpperCase()) || ownershipId;
+    } else if (propertyId && ownerId) {
+      const candidates = keysByPropertyAndOwnerUpper.get(`${propertyId.toUpperCase()}::${ownerId.toUpperCase()}`);
+      if (candidates && candidates.size === 1) {
+        resolvedKey = Array.from(candidates)[0];
+      } else {
+        resolvedKey = `UNLINKED:${propertyId}:${ownerId}`;
+      }
+    } else {
+      resolvedKey = `UNLINKED:${propertyId}:${ownerId || ownerName || txnIdUpper}`;
+    }
+
+    const entry = ensureGroupEntry({
+      key: resolvedKey,
+      ownershipId,
+      propertyId,
+      ownerId,
+      flatNo: String(r.Flat_No || (r as any).Flat_Number || ''),
+      ownerName,
+      history,
+    });
+
+    entry.Total_Received = roundMoney(entry.Total_Received + receivedAmount);
+    if (txnIdUpper) {
+      entry._confirmedReceipts.push({ txnIdUpper, receivedAmount });
+    }
+  });
+
+  // 4. Include any Owner Master record with no Ownership History, Invoice, or Receipt
+  (owners || []).forEach((o) => {
+    const ownerId = String(o.OwnerID || (o as any).Owner_ID || '').trim();
+    if (!ownerId) return;
+    if (representedOwnerIdsUpper.has(ownerId.toUpperCase())) return;
+    const key = `NO-OWNERSHIP:${ownerId}`;
+    ensureGroupEntry({
+      key,
+      ownershipId: '',
+      propertyId: '',
+      ownerId,
+      ownerName: String(o.Owner_Name || '').trim(),
+      linkStatus: 'No ownership record',
+    });
+    const entry = grouped.get(key);
+    if (entry) {
+      entry.Ownership_Status = String(o.Owner_Status || 'Active');
+    }
+  });
+
+  // 5. Process valid Bill Wise Details allocations
+  const allocatedByOwnership = new Map<string, number>();
+  const allocatedByInvoiceKey = new Map<string, number>();
+  const unassignedAllocatedByOwnership = new Map<string, number>();
+  const allocatedByReceiptTxnUpper = new Map<string, number>();
+
+  (billAllocations || []).forEach((row) => {
+    if (isExcludedAllocationStatus(row as any)) return;
+
+    const txnIdUpper = String(row.Transaction_ID || (row as any).TransactionID || '').trim().toUpperCase();
+    const recInfo = txnIdUpper ? allReceiptMetaByTxnUpper.get(txnIdUpper) : undefined;
+    if (recInfo && recInfo.status !== 'confirmed') return;
+
+    const allocDate = toReportDateKey(row.Allocation_Date) || toReportDateKey(row.Created_At);
+    if (asOf && allocDate && allocDate > asOf) return;
+    if (asOf && recInfo?.recDate && recInfo.recDate > asOf) return;
+
+    const allocatedAmt = Math.max(
+      0,
+      toReportAmount(row.Allocated_Amount ?? (row as any).Allocation_Amount ?? (row as any).Allocated_Amt)
+    );
+    if (allocatedAmt <= 0) return;
+
+    const rowInvId = String(row.InvoiceID || (row as any).Invoice_ID || '').trim();
+    const rowInvNum = String(row.Invoice_Number || (row as any).Invoice_No || '').trim();
+    const rowOwnershipId = String(row.Ownership_ID || (row as any).OwnershipID || '').trim();
+    const rowPropId = String(row.PropertyID || (row as any).Property_ID || '').trim();
+    const rowOwnerId = String(row.OwnerID || (row as any).Owner_ID || '').trim() || recInfo?.ownerId || '';
+    const resolvedRowOwner = rowOwnerId ? ownerByIdUpper.get(rowOwnerId.toUpperCase()) : undefined;
+    const rowOwnerName =
+      String((row as any).Owner_Name || '').trim() || recInfo?.ownerName || String(resolvedRowOwner?.Owner_Name || '').trim();
+
+    if (txnIdUpper) {
+      // Track receipt-level valid utilization up to asOfDate against non-excluded invoices
+      allocatedByReceiptTxnUpper.set(
+        txnIdUpper,
+        roundMoney((allocatedByReceiptTxnUpper.get(txnIdUpper) || 0) + allocatedAmt)
+      );
+    }
+
+    let resolvedKey = '';
+
+    if (rowInvId || rowInvNum) {
+      const matchedInv =
+        (rowInvId ? issuedInvoiceByIdUpper.get(rowInvId.toUpperCase()) : undefined) ||
+        (rowInvNum ? issuedInvoiceByNumberUpper.get(rowInvNum.toUpperCase()) : undefined);
+      if (!matchedInv) return;
+
+      const entry = grouped.get(matchedInv.key);
+      const targetOwnerId = matchedInv.ownerId || String(entry?.OwnerID || '').trim();
+      const targetOwnerFromMaster = targetOwnerId ? ownerByIdUpper.get(targetOwnerId.toUpperCase()) : undefined;
+      const targetOwnerName =
+        matchedInv.ownerName || String(entry?.Owner_Name || targetOwnerFromMaster?.Owner_Name || '').trim();
+
+      if (rowOwnerId && targetOwnerId && rowOwnerId.toUpperCase() !== targetOwnerId.toUpperCase()) return;
+      if ((!rowOwnerId || !targetOwnerId) && rowOwnerName && targetOwnerName && normName(rowOwnerName) !== normName(targetOwnerName)) {
+        return;
+      }
+      if (rowOwnershipId && matchedInv.ownershipId && rowOwnershipId.toUpperCase() !== matchedInv.ownershipId.toUpperCase()) {
+        return;
+      }
+      if (rowPropId && matchedInv.propertyId && rowPropId.toUpperCase() !== matchedInv.propertyId.toUpperCase()) {
+        return;
+      }
+      resolvedKey = matchedInv.key;
+      const invAllocKey = matchedInv.invId
+        ? `ID:${matchedInv.invId.toUpperCase()}`
+        : matchedInv.invNum
+          ? `NUM:${matchedInv.invNum.toUpperCase()}`
+          : '';
+      if (invAllocKey) {
+        allocatedByInvoiceKey.set(invAllocKey, roundMoney((allocatedByInvoiceKey.get(invAllocKey) || 0) + allocatedAmt));
+      }
+    } else {
+      if (hasFyBounds && allocDate && (allocDate < fyStart || allocDate > fyEnd)) return;
+      if (rowOwnershipId) {
+        resolvedKey = keyByUpperKey.get(rowOwnershipId.toUpperCase()) || '';
+      } else if (rowPropId && rowOwnerId) {
+        const unlinkedKey = keyByUpperKey.get(`UNLINKED:${rowPropId}:${rowOwnerId}`.toUpperCase());
+        if (unlinkedKey) {
+          resolvedKey = unlinkedKey;
+        } else {
+          const candidates = keysByPropertyAndOwnerUpper.get(`${rowPropId.toUpperCase()}::${rowOwnerId.toUpperCase()}`);
+          if (candidates && candidates.size === 1) {
+            resolvedKey = Array.from(candidates)[0];
+          }
+        }
+      }
+      if (!resolvedKey) return;
+      const entry = grouped.get(resolvedKey);
+      if (!entry) return;
+
+      const targetOwnerId = String(entry.OwnerID || '').trim();
+      const targetOwnerName = String(entry.Owner_Name || '').trim();
+      if (rowOwnerId && targetOwnerId && rowOwnerId.toUpperCase() !== targetOwnerId.toUpperCase()) return;
+      if (!rowOwnerId && rowOwnerName && targetOwnerName && normName(rowOwnerName) !== normName(targetOwnerName)) {
+        return;
+      }
+      if (rowPropId && entry.PropertyID && rowPropId.toUpperCase() !== String(entry.PropertyID).trim().toUpperCase()) {
+        return;
+      }
+      unassignedAllocatedByOwnership.set(
+        resolvedKey,
+        roundMoney((unassignedAllocatedByOwnership.get(resolvedKey) || 0) + allocatedAmt)
+      );
+    }
+
+    allocatedByOwnership.set(resolvedKey, roundMoney((allocatedByOwnership.get(resolvedKey) || 0) + allocatedAmt));
+  });
+
+  // 6. Build ALL ownership statement rows (never filtering out 0-balance or advance-balance rows)
+  let unlinkedInvoiceCount = 0;
+
+  const data: OwnershipStatementRow[] = Array.from(grouped.entries())
+    .map(([key, entry]) => {
+      const totalPaid = roundMoney(Math.max(0, allocatedByOwnership.get(key) || 0));
+      const outstanding = roundMoney(Math.max(0, entry.Total_Billed - totalPaid));
+      if (!entry._hasOwnershipId && entry.Invoice_Count > 0) {
+        unlinkedInvoiceCount += entry.Invoice_Count;
+      }
+
+      // Compute Advance Balance = Confirmed Received Amount - Total Valid Allocations per receipt (no double counting)
+      let advanceBalance = 0;
+      if (entry._confirmedReceipts.length > 0) {
+        advanceBalance = roundMoney(
+          entry._confirmedReceipts.reduce((sum: number, rec: { txnIdUpper: string; receivedAmount: number }) => {
+            const used = allocatedByReceiptTxnUpper.get(rec.txnIdUpper) || 0;
+            return sum + Math.max(0, roundMoney(rec.receivedAmount - used));
+          }, 0)
+        );
+      } else if (entry.Total_Received > 0) {
+        advanceBalance = roundMoney(Math.max(0, entry.Total_Received - totalPaid));
+      }
+
+      // Compute FIFO Due Months across unpaid issued invoices
+      const sortedInvoices = [...entry._invoices].sort((a, b) => {
+        if (a.refDate && b.refDate) return a.refDate.localeCompare(b.refDate);
+        if (a.refDate) return -1;
+        if (b.refDate) return 1;
+        return 0;
+      });
+      let remainingUnassigned = unassignedAllocatedByOwnership.get(key) || 0;
+      const remainingByInvKey = new Map<string, number>();
+      const invoiceOutcomes: Array<{ due: number; refDate: string; billPeriodMonth: string; purpose: string }> = [];
+
+      sortedInvoices.forEach((invItem) => {
+        const invAllocKey = invItem.invId
+          ? `ID:${invItem.invId.toUpperCase()}`
+          : invItem.invNum
+            ? `NUM:${invItem.invNum.toUpperCase()}`
+            : '';
+        if (invAllocKey && !remainingByInvKey.has(invAllocKey)) {
+          remainingByInvKey.set(invAllocKey, allocatedByInvoiceKey.get(invAllocKey) || 0);
+        }
+        const availAlloc = invAllocKey ? (remainingByInvKey.get(invAllocKey) || 0) : 0;
+        const appliedDirect = Math.min(invItem.net, availAlloc);
+        if (invAllocKey) {
+          remainingByInvKey.set(invAllocKey, roundMoney(availAlloc - appliedDirect));
+        }
+        let invDue = Math.max(0, roundMoney(invItem.net - appliedDirect));
+        if (invDue > 0 && remainingUnassigned > 0) {
+          const appliedUnassigned = Math.min(invDue, remainingUnassigned);
+          invDue = roundMoney(invDue - appliedUnassigned);
+          remainingUnassigned = roundMoney(remainingUnassigned - appliedUnassigned);
+        }
+        invoiceOutcomes.push({
+          due: invDue,
+          refDate: invItem.refDate,
+          billPeriodMonth: invItem.billPeriodMonth,
+          purpose: invItem.purpose,
+        });
+      });
+
+      const outcomeDueSum = roundMoney(invoiceOutcomes.reduce((s, it) => s + it.due, 0));
+      let residualCredit = Math.max(0, roundMoney(outcomeDueSum - outstanding));
+      if (residualCredit > 0) {
+        invoiceOutcomes.forEach((it) => {
+          if (it.due > 0 && residualCredit > 0) {
+            const absorb = Math.min(it.due, residualCredit);
+            it.due = roundMoney(it.due - absorb);
+            residualCredit = roundMoney(residualCredit - absorb);
+          }
+        });
+      }
+
+      let pendingInvoiceCount = 0;
+      let oldestPendingDate = '';
+      const dueMonthKeys = new Set<string>();
+      const purposesSet = new Set<string>();
+      invoiceOutcomes.forEach((it) => {
+        if (it.purpose) purposesSet.add(it.purpose);
+        if (it.due > 0) {
+          pendingInvoiceCount += 1;
+          if (it.refDate && (!oldestPendingDate || it.refDate < oldestPendingDate)) {
+            oldestPendingDate = it.refDate;
+          }
+          if (it.billPeriodMonth) dueMonthKeys.add(it.billPeriodMonth);
+        }
+      });
+
+      let balanceStatus: OwnershipBalanceStatus = 'Zero Balance';
+      if (outstanding > 0 && advanceBalance > 0) {
+        balanceStatus = 'Outstanding & Advance';
+      } else if (outstanding > 0) {
+        balanceStatus = 'Outstanding';
+      } else if (advanceBalance > 0) {
+        balanceStatus = 'Advance';
+      }
+
+      return {
+        Ownership_ID: entry.Ownership_ID,
+        PropertyID: entry.PropertyID,
+        Flat_No: entry.Flat_No,
+        Floor_No: entry.Floor_No,
+        OwnerID: entry.OwnerID,
+        Owner_Name: entry.Owner_Name,
+        Ownership_Start_Date: entry.Ownership_Start_Date,
+        Ownership_End_Date: entry.Ownership_End_Date,
+        Ownership_Status: entry.Ownership_Status,
+        Purposes: Array.from(purposesSet),
+        Invoice_Count: entry.Invoice_Count,
+        Pending_Invoice_Count: pendingInvoiceCount,
+        Due_Months: dueMonthKeys.size,
+        Oldest_Pending_Date: oldestPendingDate,
+        Total_Billed: roundMoney(entry.Total_Billed),
+        Total_Received: roundMoney(entry.Total_Received),
+        Total_Paid: totalPaid,
+        Outstanding: outstanding,
+        Advance_Balance: advanceBalance,
+        Balance_Status: balanceStatus,
+        Data_Link_Status: entry.Data_Link_Status,
+      };
+    })
+    .sort((a, b) => {
+      const floorA = getFloorMeta(a.Floor_No);
+      const floorB = getFloorMeta(b.Floor_No);
+      if (floorA.floorRank !== floorB.floorRank) return floorA.floorRank - floorB.floorRank;
+      const flatCmp = String(a.Flat_No || a.PropertyID || '').localeCompare(
+        String(b.Flat_No || b.PropertyID || ''),
+        undefined,
+        { numeric: true, sensitivity: 'base' }
+      );
+      if (flatCmp !== 0) return flatCmp;
+      const startCmp = toReportDateKey(a.Ownership_Start_Date).localeCompare(toReportDateKey(b.Ownership_Start_Date));
+      if (startCmp !== 0) return startCmp;
+      return String(a.Ownership_ID || '').localeCompare(String(b.Ownership_ID || ''));
+    });
+
+  return {
+    data,
+    summary: summarizeOwnershipStatementRows(data, unlinkedInvoiceCount),
   };
 }
 
