@@ -298,7 +298,7 @@ test('OwnershipOutstandingPrintModal renders Page 2 Traditional Accounting A4 La
   assert.match(html, /PURPOSE ELECTRICITY — Below details are for Electricity dues only \(1 ownership\)/);
   assert.match(html, /Electricity Subtotal \(1 ownership\)[\s\S]*₹8,780\.00/);
   assert.match(html, /GRAND TOTAL \(2 PURPOSES · 19 OWNERSHIPS\)[\s\S]*₹74,270\.00/);
-  assert.match(html, /Calculation Basis: Invoice Register Net_Charge_Amount − Bill Wise Details Allocated_Amount/);
+  assert.doesNotMatch(html, /Calculation Basis/);
   assert.match(html, /bg-\[#2D5F5D\]/);
   assert.match(html, /bg-\[#162D4C\]/);
   assert.match(html, /text-center.*101/);

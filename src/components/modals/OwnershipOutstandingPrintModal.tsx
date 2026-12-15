@@ -435,11 +435,6 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
                 {formatINR(totalOutstanding)}
               </span>
             </div>
-
-            {/* Existing Calculation Basis Description */}
-            <p className="text-[8.5px] text-[#64748B] pt-0.5">
-              Calculation Basis: Invoice Register Net_Charge_Amount − Bill Wise Details Allocated_Amount (Invoice &amp; Owner wise), segregated by Purpose and grouped by Floor.
-            </p>
           </div>
         </div>
       </div>
