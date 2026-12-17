@@ -75,6 +75,11 @@
   margin: 8mm;
 }
 
+@page owner-outstanding-statement-a4 {
+  size: A4 portrait;
+  margin: 8mm;
+}
+
 @media print {
   body {
     background-color: white !important;
@@ -100,7 +105,9 @@
   html:has(.receipt-print-overlay),
   body:has(.receipt-print-overlay),
   html:has(.invoice-doc-print-overlay),
-  body:has(.invoice-doc-print-overlay) {
+  body:has(.invoice-doc-print-overlay),
+  html:has(.owner-outstanding-statement-overlay),
+  body:has(.owner-outstanding-statement-overlay) {
     height: auto !important;
     min-height: 0 !important;
     margin: 0 !important;
@@ -111,7 +118,8 @@
   body:has(.ownership-statement-print-overlay) #root,
   body:has(.monthly-statement-print-overlay) #root,
   body:has(.receipt-print-overlay) #root,
-  body:has(.invoice-doc-print-overlay) #root {
+  body:has(.invoice-doc-print-overlay) #root,
+  body:has(.owner-outstanding-statement-overlay) #root {
     display: none !important;
   }
 
@@ -129,7 +137,10 @@
   .receipt-print-scroll,
   .invoice-doc-print-overlay,
   .invoice-doc-print-overlay > div,
-  .invoice-doc-print-scroll {
+  .invoice-doc-print-scroll,
+  .owner-outstanding-statement-overlay,
+  .owner-outstanding-statement-overlay > div,
+  .owner-outstanding-statement-scroll {
     position: static !important;
     inset: auto !important;
     display: block !important;
@@ -145,6 +156,20 @@
     box-shadow: none !important;
     background: white !important;
     animation: none !important;
+  }
+
+  .owner-outstanding-statement-page {
+    page: owner-outstanding-statement-a4;
+    width: 100% !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: white !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   .ownership-onepage-sheet,

@@ -13,6 +13,7 @@ import {
 } from '../modals/OwnershipOutstandingPrintModal';
 import { OwnershipStatementPrintModal } from '../modals/OwnershipStatementPrintModal';
 import { MonthlyReceiptPaymentPrintModal } from '../modals/MonthlyReceiptPaymentPrintModal';
+import { OwnerOutstandingStatementPrintModal } from '../modals/OwnerOutstandingStatementPrintModal';
 import {
   buildMonthlyPaymentStatementRows,
   buildMonthlyReceiptStatementRows,
@@ -25,6 +26,7 @@ import { translations, tx, translateStatus } from '../../utils/i18n';
 import { formatDateDisplay, formatDateTimeDisplay, formatMonthYearDisplay } from '../../utils/dateFormat';
 import { readFundBalanceCache, writeFundBalanceCache } from '../../utils/localDataCache';
 import {
+  buildOwnerOutstandingStatementPrintData,
   computeConfirmedInvoiceMetrics,
   computeOwnerOutstandingRows,
   computeOwnershipOutstandingClient,
@@ -64,6 +66,7 @@ import {
   BarChart3,
   Download,
   Printer,
+  Image as ImageIcon,
   FileSpreadsheet,
   Info,
   RefreshCw,
@@ -139,6 +142,9 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
   const [showOwnershipPrintModal, setShowOwnershipPrintModal] = useState(false);
   const [showStatementPrintModal, setShowStatementPrintModal] = useState(false);
   const [showMonthlyPrintModal, setShowMonthlyPrintModal] = useState(false);
+  const [showOwnerStatementPrintModal, setShowOwnerStatementPrintModal] = useState(false);
+  const [ownerDueFyId, setOwnerDueFyId] = useState<string>('ALL');
+  const [ownerDueOwnerFilter, setOwnerDueOwnerFilter] = useState<string>('all');
 
   const sessionInfo = useMemo(() => {
     try {
@@ -488,7 +494,26 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
     });
   }, [propertyDues, propertyFilter, propertySearch]);
 
-  // Owner-wise Outstanding (Server + Client fallback)
+  // Owner-wise Outstanding (Server + Client fallback, with optional FY & Owner filters)
+  const activeOwnerDueFyOption = useMemo(
+    () => (ownerDueFyId === 'ALL' ? null : fyOptions.find((opt) => opt.fyId === ownerDueFyId) || null),
+    [ownerDueFyId, fyOptions]
+  );
+
+  const allClientOwnerDues = useMemo(
+    () =>
+      computeOwnerOutstandingRows({
+        invoices,
+        receipts,
+        billAllocations,
+        owners,
+        properties,
+        fyStartDate: activeOwnerDueFyOption?.startDate || '',
+        fyEndDate: activeOwnerDueFyOption?.endDate || '',
+      }),
+    [invoices, receipts, billAllocations, owners, properties, activeOwnerDueFyOption]
+  );
+
   const clientOwnerDues = useMemo(
     () =>
       computeOwnerOutstandingRows({
@@ -497,16 +522,58 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
         billAllocations,
         owners,
         properties,
+        fyStartDate: activeOwnerDueFyOption?.startDate || '',
+        fyEndDate: activeOwnerDueFyOption?.endDate || '',
+        selectedOwnerKey: ownerDueOwnerFilter,
       }),
-    [invoices, receipts, billAllocations, owners, properties]
+    [invoices, receipts, billAllocations, owners, properties, activeOwnerDueFyOption, ownerDueOwnerFilter]
   );
 
   const ownerDues = useMemo(() => {
-    if (activeReport === 'owner_due' && Array.isArray(serverReport?.data) && serverReport.data.length > 0) {
-      return serverReport.data;
+    const hasOwnerDueFilter = ownerDueFyId !== 'ALL' || ownerDueOwnerFilter !== 'all';
+    if (!hasOwnerDueFilter && !(invoices.length > 0 || billAllocations.length > 0)) {
+      if (activeReport === 'owner_due' && Array.isArray(serverReport?.data) && serverReport.data.length > 0) {
+        return serverReport.data;
+      }
     }
     return clientOwnerDues;
-  }, [activeReport, serverReport, clientOwnerDues]);
+  }, [activeReport, serverReport, clientOwnerDues, ownerDueFyId, ownerDueOwnerFilter, invoices.length, billAllocations.length]);
+
+  const ownerDueOwnerOptions = useMemo(() => {
+    const source =
+      allClientOwnerDues.length > 0
+        ? allClientOwnerDues
+        : Array.isArray(serverReport?.data)
+          ? serverReport.data
+          : [];
+    const byKey = new Map<string, { key: string; label: string }>();
+    source.forEach((r: any) => {
+      const ownerId = String(r.OwnerID || '').trim();
+      const ownerName = String(r.Owner_Name || 'Registered Owner').trim();
+      const key = ownerId && ownerId !== '—' ? ownerId : ownerName;
+      if (!key || byKey.has(key.toUpperCase())) return;
+      const label = ownerId && ownerId !== '—' ? `${ownerName} (${ownerId})` : ownerName;
+      byKey.set(key.toUpperCase(), { key, label });
+    });
+    return Array.from(byKey.values()).sort((a, b) => a.label.localeCompare(b.label));
+  }, [allClientOwnerDues, serverReport?.data]);
+
+  const ownerStatementPrintData = useMemo(
+    () =>
+      buildOwnerOutstandingStatementPrintData({
+        invoices,
+        receipts,
+        billAllocations,
+        ownerships,
+        properties,
+        owners,
+        rates,
+        fyStartDate: activeOwnerDueFyOption?.startDate || '',
+        fyEndDate: activeOwnerDueFyOption?.endDate || '',
+        selectedOwnerKey: ownerDueOwnerFilter,
+      }),
+    [invoices, receipts, billAllocations, ownerships, properties, owners, rates, activeOwnerDueFyOption, ownerDueOwnerFilter]
+  );
 
   // Ownership-wise Outstanding Maintenance (Bill Wise Details Allocated_Amount grouped by Ownership_ID + Floor_No)
   const clientOwnershipDues = useMemo(
@@ -1663,27 +1730,64 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                 </strong>
               </p>
             </div>
-            <button
-              onClick={() => {
-                const rows = [
-                  ['OwnerID', 'Owner_Name', 'Flats', 'Invoices', 'Due_Month', 'Total_Billed', 'Total_Paid', 'Outstanding'],
-                  ...ownerDues.map((r: any) => [
-                    String(r.OwnerID || ''),
-                    String(r.Owner_Name || ''),
-                    String(r.Flat_Numbers || ''),
-                    String(r.Invoice_Count || 0),
-                    formatDueMonthsLabel(r.Due_Months, 'en'),
-                    toReportAmount(r.Total_Billed).toFixed(2),
-                    toReportAmount(r.Total_Paid).toFixed(2),
-                    toReportAmount(r.Outstanding).toFixed(2),
-                  ]),
-                ];
-                handleExportCSV('Owner_Outstanding_Ledger', rows);
-              }}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#536B4D] text-white text-xs font-bold hover:bg-[#3F523A] no-print cursor-pointer"
-            >
-              <Download className="h-3.5 w-3.5" /> {tx(language, 'Export CSV', 'CSV ডাউনলোড')}
-            </button>
+            <div className="flex flex-wrap items-center gap-2 no-print">
+              <select
+                aria-label={tx(language, 'Filter by Financial Year', 'অর্থবর্ষ অনুযায়ী ফিল্টার')}
+                value={ownerDueFyId}
+                onChange={(e) => setOwnerDueFyId(e.target.value)}
+                className="rounded-xl border border-[#E8E1D4] bg-white px-3 py-1.5 text-xs font-semibold text-[#29352D]"
+              >
+                <option value="ALL">
+                  {tx(language, 'All Financial Years (Cumulative)', 'সকল অর্থবর্ষ (ক্রমপুঞ্জিত)')}
+                </option>
+                {fyOptions.map((fy) => (
+                  <option key={fy.fyId} value={fy.fyId}>
+                    FY {fy.label}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label={tx(language, 'Filter by Owner', 'মালিক অনুযায়ী ফিল্টার')}
+                value={ownerDueOwnerFilter}
+                onChange={(e) => setOwnerDueOwnerFilter(e.target.value)}
+                className="rounded-xl border border-[#E8E1D4] bg-white px-3 py-1.5 text-xs font-semibold text-[#29352D] max-w-[240px]"
+              >
+                <option value="all">{tx(language, 'All Owners', 'সকল মালিক')}</option>
+                {ownerDueOwnerOptions.map((opt) => (
+                  <option key={opt.key} value={opt.key}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => setShowOwnerStatementPrintModal(true)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#162D4C] text-white text-xs font-bold hover:bg-[#0F1F36] cursor-pointer shadow-2xs"
+              >
+                <ImageIcon className="h-3.5 w-3.5" /> Print View / Save as Image
+              </button>
+              <button
+                onClick={() => {
+                  const rows = [
+                    ['OwnerID', 'Owner_Name', 'Flats', 'Invoices', 'Due_Month', 'Total_Billed', 'Total_Paid', 'Outstanding'],
+                    ...ownerDues.map((r: any) => [
+                      String(r.OwnerID || ''),
+                      String(r.Owner_Name || ''),
+                      String(r.Flat_Numbers || ''),
+                      String(r.Invoice_Count || 0),
+                      formatDueMonthsLabel(r.Due_Months, 'en'),
+                      toReportAmount(r.Total_Billed).toFixed(2),
+                      toReportAmount(r.Total_Paid).toFixed(2),
+                      toReportAmount(r.Outstanding).toFixed(2),
+                    ]),
+                  ];
+                  handleExportCSV('Owner_Outstanding_Ledger', rows);
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#536B4D] text-white text-xs font-bold hover:bg-[#3F523A] no-print cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" /> {tx(language, 'Export CSV', 'CSV ডাউনলোড')}
+              </button>
+            </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -2915,6 +3019,20 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
           const d = new Date();
           return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
         })()}
+      />
+      <OwnerOutstandingStatementPrintModal
+        isOpen={showOwnerStatementPrintModal}
+        onClose={() => setShowOwnerStatementPrintModal(false)}
+        statementData={ownerStatementPrintData}
+        fyLabel={
+          ownerDueFyId === 'ALL'
+            ? 'All Financial Years (Cumulative)'
+            : `FY ${activeOwnerDueFyOption?.label || ownerDueFyId}`
+        }
+        printedDate={formatLocalDateKey()}
+        societyName={societySettings.societyName || translations.en.appName}
+        societyAddress={societySettings.societyAddress}
+        societyRegistrationNo={societySettings.societyRegistrationNo}
       />
     </div>
   );

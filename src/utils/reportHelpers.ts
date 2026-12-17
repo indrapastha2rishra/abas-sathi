@@ -296,15 +296,48 @@ export function computePropertyOutstandingRows(params: {
   }));
 }
 
+function matchesOwnerFilterKey(
+  inv: InvoiceRegister,
+  selectedOwnerKey: string,
+  ownerByIdUpper: Map<string, OwnerMaster>
+): boolean {
+  const target = String(selectedOwnerKey || '').trim();
+  if (!target || target.toLowerCase() === 'all') return true;
+  const targetUpper = target.toUpperCase();
+  const invOwnerId = String(inv.OwnerID || (inv as any).Owner_ID || '').trim();
+  const fallbackKey = String(invOwnerId || inv.Owner_Name || inv.PropertyID || 'UNMAPPED').trim();
+  if (fallbackKey.toUpperCase() === targetUpper) return true;
+  if (invOwnerId && invOwnerId.toUpperCase() === targetUpper) return true;
+  const ownerRec = invOwnerId ? ownerByIdUpper.get(invOwnerId.toUpperCase()) : undefined;
+  const invOwnerName = String(inv.Owner_Name || ownerRec?.Owner_Name || '').trim().toUpperCase();
+  return Boolean(invOwnerName && invOwnerName === targetUpper);
+}
+
 export function computeOwnerOutstandingRows(params: {
   invoices: InvoiceRegister[];
   receipts: FundInflowRegister[];
   billAllocations: BillWiseDetails[];
   owners: OwnerMaster[];
   properties: PropertyMaster[];
+  fyStartDate?: string;
+  fyEndDate?: string;
+  selectedOwnerKey?: string;
 }) {
-  const { invoices, receipts, billAllocations, owners, properties } = params;
+  const {
+    invoices,
+    receipts,
+    billAllocations,
+    owners,
+    properties,
+    fyStartDate = '',
+    fyEndDate = '',
+    selectedOwnerKey = 'all',
+  } = params;
+  const fyStart = toReportDateKey(fyStartDate);
+  const fyEnd = toReportDateKey(fyEndDate);
+  const hasFyBounds = Boolean(fyStart && fyEnd);
   const ownerById = new Map((owners || []).map((o) => [String(o.OwnerID || ''), o]));
+  const ownerByIdUpper = new Map((owners || []).map((o) => [String(o.OwnerID || '').trim().toUpperCase(), o]));
   const propById = new Map((properties || []).map((p) => [String(p.PropertyID || ''), p]));
   const grouped = new Map<
     string,
@@ -322,6 +355,16 @@ export function computeOwnerOutstandingRows(params: {
 
   computeConfirmedInvoiceMetrics(invoices, receipts, billAllocations).forEach(({ inv, net, paid, due }) => {
     if (due <= 0) return;
+    if (hasFyBounds) {
+      const invDate =
+        toReportDateKey(inv.Billing_Date) ||
+        toReportDateKey(inv.Bill_Period_From) ||
+        toReportDateKey(inv.Due_Date) ||
+        toReportDateKey(inv.Created_At);
+      if (!invDate || invDate < fyStart || invDate > fyEnd) return;
+    }
+    if (!matchesOwnerFilterKey(inv, selectedOwnerKey, ownerByIdUpper)) return;
+
     const key = String(inv.OwnerID || inv.Owner_Name || inv.PropertyID || 'UNMAPPED');
     const owner = ownerById.get(String(inv.OwnerID || ''));
     const prop = propById.get(String(inv.PropertyID || ''));
@@ -362,6 +405,237 @@ export function computeOwnerOutstandingRows(params: {
       Outstanding: e.Outstanding,
     }))
     .sort((a, b) => b.Outstanding - a.Outstanding);
+}
+
+export interface OwnerStatementInvoiceDetail {
+  InvoiceID: string;
+  Invoice_Number: string;
+  Billing_Date: string;
+  Bill_Period_From: string;
+  Bill_Period_To: string;
+  Purpose: string;
+  Invoice_Amount: number;
+  Paid_Amount: number;
+  Outstanding_Amount: number;
+}
+
+export interface OwnerStatementOwnershipBlock {
+  Ownership_ID: string;
+  PropertyID: string;
+  Flat_No: string;
+  Floor_No: number | string;
+  OwnerID: string;
+  Owner_Name: string;
+  Ownership_Start_Date: string;
+  Ownership_End_Date: string;
+  Ownership_Status: string;
+  Invoice_Count: number;
+  Total_Invoice_Amount: number;
+  Total_Paid_Amount: number;
+  Total_Outstanding_Amount: number;
+  invoices: OwnerStatementInvoiceDetail[];
+}
+
+export interface OwnerOutstandingStatementPrintData {
+  blocks: OwnerStatementOwnershipBlock[];
+  selectedOwnerName: string;
+  totals: {
+    ownerCount: number;
+    ownershipCount: number;
+    invoiceCount: number;
+    totalInvoiceAmount: number;
+    totalPaidAmount: number;
+    totalOutstandingAmount: number;
+  };
+}
+
+export function buildOwnerOutstandingStatementPrintData(params: {
+  invoices: InvoiceRegister[];
+  receipts: FundInflowRegister[];
+  billAllocations: BillWiseDetails[];
+  ownerships: OwnershipHistory[];
+  properties: PropertyMaster[];
+  owners: OwnerMaster[];
+  rates?: RateMaster[];
+  fyStartDate?: string;
+  fyEndDate?: string;
+  selectedOwnerKey?: string;
+}): OwnerOutstandingStatementPrintData {
+  const {
+    invoices = [],
+    receipts = [],
+    billAllocations = [],
+    ownerships = [],
+    properties = [],
+    owners = [],
+    rates = [],
+    fyStartDate = '',
+    fyEndDate = '',
+    selectedOwnerKey = 'all',
+  } = params;
+
+  const fyStart = toReportDateKey(fyStartDate);
+  const fyEnd = toReportDateKey(fyEndDate);
+  const hasFyBounds = Boolean(fyStart && fyEnd);
+
+  const ownershipByIdUpper = new Map<string, OwnershipHistory>();
+  (ownerships || []).forEach((o) => {
+    const id = String(o.Ownership_ID || (o as any).OwnershipID || '').trim();
+    if (id) ownershipByIdUpper.set(id.toUpperCase(), o);
+  });
+
+  const propByIdUpper = new Map<string, PropertyMaster>();
+  (properties || []).forEach((p) => {
+    const id = String(p.PropertyID || (p as any).Property_ID || '').trim();
+    if (id) propByIdUpper.set(id.toUpperCase(), p);
+  });
+
+  const ownerByIdUpper = new Map<string, OwnerMaster>();
+  (owners || []).forEach((o) => {
+    const id = String(o.OwnerID || (o as any).Owner_ID || '').trim();
+    if (id) ownerByIdUpper.set(id.toUpperCase(), o);
+  });
+
+  const rateByIdUpper = new Map<string, RateMaster>();
+  (rates || []).forEach((r) => {
+    const id = String(r.RateID || (r as any).Rate_ID || '').trim();
+    if (id) rateByIdUpper.set(id.toUpperCase(), r);
+  });
+
+  const blockMap = new Map<
+    string,
+    OwnerStatementOwnershipBlock & {
+      _sortableInvoices: Array<OwnerStatementInvoiceDetail & { _sortDate: string }>;
+    }
+  >();
+
+  computeConfirmedInvoiceMetrics(invoices, receipts, billAllocations).forEach(({ inv, net, paid, due }) => {
+    if (due <= 0) return;
+
+    const invDateKey =
+      toReportDateKey(inv.Billing_Date) ||
+      toReportDateKey(inv.Bill_Period_From) ||
+      toReportDateKey(inv.Due_Date) ||
+      toReportDateKey(inv.Created_At);
+    if (hasFyBounds && (!invDateKey || invDateKey < fyStart || invDateKey > fyEnd)) return;
+    if (!matchesOwnerFilterKey(inv, selectedOwnerKey, ownerByIdUpper)) return;
+
+    const rawOwnershipId = String(inv.Ownership_ID || (inv as any).OwnershipID || '').trim();
+    const history = rawOwnershipId ? ownershipByIdUpper.get(rawOwnershipId.toUpperCase()) : undefined;
+    const ownershipId = String(history?.Ownership_ID || rawOwnershipId).trim();
+    const propertyId = String(inv.PropertyID || (inv as any).Property_ID || history?.PropertyID || '').trim();
+    const ownerId = String(inv.OwnerID || (inv as any).Owner_ID || history?.OwnerID || '').trim();
+    const prop = propertyId ? propByIdUpper.get(propertyId.toUpperCase()) : undefined;
+    const owner = ownerId ? ownerByIdUpper.get(ownerId.toUpperCase()) : undefined;
+    const ownerName = String(inv.Owner_Name || owner?.Owner_Name || 'Registered Owner').trim();
+    const flatNo = String(inv.Flat_Number || (inv as any).Flat_No || prop?.Flat_No || (prop as any)?.['Flat No.'] || propertyId || '—').trim();
+    const floorNo = resolveFloorValue(prop, inv, history);
+
+    // Maintain strict Ownership_ID grouping so different ownership periods never mix
+    const groupKey = ownershipId ? ownershipId.toUpperCase() : `UNLINKED:${propertyId.toUpperCase()}:${ownerId.toUpperCase() || ownerName.toUpperCase()}`;
+
+    let block = blockMap.get(groupKey);
+    if (!block) {
+      block = {
+        Ownership_ID: ownershipId || 'Unlinked',
+        PropertyID: propertyId,
+        Flat_No: flatNo,
+        Floor_No: floorNo,
+        OwnerID: ownerId || '—',
+        Owner_Name: ownerName,
+        Ownership_Start_Date: String(history?.Ownership_Start_Date || ''),
+        Ownership_End_Date: String(history?.Ownership_End_Date || ''),
+        Ownership_Status: String(history?.Ownership_Status || (ownershipId ? 'Historical' : 'Unlinked')),
+        Invoice_Count: 0,
+        Total_Invoice_Amount: 0,
+        Total_Paid_Amount: 0,
+        Total_Outstanding_Amount: 0,
+        invoices: [],
+        _sortableInvoices: [],
+      };
+      blockMap.set(groupKey, block);
+    }
+
+    const rateId = String(inv.RateID || (inv as any).Rate_ID || '').trim();
+    const rateObj = rateId ? rateByIdUpper.get(rateId.toUpperCase()) : undefined;
+    const billingDate = toReportDateKey(inv.Billing_Date) || toReportDateKey(inv.Created_At);
+
+    block.Invoice_Count += 1;
+    block.Total_Invoice_Amount = roundMoney(block.Total_Invoice_Amount + net);
+    block.Total_Paid_Amount = roundMoney(block.Total_Paid_Amount + paid);
+    block.Total_Outstanding_Amount = roundMoney(block.Total_Outstanding_Amount + due);
+    block._sortableInvoices.push({
+      InvoiceID: String(inv.InvoiceID || ''),
+      Invoice_Number: String(inv.Invoice_Number || inv.InvoiceID || '—'),
+      Billing_Date: billingDate,
+      Bill_Period_From: String(inv.Bill_Period_From || ''),
+      Bill_Period_To: String(inv.Bill_Period_To || ''),
+      Purpose: normalizePurposeLabel(inv.Purpose || rateObj?.Purpose),
+      Invoice_Amount: roundMoney(net),
+      Paid_Amount: roundMoney(paid),
+      Outstanding_Amount: roundMoney(due),
+      _sortDate: invDateKey,
+    });
+  });
+
+  const blocks: OwnerStatementOwnershipBlock[] = Array.from(blockMap.values())
+    .map(({ _sortableInvoices, ...block }) => ({
+      ...block,
+      invoices: [..._sortableInvoices]
+        .sort((a, b) => {
+          const cmp = a._sortDate.localeCompare(b._sortDate);
+          if (cmp !== 0) return cmp;
+          return String(a.Invoice_Number).localeCompare(String(b.Invoice_Number), undefined, { numeric: true });
+        })
+        .map(({ _sortDate: _ignore, ...detail }) => detail),
+    }))
+    .sort((a, b) => {
+      const floorA = getFloorMeta(a.Floor_No);
+      const floorB = getFloorMeta(b.Floor_No);
+      if (floorA.floorRank !== floorB.floorRank) return floorA.floorRank - floorB.floorRank;
+      const flatCmp = String(a.Flat_No || a.PropertyID || '').localeCompare(
+        String(b.Flat_No || b.PropertyID || ''),
+        undefined,
+        { numeric: true, sensitivity: 'base' }
+      );
+      if (flatCmp !== 0) return flatCmp;
+      const startCmp = toReportDateKey(a.Ownership_Start_Date).localeCompare(toReportDateKey(b.Ownership_Start_Date));
+      if (startCmp !== 0) return startCmp;
+      return String(a.Ownership_ID || '').localeCompare(String(b.Ownership_ID || ''));
+    });
+
+  const uniqueOwners = new Set<string>();
+  let invoiceCount = 0;
+  let totalInvoiceAmount = 0;
+  let totalPaidAmount = 0;
+  let totalOutstandingAmount = 0;
+  blocks.forEach((b) => {
+    uniqueOwners.add(b.OwnerID && b.OwnerID !== '—' ? b.OwnerID.toUpperCase() : b.Owner_Name.toUpperCase());
+    invoiceCount += b.Invoice_Count;
+    totalInvoiceAmount = roundMoney(totalInvoiceAmount + b.Total_Invoice_Amount);
+    totalPaidAmount = roundMoney(totalPaidAmount + b.Total_Paid_Amount);
+    totalOutstandingAmount = roundMoney(totalOutstandingAmount + b.Total_Outstanding_Amount);
+  });
+
+  const normalizedFilter = String(selectedOwnerKey || '').trim();
+  let selectedOwnerName = '';
+  if (normalizedFilter && normalizedFilter.toLowerCase() !== 'all') {
+    const matchedOwner = ownerByIdUpper.get(normalizedFilter.toUpperCase());
+    selectedOwnerName = matchedOwner?.Owner_Name || blocks[0]?.Owner_Name || normalizedFilter;
+  }
+
+  return {
+    blocks,
+    selectedOwnerName,
+    totals: {
+      ownerCount: uniqueOwners.size,
+      ownershipCount: blocks.length,
+      invoiceCount,
+      totalInvoiceAmount,
+      totalPaidAmount,
+      totalOutstandingAmount,
+    },
+  };
 }
 
 export function resolveFloorValue(

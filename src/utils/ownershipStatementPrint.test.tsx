@@ -3,13 +3,19 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
+  buildOwnerOutstandingStatementPrintData,
   computeOwnershipOutstandingClient,
   computeOwnershipStatementClient,
   groupOwnershipOutstandingByFloor,
   groupOwnershipOutstandingByPurpose,
 } from './reportHelpers';
+import {
+  formatStatementBillingPeriod,
+  paginateOwnerStatementBlocks,
+} from './ownerStatementImageExport';
 import { OwnershipStatementPrintModal } from '../components/modals/OwnershipStatementPrintModal';
 import { OwnershipOutstandingPrintModal } from '../components/modals/OwnershipOutstandingPrintModal';
+import { OwnerOutstandingStatementPrintModal } from '../components/modals/OwnerOutstandingStatementPrintModal';
 
 test('OwnershipStatementPrintModal renders all 5 owners (Outstanding, Zero, Advance) while OwnershipOutstandingPrintModal remains dues-only', () => {
   const properties = [
@@ -281,9 +287,11 @@ test('OwnershipOutstandingPrintModal renders Page 2 Traditional Accounting A4 La
     })
   );
 
-  // Page configuration, header, summary cards, purpose & floor summaries, sections, subtotals, grand total, bold Flat No. & Owner, taller rows
-  assert.match(html, /ownership-outstanding-landscape-sheet/);
-  assert.match(html, /data-orientation="landscape"/);
+  // Page configuration (Portrait by default), header, summary cards, purpose & floor summaries, sections, subtotals, grand total, bold Flat No. & Owner, reduced row height
+  assert.match(html, /ownership-outstanding-portrait-sheet/);
+  assert.match(html, /data-orientation="portrait"/);
+  assert.match(html, /max-w-\[740px\]/);
+  assert.match(html, /A4 Portrait · One-Page Print View/);
   assert.match(html, /aria-label="Print Orientation"/);
   assert.match(html, />Portrait<\/button>/);
   assert.match(html, />Landscape<\/button>/);
@@ -305,11 +313,11 @@ test('OwnershipOutstandingPrintModal renders Page 2 Traditional Accounting A4 La
   assert.doesNotMatch(html, /Calculation Basis/);
   assert.match(html, /bg-\[#2D5F5D\]/);
   assert.match(html, /bg-\[#162D4C\]/);
-  assert.match(html, /py-2 text-center font-bold text-\[#0F172A\][^>]*>101<\/td>/);
-  assert.match(html, /py-2 text-left font-bold text-\[#0F172A\][^>]*>Kartick Das<\/td>/);
+  assert.match(html, /py-\[3px\] text-center font-bold text-\[#0F172A\][^>]*>101<\/td>/);
+  assert.match(html, /py-\[3px\] text-left font-bold text-\[#0F172A\][^>]*>Kartick Das<\/td>/);
 
-  // Portrait orientation mode switches sheet class, target width, and header label cleanly
-  const portraitHtml = renderToStaticMarkup(
+  // Landscape orientation mode switches sheet class, target width, and header label cleanly
+  const landscapeHtml = renderToStaticMarkup(
     React.createElement(OwnershipOutstandingPrintModal, {
       isOpen: true,
       onClose: () => {},
@@ -318,11 +326,144 @@ test('OwnershipOutstandingPrintModal renders Page 2 Traditional Accounting A4 La
       ownershipCount: out.summary.ownershipCount,
       printedDate: '2026-12-15',
       societyName: 'Indra Prastha-II',
-      defaultOrientation: 'portrait',
+      defaultOrientation: 'landscape',
     })
   );
-  assert.match(portraitHtml, /ownership-outstanding-portrait-sheet/);
-  assert.match(portraitHtml, /data-orientation="portrait"/);
-  assert.match(portraitHtml, /max-w-\[740px\]/);
-  assert.match(portraitHtml, /A4 Portrait · One-Page Print View/);
+  assert.match(landscapeHtml, /ownership-outstanding-landscape-sheet/);
+  assert.match(landscapeHtml, /data-orientation="landscape"/);
+  assert.match(landscapeHtml, /max-w-\[1060px\]/);
+  assert.match(landscapeHtml, /A4 Landscape · One-Page Print View/);
 });
+
+test('paginateOwnerStatementBlocks and OwnerOutstandingStatementPrintModal render complete multi-page report and action controls', () => {
+  assert.equal(
+    formatStatementBillingPeriod('2026-05-01', '2026-05-31'),
+    '01-May-2026 to 31-May-2026'
+  );
+  assert.equal(formatStatementBillingPeriod('2026-06-01', ''), 'Jun-2026');
+
+  // Build enough invoices across 2 ownership periods on the same flat to force multi-page pagination
+  const invoices: any[] = [];
+  for (let i = 1; i <= 30; i++) {
+    const mo = String(((i - 1) % 12) + 1).padStart(2, '0');
+    const yr = 2024 + Math.floor((i - 1) / 12);
+    invoices.push({
+      InvoiceID: `INV-M-${i}`,
+      Invoice_Number: `BILL/101/${String(i).padStart(3, '0')}`,
+      Ownership_ID: i <= 6 ? 'OSH-101-PREV' : 'OSH-101-CURR',
+      PropertyID: 'PROP-101',
+      Flat_Number: '101',
+      OwnerID: i <= 6 ? 'OWN-PREV' : 'OWN-CURR',
+      Owner_Name: i <= 6 ? 'Arjun Das' : 'Meera Sen',
+      Billing_Date: `${yr}-${mo}-05`,
+      Bill_Period_From: `${yr}-${mo}-01`,
+      Bill_Period_To: `${yr}-${mo}-28`,
+      Purpose: 'Monthly Maintenance',
+      Net_Charge_Amount: 1200,
+      Invoice_Status: 'Issued',
+    });
+  }
+  const statementData = buildOwnerOutstandingStatementPrintData({
+    invoices,
+    receipts: [{ Transaction_ID: 'TXN-1', Receipt_Status: 'Confirmed', Ownership_ID: 'OSH-101-PREV', OwnerID: 'OWN-PREV' } as any],
+    billAllocations: [
+      { Allocation_ID: 'AL-1', Transaction_ID: 'TXN-1', InvoiceID: 'INV-M-1', Ownership_ID: 'OSH-101-PREV', OwnerID: 'OWN-PREV', Allocated_Amount: 400 } as any,
+    ],
+    ownerships: [
+      { Ownership_ID: 'OSH-101-PREV', PropertyID: 'PROP-101', OwnerID: 'OWN-PREV', Ownership_Start_Date: '2022-04-01', Ownership_End_Date: '2024-09-30', Ownership_Status: 'Previous' } as any,
+      { Ownership_ID: 'OSH-101-CURR', PropertyID: 'PROP-101', OwnerID: 'OWN-CURR', Ownership_Start_Date: '2024-10-01', Ownership_End_Date: '', Ownership_Status: 'Current' } as any,
+    ],
+    properties: [{ PropertyID: 'PROP-101', Flat_No: '101', Floor_No: 1 } as any],
+    owners: [
+      { OwnerID: 'OWN-PREV', Owner_Name: 'Arjun Das' } as any,
+      { OwnerID: 'OWN-CURR', Owner_Name: 'Meera Sen' } as any,
+    ],
+    selectedOwnerKey: 'OWN-CURR',
+  });
+
+  // Filtered to Meera Sen (OSH-101-CURR = 24 invoices)
+  assert.equal(statementData.selectedOwnerName, 'Meera Sen');
+  assert.equal(statementData.blocks.length, 1);
+
+  const pages = paginateOwnerStatementBlocks(statementData.blocks);
+  assert.ok(pages.length > 1, 'Expected 24 invoices to span multiple A4 pages');
+  assert.equal(pages[0].chunks[0].isContinuation, false);
+  assert.equal(pages[pages.length - 1].showGrandTotal, true);
+
+  // Unfiltered multi-ownership render checks both ownership blocks & continuation headers
+  const allOwnersData = buildOwnerOutstandingStatementPrintData({
+    invoices,
+    receipts: [{ Transaction_ID: 'TXN-1', Receipt_Status: 'Confirmed', Ownership_ID: 'OSH-101-PREV', OwnerID: 'OWN-PREV' } as any],
+    billAllocations: [
+      { Allocation_ID: 'AL-1', Transaction_ID: 'TXN-1', InvoiceID: 'INV-M-1', Ownership_ID: 'OSH-101-PREV', OwnerID: 'OWN-PREV', Allocated_Amount: 400 } as any,
+    ],
+    ownerships: [
+      { Ownership_ID: 'OSH-101-PREV', PropertyID: 'PROP-101', OwnerID: 'OWN-PREV', Ownership_Start_Date: '2022-04-01', Ownership_End_Date: '2024-09-30', Ownership_Status: 'Previous' } as any,
+      { Ownership_ID: 'OSH-101-CURR', PropertyID: 'PROP-101', OwnerID: 'OWN-CURR', Ownership_Start_Date: '2024-10-01', Ownership_End_Date: '', Ownership_Status: 'Current' } as any,
+    ],
+    properties: [{ PropertyID: 'PROP-101', Flat_No: '101', Floor_No: 1 } as any],
+    owners: [
+      { OwnerID: 'OWN-PREV', Owner_Name: 'Arjun Das' } as any,
+      { OwnerID: 'OWN-CURR', Owner_Name: 'Meera Sen' } as any,
+    ],
+  });
+
+  const modalHtml = renderToStaticMarkup(
+    React.createElement(OwnerOutstandingStatementPrintModal, {
+      isOpen: true,
+      onClose: () => {},
+      statementData: allOwnersData,
+      fyLabel: 'FY 2026-2027',
+      printedDate: '2026-12-15',
+      societyName: 'Indra Prastha-II',
+      societyAddress: 'Rishra, Hooghly',
+    })
+  );
+
+  // Required Header, Controls, Ownership Metadata, Invoice Table Headers, Totals & Page Numbers
+  assert.match(modalHtml, /ABAS SATHI \(আবাসসাথী\)/);
+  assert.match(modalHtml, /Indra Prastha-II/);
+  assert.match(modalHtml, /OWNERSHIP-WISE OUTSTANDING STATEMENT/);
+  assert.match(modalHtml, /FY 2026-2027/);
+  assert.match(modalHtml, /15-Dec-2026/);
+  assert.match(modalHtml, />Preview Report</);
+  assert.match(modalHtml, />Save as Image \(PNG\)</);
+  assert.match(modalHtml, />Print Report</);
+  assert.match(modalHtml, />Close</);
+  assert.match(modalHtml, /Combined PNG/);
+  assert.match(modalHtml, /Per Page PNG/);
+  assert.match(modalHtml, /OSH-101-PREV/);
+  assert.match(modalHtml, /OSH-101-CURR/);
+  assert.match(modalHtml, /Arjun Das/);
+  assert.match(modalHtml, /Meera Sen/);
+  assert.match(modalHtml, /01-Apr-2022/);
+  assert.match(modalHtml, /30-Sep-2024/);
+  assert.match(modalHtml, /01-Oct-2024/);
+  assert.match(modalHtml, /Current \/ Active/);
+  assert.match(modalHtml, /Invoice Number/);
+  assert.match(modalHtml, /Billing Date/);
+  assert.match(modalHtml, /Billing Period/);
+  assert.match(modalHtml, /Purpose/);
+  assert.match(modalHtml, /Invoice Amt/);
+  assert.match(modalHtml, /Paid Amt/);
+  assert.match(modalHtml, /Outstanding/);
+  assert.match(modalHtml, /BILL\/101\/001/);
+  assert.match(modalHtml, /\(Cont\.\)/);
+  assert.match(modalHtml, /GRAND TOTAL/);
+  assert.match(modalHtml, /Page 1 of /);
+
+  // Filtered view displays Selected Owner Name in header
+  const filteredHtml = renderToStaticMarkup(
+    React.createElement(OwnerOutstandingStatementPrintModal, {
+      isOpen: true,
+      onClose: () => {},
+      statementData,
+      fyLabel: 'FY 2026-2027',
+      printedDate: '2026-12-15',
+      societyName: 'Indra Prastha-II',
+    })
+  );
+  assert.match(filteredHtml, /Selected Owner Name:/);
+  assert.match(filteredHtml, /Meera Sen/);
+});
+

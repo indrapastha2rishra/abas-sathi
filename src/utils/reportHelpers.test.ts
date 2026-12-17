@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildOwnerOutstandingStatementPrintData,
   computeFloorSummaryFromPurposeGroups,
   computeOwnerOutstandingRows,
   computeOwnershipOutstandingClient,
@@ -1042,4 +1043,206 @@ test('Flat 304 (OSH-014) regression: reconciles all 115 Bill Wise Details alloca
   assert.equal(badValidation.discrepancyCount, 1);
   assert.equal(badValidation.discrepancies[0].Expected_Outstanding, 490);
 });
+
+test('buildOwnerOutstandingStatementPrintData isolates Ownership_ID periods, excludes cancelled records, matches owner dues, and filters by FY & Owner', () => {
+  const properties = [
+    { PropertyID: 'PROP-101', Flat_No: '101', Floor_No: 1 } as any,
+    { PropertyID: 'PROP-202', Flat_No: '202', Floor_No: 2 } as any,
+  ];
+  const owners = [
+    { OwnerID: 'OWN-OLD', Owner_Name: 'Ramesh Sen' } as any,
+    { OwnerID: 'OWN-NEW', Owner_Name: 'Sujata Roy' } as any,
+  ];
+  const ownerships = [
+    {
+      Ownership_ID: 'OSH-101-OLD',
+      PropertyID: 'PROP-101',
+      OwnerID: 'OWN-OLD',
+      Ownership_Start_Date: '2020-04-01',
+      Ownership_End_Date: '2026-06-30',
+      Ownership_Status: 'Previous',
+    } as any,
+    {
+      Ownership_ID: 'OSH-101-NEW',
+      PropertyID: 'PROP-101',
+      OwnerID: 'OWN-NEW',
+      Ownership_Start_Date: '2026-07-01',
+      Ownership_End_Date: '',
+      Ownership_Status: 'Current',
+    } as any,
+    {
+      Ownership_ID: 'OSH-202',
+      PropertyID: 'PROP-202',
+      OwnerID: 'OWN-NEW',
+      Ownership_Start_Date: '2025-04-01',
+      Ownership_End_Date: '',
+      Ownership_Status: 'Current',
+    } as any,
+  ];
+  const rates = [{ RateID: 'RATE-SF', Purpose: 'Sinking Fund' } as any];
+
+  const invoices = [
+    // Historical ownership period on Flat 101 (unpaid 1200)
+    {
+      InvoiceID: 'INV-1',
+      Invoice_Number: 'BILL-001',
+      Ownership_ID: 'OSH-101-OLD',
+      PropertyID: 'PROP-101',
+      OwnerID: 'OWN-OLD',
+      Billing_Date: '2026-05-01',
+      Bill_Period_From: '2026-05-01',
+      Bill_Period_To: '2026-05-31',
+      Purpose: 'Maintenance',
+      Net_Charge_Amount: 2000,
+      Invoice_Status: 'Partially Paid',
+    } as any,
+    // New ownership period on Flat 101 (unpaid 1500)
+    {
+      InvoiceID: 'INV-2',
+      Invoice_Number: 'BILL-002',
+      Ownership_ID: 'OSH-101-NEW',
+      PropertyID: 'PROP-101',
+      OwnerID: 'OWN-NEW',
+      Billing_Date: '2026-08-01',
+      Bill_Period_From: '2026-08-01',
+      Bill_Period_To: '2026-08-31',
+      RateID: 'RATE-SF',
+      Net_Charge_Amount: 1500,
+      Invoice_Status: 'Issued',
+    } as any,
+    // Fully paid invoice for OSH-202 -> should NOT appear in outstanding invoice details
+    {
+      InvoiceID: 'INV-3',
+      Invoice_Number: 'BILL-003',
+      Ownership_ID: 'OSH-202',
+      PropertyID: 'PROP-202',
+      OwnerID: 'OWN-NEW',
+      Billing_Date: '2026-08-01',
+      Bill_Period_From: '2026-08-01',
+      Purpose: 'Maintenance',
+      Net_Charge_Amount: 1000,
+      Invoice_Status: 'Paid',
+    } as any,
+    // Prior FY unpaid invoice for OSH-202 -> excluded when FY 2026-27 is active, included when ALL FY
+    {
+      InvoiceID: 'INV-4',
+      Invoice_Number: 'BILL-004',
+      Ownership_ID: 'OSH-202',
+      PropertyID: 'PROP-202',
+      OwnerID: 'OWN-NEW',
+      Billing_Date: '2026-02-01',
+      Bill_Period_From: '2026-02-01',
+      Purpose: 'Maintenance',
+      Net_Charge_Amount: 900,
+      Invoice_Status: 'Issued',
+    } as any,
+    // Cancelled & Draft invoices must always be excluded
+    {
+      InvoiceID: 'INV-CAN',
+      Invoice_Number: 'BILL-CAN',
+      Ownership_ID: 'OSH-101-NEW',
+      PropertyID: 'PROP-101',
+      OwnerID: 'OWN-NEW',
+      Billing_Date: '2026-09-01',
+      Net_Charge_Amount: 5000,
+      Invoice_Status: 'Cancelled',
+    } as any,
+    {
+      InvoiceID: 'INV-DRF',
+      Invoice_Number: 'BILL-DRF',
+      Ownership_ID: 'OSH-101-NEW',
+      PropertyID: 'PROP-101',
+      OwnerID: 'OWN-NEW',
+      Billing_Date: '2026-09-01',
+      Net_Charge_Amount: 5000,
+      Invoice_Status: 'Draft',
+    } as any,
+  ];
+
+  const receipts = [
+    { Transaction_ID: 'TXN-1', Receipt_Status: 'Confirmed', Ownership_ID: 'OSH-101-OLD', OwnerID: 'OWN-OLD' } as any,
+    { Transaction_ID: 'TXN-2', Receipt_Status: 'Confirmed', Ownership_ID: 'OSH-202', OwnerID: 'OWN-NEW' } as any,
+    { Transaction_ID: 'TXN-CAN', Receipt_Status: 'Cancelled', Ownership_ID: 'OSH-101-NEW', OwnerID: 'OWN-NEW' } as any,
+  ];
+
+  const billAllocations = [
+    { Allocation_ID: 'AL-1', Transaction_ID: 'TXN-1', InvoiceID: 'INV-1', Ownership_ID: 'OSH-101-OLD', OwnerID: 'OWN-OLD', Allocated_Amount: 800 } as any,
+    { Allocation_ID: 'AL-2', Transaction_ID: 'TXN-2', InvoiceID: 'INV-3', Ownership_ID: 'OSH-202', OwnerID: 'OWN-NEW', Allocated_Amount: 1000 } as any,
+    // Cancelled receipt allocation must NOT count
+    { Allocation_ID: 'AL-CAN', Transaction_ID: 'TXN-CAN', InvoiceID: 'INV-2', Ownership_ID: 'OSH-101-NEW', OwnerID: 'OWN-NEW', Allocated_Amount: 500 } as any,
+  ];
+
+  // 1. Cumulative check matches computeOwnerOutstandingRows exactly
+  const allData = buildOwnerOutstandingStatementPrintData({
+    invoices,
+    receipts,
+    billAllocations,
+    ownerships,
+    properties,
+    owners,
+    rates,
+  });
+  const ownerDuesAll = computeOwnerOutstandingRows({
+    invoices,
+    receipts,
+    billAllocations,
+    owners,
+    properties,
+  });
+  const totalFromOwnerRows = ownerDuesAll.reduce((s: number, r: any) => s + r.Outstanding, 0);
+
+  assert.equal(allData.selectedOwnerName, '');
+  assert.equal(allData.blocks.length, 3);
+  assert.equal(allData.totals.ownerCount, 2);
+  assert.equal(allData.totals.ownershipCount, 3);
+  assert.equal(allData.totals.invoiceCount, 3);
+  assert.equal(allData.totals.totalInvoiceAmount, 4400); // 2000 + 1500 + 900
+  assert.equal(allData.totals.totalPaidAmount, 800);
+  assert.equal(allData.totals.totalOutstandingAmount, 3600);
+  assert.equal(allData.totals.totalOutstandingAmount, totalFromOwnerRows);
+
+  // Separate Ownership_ID blocks for Flat 101 preserve historical dates without mixing liabilities
+  const oldBlock = allData.blocks.find((b) => b.Ownership_ID === 'OSH-101-OLD')!;
+  const newBlock = allData.blocks.find((b) => b.Ownership_ID === 'OSH-101-NEW')!;
+  assert.equal(oldBlock.Owner_Name, 'Ramesh Sen');
+  assert.equal(oldBlock.Ownership_Start_Date, '2020-04-01');
+  assert.equal(oldBlock.Ownership_End_Date, '2026-06-30');
+  assert.equal(oldBlock.Total_Outstanding_Amount, 1200);
+  assert.equal(newBlock.Owner_Name, 'Sujata Roy');
+  assert.equal(newBlock.Ownership_Start_Date, '2026-07-01');
+  assert.equal(newBlock.Ownership_End_Date, '');
+  assert.equal(newBlock.Total_Outstanding_Amount, 1500);
+  assert.equal(newBlock.invoices[0].Purpose, 'Sinking Fund');
+
+  // 2. FY + Owner filter check
+  const filtered = buildOwnerOutstandingStatementPrintData({
+    invoices,
+    receipts,
+    billAllocations,
+    ownerships,
+    properties,
+    owners,
+    rates,
+    fyStartDate: '2026-04-01',
+    fyEndDate: '2027-03-31',
+    selectedOwnerKey: 'OWN-NEW',
+  });
+  const filteredOwnerDues = computeOwnerOutstandingRows({
+    invoices,
+    receipts,
+    billAllocations,
+    owners,
+    properties,
+    fyStartDate: '2026-04-01',
+    fyEndDate: '2027-03-31',
+    selectedOwnerKey: 'OWN-NEW',
+  });
+  assert.equal(filtered.selectedOwnerName, 'Sujata Roy');
+  assert.equal(filtered.blocks.length, 1);
+  assert.equal(filtered.blocks[0].Ownership_ID, 'OSH-101-NEW');
+  assert.equal(filtered.totals.totalOutstandingAmount, 1500);
+  assert.equal(filteredOwnerDues.length, 1);
+  assert.equal(filteredOwnerDues[0].Outstanding, 1500);
+});
+
 

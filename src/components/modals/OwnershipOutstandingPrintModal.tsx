@@ -76,7 +76,7 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
   printedDate,
   societyName,
   societyAddress,
-  defaultOrientation = 'landscape',
+  defaultOrientation = 'portrait',
 }) => {
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const [printZoomClass, setPrintZoomClass] = useState<string>('');
@@ -174,15 +174,15 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
       ? 'px-2 py-1'
       : 'px-2.5 py-1.5';
   const dataRowCellPad = isUltraCompact
-    ? 'px-2 py-1.5'
+    ? 'px-2 py-[2px]'
     : isCompact
-      ? 'px-2 py-2'
-      : 'px-2.5 py-2.5';
+      ? 'px-2 py-[3px]'
+      : 'px-2.5 py-1';
   const tableText = isUltraCompact
-    ? 'text-[9px] leading-snug'
+    ? 'text-[9px] leading-tight'
     : isCompact
-      ? 'text-[9.5px] leading-snug'
-      : 'text-[10px] leading-normal';
+      ? 'text-[9.5px] leading-tight'
+      : 'text-[10px] leading-snug';
 
   const handlePrintClick = () => {
     flushSync(() => {
