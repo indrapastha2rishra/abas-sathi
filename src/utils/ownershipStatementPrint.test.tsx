@@ -281,8 +281,12 @@ test('OwnershipOutstandingPrintModal renders Page 2 Traditional Accounting A4 La
     })
   );
 
-  // Page configuration, header, summary cards, purpose & floor summaries, sections, subtotals, grand total, calculation basis
+  // Page configuration, header, summary cards, purpose & floor summaries, sections, subtotals, grand total, bold Flat No. & Owner, taller rows
   assert.match(html, /ownership-outstanding-landscape-sheet/);
+  assert.match(html, /data-orientation="landscape"/);
+  assert.match(html, /aria-label="Print Orientation"/);
+  assert.match(html, />Portrait<\/button>/);
+  assert.match(html, />Landscape<\/button>/);
   assert.match(html, /font-accounting-print/);
   assert.match(html, /Indra Prastha-II/);
   assert.match(html, /OWNERSHIP-WISE[\s\S]*OUTSTANDING REPORT/);
@@ -301,5 +305,24 @@ test('OwnershipOutstandingPrintModal renders Page 2 Traditional Accounting A4 La
   assert.doesNotMatch(html, /Calculation Basis/);
   assert.match(html, /bg-\[#2D5F5D\]/);
   assert.match(html, /bg-\[#162D4C\]/);
-  assert.match(html, /text-center.*101/);
+  assert.match(html, /py-2 text-center font-bold text-\[#0F172A\][^>]*>101<\/td>/);
+  assert.match(html, /py-2 text-left font-bold text-\[#0F172A\][^>]*>Kartick Das<\/td>/);
+
+  // Portrait orientation mode switches sheet class, target width, and header label cleanly
+  const portraitHtml = renderToStaticMarkup(
+    React.createElement(OwnershipOutstandingPrintModal, {
+      isOpen: true,
+      onClose: () => {},
+      purposeGroups,
+      totalOutstanding: out.summary.totalOutstanding,
+      ownershipCount: out.summary.ownershipCount,
+      printedDate: '2026-12-15',
+      societyName: 'Indra Prastha-II',
+      defaultOrientation: 'portrait',
+    })
+  );
+  assert.match(portraitHtml, /ownership-outstanding-portrait-sheet/);
+  assert.match(portraitHtml, /data-orientation="portrait"/);
+  assert.match(portraitHtml, /max-w-\[740px\]/);
+  assert.match(portraitHtml, /A4 Portrait · One-Page Print View/);
 });

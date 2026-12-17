@@ -27,7 +27,7 @@ export function performSignOut(): void {
   window.location.replace(window.location.pathname);
 }
 
-export type AuthRequestOptions = { timeoutMs?: number };
+export type AuthRequestOptions = { timeoutMs?: number; url?: string };
 
 export class BackendRequestError extends Error {
   status?: number;
@@ -39,6 +39,39 @@ export class BackendRequestError extends Error {
     this.status = status;
     this.retryable = retryable;
     this.code = code;
+  }
+}
+
+/**
+ * Retries transient retryable BackendRequestError failures (e.g., TypeError: Failed to fetch / 5xx / timeout)
+ * with linear backoff unless aborted/cancelled.
+ */
+export async function retryableRequest<T>(
+  task: () => Promise<T>,
+  options: {
+    maxRetries?: number;
+    baseDelayMs?: number;
+    isCancelled?: () => boolean;
+  } = {}
+): Promise<T> {
+  const maxRetries = Math.max(0, Number(options.maxRetries ?? 2));
+  const baseDelayMs = Math.max(0, Number(options.baseDelayMs ?? 350));
+  let attempt = 0;
+  while (true) {
+    try {
+      return await task();
+    } catch (error) {
+      const isRetryable = error instanceof BackendRequestError && error.retryable;
+      if (!isRetryable || attempt >= maxRetries || options.isCancelled?.()) {
+        throw error;
+      }
+      attempt += 1;
+      const delayMs = baseDelayMs * attempt;
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      if (options.isCancelled?.()) {
+        throw error;
+      }
+    }
   }
 }
 
@@ -103,6 +136,7 @@ async function executeAuthRequest<T = any>(
     );
   }
 
+  const targetUrl = String(options.url || '').trim() || backendUrl();
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timeoutMs = Math.max(1000, Number(options.timeoutMs) || 25000);
   const timeout = controller
@@ -112,7 +146,7 @@ async function executeAuthRequest<T = any>(
   try {
     let response: Response;
     try {
-      response = await fetch(backendUrl(), {
+      response = await fetch(targetUrl, {
         method: 'POST',
         mode: 'cors',
         credentials: 'omit',

@@ -2036,9 +2036,9 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                                 <tr key={`${pSec.purposeKey}-${r.Ownership_ID}-${r.PropertyID}-${i}`} className="hover:bg-neutral-50">
                                   <td className="p-3 font-mono">{r.Ownership_ID}</td>
                                   <td className="p-3">
-                                    <span className="font-semibold text-[#536B4D]">{r.Flat_No || '—'}</span>
+                                    <span className="font-bold text-[#536B4D]">{r.Flat_No || '—'}</span>
                                   </td>
-                                  <td className="p-3">{r.Owner_Name || r.OwnerID || '—'}</td>
+                                  <td className="p-3 font-bold text-[#29352D]">{r.Owner_Name || r.OwnerID || '—'}</td>
                                   <td className="p-3 whitespace-nowrap">
                                     {formatDateDisplay(r.Ownership_Start_Date, '—')} {tx(language, 'to', 'থেকে')} {formatDateDisplay(r.Ownership_End_Date, translateStatus('Current', language))}
                                   </td>
@@ -2116,9 +2116,9 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
                       <td className="p-3 font-semibold text-[#29352D]">{getFloorMeta(r.Floor_No).floorLabel}</td>
                       <td className="p-3 font-mono">{r.Ownership_ID}</td>
                       <td className="p-3">
-                        <span className="font-semibold">{r.Flat_No || '—'}</span>
+                        <span className="font-bold">{r.Flat_No || '—'}</span>
                       </td>
-                      <td className="p-3">{r.Owner_Name || r.OwnerID || '—'}</td>
+                      <td className="p-3 font-bold text-[#29352D]">{r.Owner_Name || r.OwnerID || '—'}</td>
                       <td className="p-3 whitespace-nowrap">
                         {formatDateDisplay(r.Ownership_Start_Date, '—')} {tx(language, 'to', 'থেকে')} {formatDateDisplay(r.Ownership_End_Date, translateStatus('Current', language))}
                       </td>

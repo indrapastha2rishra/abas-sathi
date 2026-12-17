@@ -35,6 +35,11 @@
   margin: 8mm;
 }
 
+@page ownership-outstanding-portrait {
+  size: A4 portrait;
+  margin: 8mm;
+}
+
 @page ownership-statement {
   size: A4 portrait;
   margin: 7mm 7mm 11mm 7mm;
@@ -159,6 +164,20 @@
 
   .ownership-outstanding-landscape-sheet {
     page: ownership-outstanding-landscape;
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .ownership-outstanding-portrait-sheet {
+    page: ownership-outstanding-portrait;
     display: block !important;
     width: 100% !important;
     max-width: none !important;

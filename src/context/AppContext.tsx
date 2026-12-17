@@ -39,7 +39,7 @@ import {
 import { normalizeCalculationMethod } from '../utils/calculations';
 
 import { Language, translations } from '../utils/i18n';
-import { authRequest, BackendRequestError } from '../utils/authClient';
+import { authRequest, BackendRequestError, retryableRequest } from '../utils/authClient';
 import { normalizeAuthRole } from '../utils/authValidation';
 import { computeInvoiceOutstandingBills, roundMoney, toInvoiceAmount } from '../utils/invoiceOutstanding';
 import { normalizeModuleRows } from '../utils/moduleRowNormalizer';
@@ -707,15 +707,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     const heavyReadActions = new Set(['getDashboardSummary','getRoleDashboardData','getDashboardData','getReports','getFundBalanceSummary','getYearEndClosingPreview']);
     const requestTimeoutMs = action === 'uploadPrivateFile' ? 60000 : heavyReadActions.has(action) ? 45000 : 30000;
     try {
-      const executeApiRequest = async (): Promise<T> => {
-        try {
-          return await authRequest<T>(request, { timeoutMs: requestTimeoutMs });
-        } catch (error) {
-          if (!(error instanceof BackendRequestError) || !error.retryable || (!idempotentActions.has(action) && !readActions.has(action))) throw error;
-          await new Promise(resolve => window.setTimeout(resolve, 350));
-          return await authRequest<T>(request, { timeoutMs: requestTimeoutMs });
-        }
-      };
+      const executeApiRequest = async (): Promise<T> =>
+        retryableRequest(
+          () => authRequest<T>(request, { timeoutMs: requestTimeoutMs }),
+          {
+            maxRetries: readActions.has(action) ? 2 : idempotentActions.has(action) ? 1 : 0,
+            baseDelayMs: 350,
+          }
+        );
       const result: T = readActions.has(action)
         ? await executeApiRequest()
         : await trackCriticalActivity(`Database transaction (${action})`, executeApiRequest);
@@ -1088,41 +1087,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
         const permittedRequested = requested.filter(key => canLoadModule(key));
 
         const fetchModulePage = async (module: string, page: number) => {
-          const response = await fetch(baseUrl, {
-            method: 'POST',
-            mode: 'cors',
-            credentials: 'omit',
-            redirect: 'follow',
-            referrerPolicy: 'no-referrer',
-            cache: 'no-store',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({
-              action: module === 'rolePermissions' && actualRole !== 'Admin' ? 'getMyPermissions' : 'getModuleData',
-              token: session.token,
-              module,
-              page,
-              limit: 200,
-              viewAsResident: isResidentMode,
-              ...(actualRole === 'Admin' && activeRole !== 'Admin' ? { previewRole: activeRole } : {}),
-              ...(actualRole === 'Admin' && activeRole === 'Resident' && effectiveResidentPropertyId
-                ? {
-                    previewPropertyId: effectiveResidentPropertyId,
-                    ...(effectiveResidentOwnershipId ? { previewOwnershipId: effectiveResidentOwnershipId } : {}),
-                  }
-                : {}),
-            }),
-          });
-          if (!response.ok) throw new BackendRequestError(`HTTP ${response.status}`, response.status, response.status >= 500);
-          const result = await response.json();
-          if (result.status !== 'success') {
-            throw new BackendRequestError(
-              result.message || `Could not load ${module}`,
-              response.status,
-              response.status >= 500,
-              String(result.code || '')
-            );
-          }
-          return result;
+          const payload = {
+            action: module === 'rolePermissions' && actualRole !== 'Admin' ? 'getMyPermissions' : 'getModuleData',
+            token: session.token,
+            module,
+            page,
+            limit: 200,
+            viewAsResident: isResidentMode,
+            ...(actualRole === 'Admin' && activeRole !== 'Admin' ? { previewRole: activeRole } : {}),
+            ...(actualRole === 'Admin' && activeRole === 'Resident' && effectiveResidentPropertyId
+              ? {
+                  previewPropertyId: effectiveResidentPropertyId,
+                  ...(effectiveResidentOwnershipId ? { previewOwnershipId: effectiveResidentOwnershipId } : {}),
+                }
+              : {}),
+          };
+          return retryableRequest(
+            () => authRequest<any>(payload, { timeoutMs: 30000, url: baseUrl }),
+            {
+              maxRetries: 2,
+              baseDelayMs: 350,
+              isCancelled: () => cancelled,
+            }
+          );
         };
 
         const loadOne = async (module: string, forceRefresh = false) => {
@@ -1262,14 +1249,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
               return rows as RolePermissionRecord[];
             })
             .catch(err => {
-              console.error('ABAS SATHI module load error', { module: 'Role Permissions', role: activeRole, error: String(err || 'Unknown error') });
+              if (cancelled) return rolePermissions;
               if (err instanceof BackendRequestError && err.code === 'AUTH_ERROR') {
                 clearAllUserDataCaches();
                 localStorage.removeItem('abasSathiSession');
                 window.location.reload();
                 return rolePermissions;
               }
-              if (!cancelled) setPermissionsReady(true);
+              const fallbackPerms =
+                rolePermissions.length > 0
+                  ? rolePermissions
+                  : cachedPerms.length > 0
+                    ? cachedPerms
+                    : [];
+              if (fallbackPerms.length > 0) {
+                console.warn('ABAS SATHI role permissions background refresh skipped; retaining cached permissions', {
+                  role: activeRole,
+                  error: String((err as any)?.message || err || 'Unknown error'),
+                });
+                setPermissionsReady(true);
+                return fallbackPerms;
+              }
+              console.error('ABAS SATHI module load error', {
+                module: 'Role Permissions',
+                role: activeRole,
+                error: String((err as any)?.message || err || 'Unknown error'),
+              });
+              setPermissionsReady(true);
               return rolePermissions;
             });
         };
@@ -1316,22 +1322,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
           }
 
           const initialSyncSteps =
-            (permCacheWarm ? 0 : 1) +
+            (allDashWarm && !permCacheWarm ? 1 : 0) +
             (allDashWarm ? 0 : 1) +
             (!hasFreshSummary ? 1 : 0);
           if (initialSyncSteps > 0 || isForcedRefresh) {
             beginHonestSync(Math.max(1, initialSyncSteps), permCacheWarm ? 'loading' : 'verifying');
           }
 
-          const permsPromise = loadPermissionsFast().then((res) => {
-            if (!permCacheWarm) advanceHonestSyncStep('loading');
-            return res;
-          });
           let dashLoadedOk = allDashWarm;
+          let dashboardProvidedPerms = false;
           let capturedDashError = '';
+          let authReloadTriggered = false;
 
           const dashDataPromise = allDashWarm
-            ? Promise.resolve()
+            ? Promise.resolve<RolePermissionRecord[] | null>(null)
             : apiCall<any>('getRoleDashboardData', { viewAsResident: isResidentMode, ...(isForcedRefresh ? { refresh: true } : {}) })
                 .then((result) => {
                   const entries = Object.entries(result.data || {});
@@ -1343,6 +1347,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
                     snapshotUpdates[key] = normalized;
                     applyModuleRows(key, normalized);
                   });
+                  let hydratedPerms: RolePermissionRecord[] | null = null;
+                  if (Array.isArray(result.rolePermissions) && result.rolePermissions.length > 0) {
+                    const normalizedPerms = normalizeRows(result.rolePermissions) as RolePermissionRecord[];
+                    moduleDataCache.current.set(`${scopeKey}:rolePermissions`, { at: now, data: normalizedPerms });
+                    applyModuleRows('rolePermissions', normalizedPerms);
+                    dashboardProvidedPerms = true;
+                    hydratedPerms = normalizedPerms;
+                  }
                   if (result.society && !cancelled) {
                     const nextSoc = buildSocietySettings(result.society, session);
                     setSocietySettings(nextSoc);
@@ -1368,19 +1380,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
                   writeScopedSnapshotModules(scopeKey, snapshotUpdates, now);
                   dashLoadedOk = true;
                   advanceHonestSyncStep('loading');
+                  return hydratedPerms;
                 })
                 .catch((err) => {
+                  if (cancelled) return null;
                   dashLoadedOk = false;
                   capturedDashError = toFriendlyLoadError(err);
-                  console.error('ABAS SATHI module load error', { module: 'Role Dashboard Data', role: activeRole, error: String(err || 'Unknown error') });
+                  console.error('ABAS SATHI module load error', { module: 'Role Dashboard Data', role: activeRole, error: String((err as any)?.message || err || 'Unknown error') });
                   if (err instanceof BackendRequestError && err.code === 'AUTH_ERROR') {
+                    authReloadTriggered = true;
                     clearAllUserDataCaches();
                     localStorage.removeItem('abasSathiSession');
                     window.location.reload();
                   }
+                  return null;
                 });
 
-          const [permsSettled] = await Promise.allSettled([permsPromise, dashDataPromise]);
+          let resolvedPerms: RolePermissionRecord[] = rolePermissions;
+          if (allDashWarm) {
+            resolvedPerms = await loadPermissionsFast().then((res) => {
+              if (!permCacheWarm) advanceHonestSyncStep('loading');
+              return res;
+            });
+          } else {
+            const dashPerms = await dashDataPromise;
+            if (Array.isArray(dashPerms) && dashPerms.length > 0) {
+              resolvedPerms = dashPerms;
+            } else if (!cancelled && !authReloadTriggered && !dashboardProvidedPerms) {
+              resolvedPerms = await loadPermissionsFast();
+            }
+          }
           if (!cancelled) {
             setPermissionsReady(true);
             if (capturedDashError) {
@@ -1392,10 +1421,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
           // Silently pre-warm commonly visited secondary master modules and any permitted calculation modules missing from backend cache.
           let prefetchPromise: Promise<unknown> = Promise.resolve();
           if (!cancelled && !capturedDashError) {
-            const effectivePerms =
-              permsSettled.status === 'fulfilled' && Array.isArray(permsSettled.value)
-                ? permsSettled.value
-                : rolePermissions;
+            const effectivePerms = Array.isArray(resolvedPerms) && resolvedPerms.length > 0 ? resolvedPerms : rolePermissions;
             const prefetchCandidates = activeRole === 'Resident'
               ? ['propertyUtilityDetails', 'galleryPhotos', 'financialYears']
               : ['owners', 'ownershipHistory', 'rates', 'expenseCategories', 'financialYears', 'galleryPhotos', ...(['Admin', 'Accountant'].includes(activeRole) ? ['bankAccounts'] : [])];
@@ -1519,8 +1545,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
                 if (needsNetwork) advanceHonestSyncStep('loading');
               })
               .catch((err) => {
+                if (cancelled) return;
                 if (!capturedTabError) capturedTabError = toFriendlyLoadError(err);
-                console.error('ABAS SATHI module load error', { module: mod, role: activeRole, error: String(err || 'Unknown error') });
+                console.error('ABAS SATHI module load error', { module: mod, role: activeRole, error: String((err as any)?.message || err || 'Unknown error') });
                 if (err instanceof BackendRequestError && err.code === 'AUTH_ERROR') {
                   clearAllUserDataCaches();
                   localStorage.removeItem('abasSathiSession');
