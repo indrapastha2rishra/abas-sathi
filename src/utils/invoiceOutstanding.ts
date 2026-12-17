@@ -30,13 +30,14 @@ export function isExcludedInvoiceStatus(status: unknown): boolean {
   return EXCLUDED_INVOICE_STATUSES.has(String(status ?? '').trim().toLowerCase());
 }
 
-const INVALID_ALLOCATION_TOKENS = new Set([
-  'UNALLOCATED_ADVANCE',
+const EXCEL_ERROR_TOKENS = new Set([
   '#N/A',
   '#VALUE!',
   '#REF!',
   '#NAME?',
 ]);
+
+const isExcelErrorToken = (val: string): boolean => EXCEL_ERROR_TOKENS.has(val);
 
 export function isLegacyUnallocatedAdvanceRow(
   row: {
@@ -51,9 +52,14 @@ export function isLegacyUnallocatedAdvanceRow(
   const invId = String(row.InvoiceID ?? row.Invoice_ID ?? '').trim().toUpperCase();
   const invNum = String(row.Invoice_Number ?? row.Invoice_No ?? '').trim().toUpperCase();
   const invAmt = String(row.Invoice_Amount ?? '').trim().toUpperCase();
-  if (invId === 'UNALLOCATED_ADVANCE') return true;
-  if (INVALID_ALLOCATION_TOKENS.has(invId) || INVALID_ALLOCATION_TOKENS.has(invNum)) return true;
-  if (!invId && !invNum && invAmt === '#N/A') return true;
+  if (invId === 'UNALLOCATED_ADVANCE' || invNum === 'UNALLOCATED_ADVANCE') return true;
+  const invIdErr = isExcelErrorToken(invId);
+  const invNumErr = isExcelErrorToken(invNum);
+  const hasValidInvId = Boolean(invId) && !invIdErr;
+  const hasValidInvNum = Boolean(invNum) && !invNumErr;
+  if (!hasValidInvId && !hasValidInvNum) {
+    if (invIdErr || invNumErr || isExcelErrorToken(invAmt)) return true;
+  }
   return false;
 }
 
@@ -107,40 +113,67 @@ export function computeInvoiceOutstandingBills(
   now: Date = new Date()
 ): ComputedInvoiceOutstanding[] {
   const receiptStatusByTxnId = new Map<string, string>();
+  const receiptStatusByReceiptNo = new Map<string, string>();
   (receipts || []).forEach((rec) => {
-    const txnId = String(rec.Transaction_ID || '').trim().toUpperCase();
-    if (!txnId) return;
     const status = String(rec.Receipt_Status || (rec as any).Status || '').trim().toLowerCase();
-    receiptStatusByTxnId.set(txnId, status);
+    const txnId = String(rec.Transaction_ID || (rec as any).TransactionID || (rec as any).Txn_ID || '').trim().toUpperCase();
+    if (txnId) {
+      const existing = receiptStatusByTxnId.get(txnId);
+      if (existing !== 'confirmed' || status === 'confirmed') {
+        receiptStatusByTxnId.set(txnId, status);
+      }
+    }
+    const recNo = String(rec.Receipt_Number || (rec as any).Receipt_No || (rec as any).ReceiptNo || '').trim().toUpperCase();
+    if (recNo) {
+      const existing = receiptStatusByReceiptNo.get(recNo);
+      if (existing !== 'confirmed' || status === 'confirmed') {
+        receiptStatusByReceiptNo.set(recNo, status);
+      }
+    }
   });
 
   const canonicalInvoiceIdByUpper = new Map<string, string>();
   const invoiceIdByNumberUpper = new Map<string, string>();
   (invoices || []).forEach((inv) => {
-    const id = String(inv.InvoiceID || '').trim();
-    const num = String(inv.Invoice_Number || '').trim();
-    if (id) canonicalInvoiceIdByUpper.set(id.toUpperCase(), id);
-    if (id && num) invoiceIdByNumberUpper.set(num.toUpperCase(), id);
+    const id = String(inv.InvoiceID || (inv as any).Invoice_ID || '').trim();
+    const num = String(inv.Invoice_Number || (inv as any).Invoice_No || '').trim();
+    if (id && !isExcelErrorToken(id.toUpperCase())) canonicalInvoiceIdByUpper.set(id.toUpperCase(), id);
+    if (id && num && !isExcelErrorToken(num.toUpperCase())) invoiceIdByNumberUpper.set(num.toUpperCase(), id);
   });
 
   const allocatedByInvoiceId = new Map<string, number>();
   (billAllocations || []).forEach((row) => {
     if (isExcludedAllocationStatus(row as any)) return;
-    const txnId = String(row.Transaction_ID || '').trim().toUpperCase();
-    if (txnId && receiptStatusByTxnId.has(txnId)) {
-      const recStatus = receiptStatusByTxnId.get(txnId) || '';
-      if (recStatus !== 'confirmed') return;
+    const txnId = String(
+      row.Transaction_ID || (row as any).TransactionID || (row as any).Txn_ID || (row as any).Receipt_Transaction_ID || ''
+    ).trim().toUpperCase();
+    if (txnId) {
+      const knownStatus = receiptStatusByTxnId.has(txnId)
+        ? receiptStatusByTxnId.get(txnId)
+        : receiptStatusByReceiptNo.has(txnId)
+          ? receiptStatusByReceiptNo.get(txnId)
+          : undefined;
+      if (knownStatus !== undefined && knownStatus !== 'confirmed') return;
     }
 
-    const rawInvoiceId = String(row.InvoiceID || '').trim();
-    const rawInvoiceNum = String(row.Invoice_Number || '').trim();
+    const rawInvIdRaw = String(row.InvoiceID || (row as any).Invoice_ID || '').trim();
+    const rawInvNumRaw = String(row.Invoice_Number || (row as any).Invoice_No || '').trim();
+    const rawInvoiceId = isExcelErrorToken(rawInvIdRaw.toUpperCase()) ? '' : rawInvIdRaw;
+    const rawInvoiceNum = isExcelErrorToken(rawInvNumRaw.toUpperCase()) ? '' : rawInvNumRaw;
     const invoiceId =
-      canonicalInvoiceIdByUpper.get(rawInvoiceId.toUpperCase()) ||
-      invoiceIdByNumberUpper.get(rawInvoiceNum.toUpperCase()) ||
+      (rawInvoiceId ? canonicalInvoiceIdByUpper.get(rawInvoiceId.toUpperCase()) : undefined) ||
+      (rawInvoiceNum ? invoiceIdByNumberUpper.get(rawInvoiceNum.toUpperCase()) : undefined) ||
+      (rawInvoiceId ? invoiceIdByNumberUpper.get(rawInvoiceId.toUpperCase()) : undefined) ||
+      (rawInvoiceNum ? canonicalInvoiceIdByUpper.get(rawInvoiceNum.toUpperCase()) : undefined) ||
       rawInvoiceId;
     if (!invoiceId || isLegacyUnallocatedAdvanceRow({ InvoiceID: invoiceId })) return;
-    const allocated = Math.max(0, toInvoiceAmount(row.Allocated_Amount));
-    if (!Number.isFinite(allocated)) return;
+    const allocated = Math.max(
+      0,
+      toInvoiceAmount(
+        row.Allocated_Amount ?? (row as any).Allocation_Amount ?? (row as any).Allocated_Amt ?? (row as any).Allocation_Amt
+      )
+    );
+    if (!Number.isFinite(allocated) || allocated <= 0) return;
 
     allocatedByInvoiceId.set(
       invoiceId,

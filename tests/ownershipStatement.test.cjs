@@ -146,3 +146,126 @@ test('Ownership-wise Statement navigation, permissions, UI, and multi-page print
   assert.match(cssSrc, /ownership-statement-print-table thead/);
   assert.match(cssSrc, /display:\s*table-header-group/);
 });
+
+test('apps script reconciles Flat 304 (OSH-014) 115 Bill Wise Details allocations across edge cases and validates equations', () => {
+  const invoiceDueDetails = vm.runInContext('invoiceDueDetails_', context);
+  const isInvalidLegacy = vm.runInContext('isInvalidLegacyAllocationRow_', context);
+
+  assert.equal(isInvalidLegacy({ InvoiceID: 'UNALLOCATED_ADVANCE', Invoice_Number: '#N/A' }), true);
+  assert.equal(isInvalidLegacy({ InvoiceID: 'INV-304-063', Invoice_Number: '#N/A' }), false);
+
+  const invoices = [];
+  for (let i = 1; i <= 64; i++) {
+    const net = i === 64 ? 249 : 243;
+    const yr = 2021 + Math.floor((i - 1) / 12);
+    const mo = String(((i - 1) % 12) + 1).padStart(2, '0');
+    invoices.push({
+      InvoiceID: `INV-304-${String(i).padStart(3, '0')}`,
+      Invoice_Number: `BILL/304/${String(i).padStart(3, '0')}`,
+      PropertyID: 'PROP-0304',
+      Ownership_ID: 'OSH-014',
+      OwnerID: 'OWNER-014',
+      Owner_Name: 'Santosh Banik',
+      Flat_Number: '304',
+      Purpose: 'Maintenance',
+      Billing_Date: `${yr}-${mo}-01`,
+      Bill_Period_From: `${yr}-${mo}-01`,
+      Net_Charge_Amount: net,
+      Paid_Amount: 0,
+      Previously_Paid: 9999,
+      Invoice_Status: i === 64 ? 'Unpaid' : 'Paid',
+    });
+  }
+  invoices.push(
+    { InvoiceID: 'INV-304-CAN', PropertyID: 'PROP-0304', Ownership_ID: 'OSH-014', OwnerID: 'OWNER-014', Net_Charge_Amount: 500, Invoice_Status: 'Cancelled' }
+  );
+
+  const receipts = [];
+  for (let i = 1; i <= 58; i++) {
+    receipts.push({
+      Transaction_ID: `TXN-304-${String(i).padStart(3, '0')}`,
+      Receipt_Number: `REC-304-${String(i).padStart(3, '0')}`,
+      PropertyID: 'PROP-0304',
+      Ownership_ID: 'OSH-014',
+      OwnerID: 'OWNER-014',
+      Owner_Name: 'Santosh Banik',
+      Receipt_Status: 'Confirmed',
+      Date_Of_Received: '2026-06-15',
+      Received_Amount: i === 58 ? 527 : 260,
+    });
+  }
+  receipts.push({ Transaction_ID: 'TXN-304-058', Receipt_Status: 'Pending Verification', Received_Amount: 0 });
+  receipts.push({ Transaction_ID: 'TXN-304-CAN', Receipt_Status: 'Cancelled', Received_Amount: 500 });
+
+  const billAllocations = [];
+  let allocCounter = 1;
+  for (let i = 1; i <= 51; i++) {
+    const txnId = `TXN-304-${String(i).padStart(3, '0')}`;
+    const invId = `INV-304-${String(i).padStart(3, '0')}`;
+    billAllocations.push(
+      { Allocation_ID: `AL-304-${allocCounter++}`, Transaction_ID: txnId, InvoiceID: invId, Ownership_ID: 'OSH-014', PropertyID: 'PROP-0304', OwnerID: 'OWNER-014', Allocated_Amount: 143 },
+      { Allocation_ID: `AL-304-${allocCounter++}`, Transaction_ID: txnId, InvoiceID: invId, Ownership_ID: 'OSH-014', PropertyID: 'PROP-0304', OwnerID: '', Allocated_Amount: 100 }
+    );
+  }
+  for (let i = 52; i <= 62; i++) {
+    billAllocations.push({
+      Allocation_ID: `AL-304-${allocCounter++}`,
+      Transaction_ID: `TXN-304-${String(i - 1).padStart(3, '0')}`,
+      InvoiceID: `INV-304-${String(i).padStart(3, '0')}`,
+      Ownership_ID: 'OSH-014',
+      PropertyID: 'PROP-0304',
+      OwnerID: 'OWNER-014',
+      Allocated_Amount: 243,
+    });
+  }
+  billAllocations.push({
+    Allocation_ID: `AL-304-${allocCounter++}`,
+    Transaction_ID: 'REC-304-057',
+    InvoiceID: 'INV-304-063',
+    Invoice_Number: '#N/A',
+    Ownership_ID: 'OSH-014',
+    PropertyID: 'PROP-0304',
+    OwnerID: '',
+    Owner_Name: 'S. Banik',
+    Allocated_Amount: 243,
+  });
+  billAllocations.push({
+    Allocation_ID: `AL-304-${allocCounter++}`,
+    Transaction_ID: 'TXN-304-058',
+    InvoiceID: 'BILL/304/064',
+    Invoice_Number: '',
+    Ownership_ID: '',
+    PropertyID: '304',
+    OwnerID: 'OWNER-014',
+    Allocated_Amount: 38,
+  });
+  billAllocations.push(
+    { Allocation_ID: 'AL-CAN', Transaction_ID: 'TXN-304-CAN', InvoiceID: 'INV-304-064', Ownership_ID: 'OSH-014', OwnerID: 'OWNER-014', Allocated_Amount: 211 },
+    { Allocation_ID: 'AL-UNALLOC', Transaction_ID: 'TXN-304-058', InvoiceID: 'UNALLOCATED_ADVANCE', Invoice_Number: '#N/A', Ownership_ID: 'OSH-014', OwnerID: 'OWNER-014', Allocated_Amount: 500 }
+  );
+
+  const ownerships = [{ Ownership_ID: 'OSH-014', PropertyID: 'PROP-0304', OwnerID: 'OWNER-014', Ownership_Status: 'Current' }];
+  const properties = [{ PropertyID: 'PROP-0304', Flat_No: '304', Floor_No: 3 }];
+  const owners = [{ OwnerID: 'OWNER-014', Owner_Name: 'Santosh Banik' }];
+
+  const outRes = buildOutstanding(invoices, ownerships, properties, owners, receipts, billAllocations, []);
+  assert.equal(outRes.data.length, 1);
+  assert.equal(outRes.data[0].Total_Billed, 15558);
+  assert.equal(outRes.data[0].Total_Paid, 15347);
+  assert.equal(outRes.data[0].Outstanding, 211);
+  assert.equal(outRes.validation.valid, true);
+  assert.equal(outRes.summary.validationValid, true);
+
+  const stmtRes = buildStatement(invoices, ownerships, properties, owners, receipts, billAllocations, [], {});
+  assert.equal(stmtRes.data.length, 1);
+  assert.equal(stmtRes.data[0].Total_Billed, 15558);
+  assert.equal(stmtRes.data[0].Total_Paid, 15347);
+  assert.equal(stmtRes.data[0].Outstanding, 211);
+  assert.equal(stmtRes.validation.valid, true);
+  assert.equal(stmtRes.summary.validationValid, true);
+
+  const dueRows = invoiceDueDetails(invoices, receipts, billAllocations);
+  const totalDue = dueRows.filter(d => !d.excluded).reduce((s, d) => s + d.due, 0);
+  assert.equal(totalDue, 211);
+});
+
