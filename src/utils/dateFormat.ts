@@ -165,6 +165,42 @@ export function formatMonthYearDisplay(yearMonth: string, fallback = ''): string
   return `${MONTHS[monthIndex]}-${year}`;
 }
 
+/**
+ * Formats any supported date input into `Mmm'YYYY` (e.g. `2026-10-06` -> `Oct'2026`).
+ */
+export function formatMonthYearQuoteDisplay(value: unknown, fallback = ''): string {
+  if (value === null || value === undefined || value === '') return fallback;
+  const raw = String(value).trim();
+  if (!raw) return fallback;
+
+  const formattedFull = formatDateDisplay(value, '');
+  const fullMatch = formattedFull.match(/^(\d{2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{4})$/i);
+  if (fullMatch) {
+    const monIdx = MONTH_INDEX_MAP[fullMatch[2].toLowerCase()];
+    if (monIdx !== undefined) {
+      return `${MONTHS[monIdx]}'${fullMatch[3]}`;
+    }
+  }
+
+  const ymMatch = raw.match(/^(\d{4})-(\d{1,2})$/);
+  if (ymMatch) {
+    const monthIndex = Number(ymMatch[2]) - 1;
+    if (monthIndex >= 0 && monthIndex <= 11) {
+      return `${MONTHS[monthIndex]}'${ymMatch[1]}`;
+    }
+  }
+
+  const myMatch = raw.match(/^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*[\s'\-/]+(\d{4})$/i);
+  if (myMatch) {
+    const monIdx = MONTH_INDEX_MAP[myMatch[1].toLowerCase()];
+    if (monIdx !== undefined) {
+      return `${MONTHS[monIdx]}'${myMatch[2]}`;
+    }
+  }
+
+  return formattedFull || raw;
+}
+
 export function getMonthShortName(monthIndex: number): string {
   return MONTHS[((monthIndex % 12) + 12) % 12];
 }

@@ -5,8 +5,9 @@
 
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { Printer, X } from 'lucide-react';
-import { formatDateDisplay } from '../../utils/dateFormat';
+import { Image as ImageIcon, Loader2, Printer, X } from 'lucide-react';
+import { formatDateDisplay, formatMonthYearQuoteDisplay } from '../../utils/dateFormat';
+import { exportReportPagesAsPng } from '../../utils/ownerStatementImageExport';
 import {
   computeFloorSummaryFromPurposeGroups,
   formatDueMonthsLabel,
@@ -81,10 +82,20 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const [printZoomClass, setPrintZoomClass] = useState<string>('');
   const [printOrientation, setPrintOrientation] = useState<'landscape' | 'portrait'>(defaultOrientation);
+  const [exportingImage, setExportingImage] = useState(false);
+  const [exportFeedback, setExportFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     setPrintOrientation(defaultOrientation);
   }, [defaultOrientation]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setExportFeedback(null);
+  }, [isOpen]);
 
   const effectivePurposeGroups: OwnershipPurposePrintGroup[] =
     purposeGroups && purposeGroups.length > 0
@@ -191,6 +202,35 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
     window.print();
   };
 
+  const handleDownloadImage = async () => {
+    const sheetEl = sheetRef.current;
+    if (!sheetEl) return;
+    setExportingImage(true);
+    setExportFeedback(null);
+    try {
+      const dateSlug = String(printedDate || '').replace(/[^0-9-]/g, '') || 'report';
+      await exportReportPagesAsPng({
+        pageElements: [sheetEl],
+        fileBaseName: `ABAS_SATHI_Ownership_Wise_Outstanding_${printOrientation}_${dateSlug}`,
+        mode: 'combined',
+        pixelRatio: 2,
+        minWidth: isPortrait ? 740 : 1060,
+        outerPaddingPx: 16,
+      });
+      setExportFeedback({
+        type: 'success',
+        message: 'Downloaded high-resolution PNG image successfully.',
+      });
+    } catch (err: any) {
+      setExportFeedback({
+        type: 'error',
+        message: err?.message || 'Unable to download image. Please try again.',
+      });
+    } finally {
+      setExportingImage(false);
+    }
+  };
+
   const modalContent = (
     <div
       role="dialog"
@@ -204,13 +244,13 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
       <div className="relative w-full max-w-7xl max-h-[92vh] flex flex-col rounded-2xl bg-[#F7F4EC] shadow-2xl overflow-hidden border border-[#E8E1D4] animate-in fade-in zoom-in-95 duration-200 print:block print:h-auto print:max-h-none print:bg-white print:shadow-none print:border-none print:overflow-visible">
         {/* Modal Controls Header (Screen-only) */}
         <div className="invoice-print-controls shrink-0 flex flex-wrap items-center justify-between gap-3 border-b border-[#E8E1D4] bg-[#F7F4EC] px-6 py-3.5">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex flex-1 items-center gap-2 min-w-0">
             <span className="h-3 w-3 rounded-full bg-[#162D4C] shrink-0"></span>
             <span id="ownership-print-modal-title" className="font-semibold text-[#162D4C] text-sm md:text-base truncate">
               Ownership-wise Outstanding Report (A4 {isPortrait ? 'Portrait' : 'Landscape'} · One-Page Print View)
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2 shrink-0 max-w-full">
             <div
               role="group"
               aria-label="Print Orientation"
@@ -243,6 +283,19 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
             </div>
             <button
               type="button"
+              onClick={handleDownloadImage}
+              disabled={exportingImage}
+              className="flex items-center gap-2 rounded-lg bg-[#536B4D] px-3.5 py-2 text-xs md:text-sm font-medium text-white shadow-xs hover:bg-[#3F523A] disabled:opacity-60 transition-colors cursor-pointer"
+            >
+              {exportingImage ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <ImageIcon className="h-4 w-4" />
+              )}
+              <span>{exportingImage ? 'Downloading Image…' : 'Download in Image'}</span>
+            </button>
+            <button
+              type="button"
               onClick={handlePrintClick}
               className="flex items-center gap-2 rounded-lg bg-[#162D4C] px-4 py-2 text-xs md:text-sm font-medium text-white shadow-xs hover:bg-[#0F1F36] transition-colors cursor-pointer"
             >
@@ -260,17 +313,34 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
           </div>
         </div>
 
-        {/* Printable A4 Sheet Body (Adapts between Portrait & Landscape) */}
-        <div className="ownership-pdf-modal-scroll p-4 md:p-6 overflow-y-auto flex-1 print:block print:p-0 print:overflow-visible">
+        {exportFeedback && (
           <div
-            ref={sheetRef}
-            data-orientation={printOrientation}
-            className={`${
-              isPortrait
-                ? 'ownership-outstanding-portrait-sheet max-w-[740px]'
-                : 'ownership-outstanding-landscape-sheet max-w-[1060px]'
-            } font-accounting-print ${printZoomClass} mx-auto w-full bg-white text-[#1E293B] border border-[#CBD5E1] p-5 shadow-xs space-y-2.5 print:max-w-none print:border-0 print:p-0 print:shadow-none print:space-y-1.5`}
+            className={`invoice-print-controls shrink-0 px-6 py-2 text-xs font-semibold border-b ${
+              exportFeedback.type === 'success'
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : 'bg-red-50 text-red-700 border-red-200'
+            }`}
           >
+            {exportFeedback.message}
+          </div>
+        )}
+
+        {/* Printable A4 Sheet Body (Adapts between Portrait & Landscape) */}
+        <div className="ownership-pdf-modal-scroll p-4 md:p-6 overflow-auto flex-1 print:block print:p-0 print:overflow-visible">
+          <div
+            className={`mx-auto ${
+              isPortrait ? 'w-[740px]' : 'w-[1060px]'
+            } print:w-full print:mx-0`}
+          >
+            <div
+              ref={sheetRef}
+              data-orientation={printOrientation}
+              className={`${
+                isPortrait
+                  ? 'ownership-outstanding-portrait-sheet max-w-[740px]'
+                  : 'ownership-outstanding-landscape-sheet max-w-[1060px]'
+              } font-accounting-print ${printZoomClass} w-full bg-white text-[#1E293B] border border-[#CBD5E1] p-5 shadow-xs space-y-2.5 print:max-w-none print:border-0 print:p-0 print:shadow-none print:space-y-1.5`}
+            >
             {/* 2-Column Accounting Header */}
             <div className="flex items-end justify-between border-b-[1.5px] border-[#162D4C] pb-1.5 gap-4">
               <div className="min-w-0">
@@ -399,22 +469,25 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
                 <table className={`ownership-outstanding-print-table w-full table-fixed text-left border-collapse ${tableText}`}>
                   <thead className="bg-[#E9EFF5] text-[#162D4C] border-t border-b border-[#CBD5E1]">
                     <tr>
-                      <th className={`${cellPad} ${isPortrait ? 'w-[12%]' : 'w-[10%]'} text-left font-bold whitespace-nowrap`}>
+                      <th className={`${cellPad} ${isPortrait ? 'w-[10%]' : 'w-[9%]'} text-left font-bold whitespace-nowrap`}>
                         Ownership ID
                       </th>
-                      <th className={`${cellPad} ${isPortrait ? 'w-[9%]' : 'w-[8%]'} text-center font-bold whitespace-nowrap`}>
+                      <th className={`${cellPad} ${isPortrait ? 'w-[8%]' : 'w-[7%]'} text-center font-bold whitespace-nowrap`}>
                         Flat No.
                       </th>
-                      <th className={`${cellPad} ${isPortrait ? 'w-[30%]' : 'w-[33%]'} text-left font-bold`}>
+                      <th className={`${cellPad} ${isPortrait ? 'w-[26%]' : 'w-[28%]'} text-left font-bold`}>
                         Owner
                       </th>
-                      <th className={`${cellPad} ${isPortrait ? 'w-[23%]' : 'w-[25%]'} text-left font-bold whitespace-nowrap`}>
+                      <th className={`${cellPad} ${isPortrait ? 'w-[21%]' : 'w-[22%]'} text-left font-bold whitespace-nowrap`}>
                         Ownership Period
                       </th>
-                      <th className={`${cellPad} ${isPortrait ? 'w-[14%]' : 'w-[13%]'} text-right font-bold whitespace-nowrap`}>
-                        Outstanding
+                      <th className={`${cellPad} w-[13%] text-center font-bold leading-tight`}>
+                        Date of Last Payment
                       </th>
                       <th className={`${cellPad} ${isPortrait ? 'w-[12%]' : 'w-[11%]'} text-right font-bold whitespace-nowrap`}>
+                        Outstanding
+                      </th>
+                      <th className={`${cellPad} w-[10%] text-right font-bold whitespace-nowrap`}>
                         Due Month
                       </th>
                     </tr>
@@ -428,7 +501,7 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
                         <React.Fragment key={pGrp.purposeKey}>
                           {pIdx > 0 && (
                             <tr aria-hidden="true" className="border-0 bg-white">
-                              <td colSpan={6} className="h-2 border-0 bg-white p-0" />
+                              <td colSpan={7} className="h-2 border-0 bg-white p-0" />
                             </tr>
                           )}
                           {/* Full-width Purpose Section Header */}
@@ -436,7 +509,7 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
                             data-testid={`ownership-purpose-header-${pGrp.purposeKey}`}
                             className={`ownership-purpose-header-row ${purposeHeaderBg} text-white`}
                           >
-                            <td colSpan={6} className={`${cellPad} py-1.5 font-bold`}>
+                            <td colSpan={7} className={`${cellPad} py-1.5 font-bold`}>
                               PURPOSE {pGrp.purposeLabel.toUpperCase()} — Below details are for {pGrp.purposeLabel} dues only (
                               {pGrp.ownershipCount} ownership{pGrp.ownershipCount === 1 ? '' : 's'})
                             </td>
@@ -446,7 +519,7 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
                             <React.Fragment key={`${pGrp.purposeKey}-${grp.floorKey}`}>
                               {/* Floor Group Header Row */}
                               <tr className="ownership-group-header-row bg-[#F4EFE4] border-t border-b border-[#E2DCD0]">
-                                <td colSpan={6} className={`${cellPad} py-1 font-bold text-[#1E293B]`}>
+                                <td colSpan={7} className={`${cellPad} py-1 font-bold text-[#1E293B]`}>
                                   {grp.floorLabel} ({grp.ownershipCount} ownership{grp.ownershipCount === 1 ? '' : 's'})
                                 </td>
                               </tr>
@@ -466,13 +539,12 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
                                   <td className={`${dataRowCellPad} text-left font-bold text-[#0F172A] break-words`}>
                                     {r.Owner_Name || r.OwnerID || '—'}
                                   </td>
-                                  <td
-                                    className={`${dataRowCellPad} text-left text-[#475569] ${
-                                      isPortrait ? 'break-words' : 'whitespace-nowrap'
-                                    }`}
-                                  >
-                                    {formatDateDisplay(r.Ownership_Start_Date, '—')} to{' '}
-                                    {formatDateDisplay(r.Ownership_End_Date, 'Current')}
+                                  <td className={`${dataRowCellPad} text-left text-[#475569] whitespace-nowrap`}>
+                                    {formatMonthYearQuoteDisplay(r.Ownership_Start_Date, '—')} to{' '}
+                                    {formatMonthYearQuoteDisplay(r.Ownership_End_Date, 'Current')}
+                                  </td>
+                                  <td className={`${dataRowCellPad} text-center text-[#475569] whitespace-nowrap tabular-nums`}>
+                                    {formatDateDisplay(r.Last_Payment_Date ?? r.lastPaymentDate ?? r.last_payment_date, '—')}
                                   </td>
                                   <td className={`${dataRowCellPad} text-right font-bold text-[#B91C1C] whitespace-nowrap tabular-nums`}>
                                     {formatINR(r.Outstanding)}
@@ -487,7 +559,7 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
 
                           {/* Purpose Subtotal Row */}
                           <tr className="bg-[#DFECEB] border-t border-b border-[#CBD5E1] font-bold text-[#0F172A] break-inside-avoid">
-                            <td colSpan={4} className={`${cellPad} py-1.5 text-right`}>
+                            <td colSpan={5} className={`${cellPad} py-1.5 text-right`}>
                               {pGrp.purposeLabel} Subtotal ({pGrp.ownershipCount} ownership
                               {pGrp.ownershipCount === 1 ? '' : 's'})
                             </td>
@@ -513,6 +585,7 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
               <span className="text-right font-bold text-[#B91C1C] tabular-nums">
                 {formatINR(totalOutstanding)}
               </span>
+            </div>
             </div>
           </div>
         </div>

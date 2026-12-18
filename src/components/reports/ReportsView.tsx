@@ -597,11 +597,29 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
       hasPermission('Maintenance & Invoices', 'Can_View') ||
       serverReport?.reportType !== 'ownershipOutstanding');
 
-  const enrichFloorOnRows = (rawRows: any[]) => {
+  const enrichFloorOnRows = (rawRows: any[], clientSourceRows: any[] = []) => {
     const propById = new Map(properties.map((p) => [String(p.PropertyID || '').trim(), p]));
     const propByFlat = new Map(properties.map((p) => [String(p.Flat_No || '').trim().toLowerCase(), p]));
+    const clientByOwnPurpose = new Map<string, any>();
+    const clientByOwnOnly = new Map<string, any>();
+    clientSourceRows.forEach((cr: any) => {
+      const ownUp = String(cr.Ownership_ID || '').trim().toUpperCase();
+      const purpUp = normalizePurposeLabel(cr.Purpose).toUpperCase();
+      if (ownUp) {
+        clientByOwnPurpose.set(`${ownUp}::${purpUp}`, cr);
+        if (!clientByOwnOnly.has(ownUp)) clientByOwnOnly.set(ownUp, cr);
+      }
+    });
     return rawRows.map((r: any) => {
-      if (r.Floor_No !== undefined && r.Floor_No !== null && String(r.Floor_No).trim() !== '') {
+      const hasFloor = r.Floor_No !== undefined && r.Floor_No !== null && String(r.Floor_No).trim() !== '';
+      const existingPayDate = String(r.Last_Payment_Date ?? r.lastPaymentDate ?? '').trim();
+      const ownUp = String(r.Ownership_ID || '').trim().toUpperCase();
+      const purpUp = normalizePurposeLabel(r.Purpose).toUpperCase();
+      const clientMatch = ownUp
+        ? clientByOwnPurpose.get(`${ownUp}::${purpUp}`) || clientByOwnOnly.get(ownUp)
+        : undefined;
+      const resolvedPayDate = existingPayDate || String(clientMatch?.Last_Payment_Date || '').trim();
+      if (hasFloor && resolvedPayDate === existingPayDate) {
         return r;
       }
       const prop =
@@ -609,7 +627,8 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
         propByFlat.get(String(r.Flat_No || '').trim().toLowerCase());
       return {
         ...r,
-        Floor_No: resolveFloorValue(prop, r),
+        ...(hasFloor ? {} : { Floor_No: resolveFloorValue(prop, r) }),
+        ...(resolvedPayDate ? { Last_Payment_Date: resolvedPayDate } : {}),
       };
     });
   };
@@ -622,7 +641,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
       Array.isArray(serverReport?.data)
         ? serverReport.data
         : clientOwnershipDues.data;
-    return enrichFloorOnRows(rawRows);
+    return enrichFloorOnRows(rawRows, clientOwnershipDues.data);
   }, [useClientOwnershipReport, activeReport, serverReport, clientOwnershipDues.data, properties]);
 
   const ownershipPurposeDuesRows = useMemo(() => {
@@ -633,8 +652,11 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
       Array.isArray(serverReport?.purposeRows)
         ? serverReport.purposeRows
         : clientOwnershipDues.purposeRows;
-    return enrichFloorOnRows(rawPurposeRows && rawPurposeRows.length > 0 ? rawPurposeRows : ownershipDuesRows);
-  }, [useClientOwnershipReport, activeReport, serverReport, clientOwnershipDues.purposeRows, ownershipDuesRows, properties]);
+    return enrichFloorOnRows(
+      rawPurposeRows && rawPurposeRows.length > 0 ? rawPurposeRows : ownershipDuesRows,
+      clientOwnershipDues.purposeRows.length > 0 ? clientOwnershipDues.purposeRows : clientOwnershipDues.data
+    );
+  }, [useClientOwnershipReport, activeReport, serverReport, clientOwnershipDues.purposeRows, clientOwnershipDues.data, ownershipDuesRows, properties]);
 
   const ownershipDuesSummary = useMemo(() => {
     if (

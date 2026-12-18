@@ -253,9 +253,27 @@ test('OwnershipOutstandingPrintModal renders Page 2 Traditional Accounting A4 La
   }
 
   const out = computeOwnershipOutstandingClient({
-    invoices,
-    receipts: [],
-    billAllocations: [],
+    invoices: [
+      ...invoices,
+      {
+        InvoiceID: 'INV-M-OSH-001-PAID',
+        Ownership_ID: 'OSH-001',
+        PropertyID: 'P-101',
+        Flat_Number: '101',
+        Floor_No: 1,
+        OwnerID: 'O-OSH-001',
+        Owner_Name: 'Kartick Das',
+        Purpose: 'Maintenance',
+        Billing_Date: '2021-12-01',
+        Bill_Period_From: '2021-12-01',
+        Net_Charge_Amount: 250,
+        Invoice_Status: 'Paid',
+      },
+    ],
+    receipts: [{ Transaction_ID: 'TXN-001', Receipt_Status: 'Confirmed', Date_Of_Received: '2026-11-25', Ownership_ID: 'OSH-001' } as any],
+    billAllocations: [
+      { Allocation_ID: 'AL-001', Transaction_ID: 'TXN-001', InvoiceID: 'INV-M-OSH-001-PAID', Ownership_ID: 'OSH-001', Allocated_Amount: 250 } as any,
+    ],
     ownerships,
     properties,
     owners,
@@ -287,18 +305,25 @@ test('OwnershipOutstandingPrintModal renders Page 2 Traditional Accounting A4 La
     })
   );
 
-  // Page configuration (Portrait by default), header, summary cards, purpose & floor summaries, sections, subtotals, grand total, bold Flat No. & Owner, reduced row height
-  assert.match(html, /ownership-outstanding-portrait-sheet/);
+  // Page configuration (Portrait by default), header, summary cards, purpose & floor summaries, sections, subtotals, grand total, bold Flat No. & Owner, reduced row height, Date of Last Payment column & Download in Image
+  assert.match(html, /ownership-outstanding-portrait-sheet max-w-\[740px\] font-accounting-print\s+w-full bg-white/);
   assert.match(html, /data-orientation="portrait"/);
   assert.match(html, /max-w-\[740px\]/);
   assert.match(html, /A4 Portrait · One-Page Print View/);
   assert.match(html, /aria-label="Print Orientation"/);
   assert.match(html, />Portrait<\/button>/);
   assert.match(html, />Landscape<\/button>/);
+  assert.match(html, />Download in Image<\/span>/);
   assert.match(html, /font-accounting-print/);
   assert.match(html, /Indra Prastha-II/);
   assert.match(html, /OWNERSHIP-WISE[\s\S]*OUTSTANDING REPORT/);
   assert.match(html, /Report Date: 15-Dec-2026/);
+  assert.match(html, /Ownership Period<\/th>\s*<th[^>]*>Date of Last Payment<\/th>\s*<th[^>]*>Outstanding<\/th>/);
+  assert.match(html, />— to Oct&#x27;2026<\/td>/);
+  assert.match(html, />Oct&#x27;2026 to Current<\/td>/);
+  assert.match(html, />May&#x27;2019 to Current<\/td>/);
+  assert.match(html, />Feb&#x27;2024 to Current<\/td>/);
+  assert.match(html, />25-Nov-2026<\/td>/);
   assert.match(html, /PURPOSES.*2/);
   assert.match(html, /FLOORS.*4/);
   assert.match(html, /OWNERSHIPS.*19/);
@@ -467,3 +492,50 @@ test('paginateOwnerStatementBlocks and OwnerOutstandingStatementPrintModal rende
   assert.match(filteredHtml, /Meera Sen/);
 });
 
+test('OwnershipOutstandingPrintModal renders camelCase lastPaymentDate inside Date of Last Payment cell', () => {
+  const html = renderToStaticMarkup(
+    React.createElement(OwnershipOutstandingPrintModal, {
+      isOpen: true,
+      onClose: () => {},
+      purposeGroups: [
+        {
+          purposeKey: 'maintenance',
+          purposeLabel: 'Maintenance',
+          ownershipCount: 1,
+          pendingInvoiceCount: 1,
+          totalOutstanding: 500,
+          floorGroups: [
+            {
+              floorKey: '1',
+              floorLabel: 'Floor 1',
+              floorRank: 1,
+              ownershipCount: 1,
+              invoiceCount: 1,
+              totalBilled: 1000,
+              totalPaid: 500,
+              totalOutstanding: 500,
+              rows: [
+                {
+                  Ownership_ID: 'OSH-901',
+                  PropertyID: 'PROP-101',
+                  Flat_No: '101',
+                  Owner_Name: 'Asha Roy',
+                  Ownership_Start_Date: '2024-04-01',
+                  Ownership_End_Date: '',
+                  lastPaymentDate: '2026-10-18',
+                  Outstanding: 500,
+                  Due_Months: 1,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      totalOutstanding: 500,
+      ownershipCount: 1,
+      printedDate: '2026-12-18',
+      societyName: 'Indra Prastha-II',
+    })
+  );
+  assert.match(html, />18-Oct-2026<\/td>/);
+});

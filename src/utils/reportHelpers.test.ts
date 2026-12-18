@@ -577,8 +577,8 @@ test('computeOwnershipOutstandingClient segregates Ownership-wise Outstanding by
       } as any,
     ],
     receipts: [
-      { Transaction_ID: 'TXN-1', Receipt_Status: 'Confirmed' } as any,
-      { Transaction_ID: 'TXN-2', Receipt_Status: 'Confirmed' } as any,
+      { Transaction_ID: 'TXN-1', Receipt_Status: 'Confirmed', Date_Of_Received: '2026-08-18' } as any,
+      { Transaction_ID: 'TXN-2', Receipt_Status: 'Confirmed', Date_Of_Received: '2026-09-22' } as any,
     ],
     billAllocations: [
       { Allocation_ID: 'A1', Transaction_ID: 'TXN-1', InvoiceID: 'INV-M1', Ownership_ID: 'OSH-1', OwnerID: 'O1', Allocated_Amount: 1000 } as any,
@@ -617,11 +617,17 @@ test('computeOwnershipOutstandingClient segregates Ownership-wise Outstanding by
   const purposeSum = byPurpose.reduce((s, g) => s + g.totalOutstanding, 0);
   assert.equal(purposeSum, res.summary.totalOutstanding);
 
-  // Per-purpose Due_Months computed independently per Purpose from distinct Bill_Period_From months
+  // Per-purpose Due_Months and Last_Payment_Date computed accurately per Purpose
   const osh1Maint = res.purposeRows.find((r: any) => r.Ownership_ID === 'OSH-1' && r.Purpose === 'Monthly Maintenance')!;
   const osh1Sinking = res.purposeRows.find((r: any) => r.Ownership_ID === 'OSH-1' && r.Purpose === 'Sinking Fund')!;
+  const osh2Parking = res.purposeRows.find((r: any) => r.Ownership_ID === 'OSH-2' && r.Purpose === 'Covered Car Parking')!;
+  const osh1Combined = res.data.find((r: any) => r.Ownership_ID === 'OSH-1')!;
   assert.equal(osh1Maint.Due_Months, 1); // 2026-08
+  assert.equal(osh1Maint.Last_Payment_Date, '2026-08-18');
   assert.equal(osh1Sinking.Due_Months, 1); // 2026-10
+  assert.equal(osh1Sinking.Last_Payment_Date, ''); // Never paid any Sinking Fund bill
+  assert.equal(osh2Parking.Last_Payment_Date, ''); // Never paid Covered Car Parking
+  assert.equal(osh1Combined.Last_Payment_Date, '2026-08-18');
 });
 
 test('computeFloorSummaryFromPurposeGroups aggregates floor totals and deduplicates ownerships across purposes', () => {
@@ -1245,4 +1251,75 @@ test('buildOwnerOutstandingStatementPrintData isolates Ownership_ID periods, exc
   assert.equal(filteredOwnerDues[0].Outstanding, 1500);
 });
 
+test('computeOwnershipOutstandingClient resolves Last_Payment_Date for timestamped receipt dates and blank-Ownership_ID receipts', () => {
+  const properties = [{ PropertyID: 'PROP-501', Flat_No: '501', Floor_No: 5 }] as any[];
+  const owners = [{ OwnerID: 'OWN-501', Owner_Name: 'Ramesh Sen' }] as any[];
+  const ownerships = [
+    {
+      Ownership_ID: 'OSH-501',
+      PropertyID: 'PROP-501',
+      OwnerID: 'OWN-501',
+      Ownership_Start_Date: '2025-01-01',
+      Ownership_Status: 'Current',
+    },
+  ] as any[];
+  const invoices = [
+    {
+      InvoiceID: 'INV-501-1',
+      Ownership_ID: 'OSH-501',
+      PropertyID: 'PROP-501',
+      OwnerID: 'OWN-501',
+      Purpose: 'Maintenance',
+      Billing_Date: '2026-08-01',
+      Bill_Period_From: '2026-08-01',
+      Net_Charge_Amount: 1000,
+      Invoice_Status: 'Issued',
+    },
+    {
+      InvoiceID: 'INV-501-2',
+      Ownership_ID: 'OSH-501',
+      PropertyID: 'PROP-501',
+      OwnerID: 'OWN-501',
+      Purpose: 'Maintenance',
+      Billing_Date: '2026-09-01',
+      Bill_Period_From: '2026-09-01',
+      Net_Charge_Amount: 1000,
+      Invoice_Status: 'Issued',
+    },
+  ] as any[];
+  const receipts = [
+    {
+      Transaction_ID: 'TXN-501',
+      Receipt_Status: 'Confirmed',
+      PropertyID: 'PROP-501',
+      OwnerID: 'OWN-501',
+      Ownership_ID: '',
+      Date_Of_Received: '14-Sep-2026 16:45:00',
+      Received_Amount: 1000,
+    },
+  ] as any[];
+  const billAllocations = [
+    {
+      Allocation_ID: 'AL-501',
+      Transaction_ID: 'TXN-501',
+      InvoiceID: 'INV-501-1',
+      Ownership_ID: 'OSH-501',
+      PropertyID: 'PROP-501',
+      OwnerID: 'OWN-501',
+      Allocated_Amount: 1000,
+    },
+  ] as any[];
 
+  const res = computeOwnershipOutstandingClient({
+    invoices,
+    receipts,
+    billAllocations,
+    ownerships,
+    properties,
+    owners,
+  });
+
+  assert.equal(res.purposeRows.length, 1);
+  assert.equal(res.purposeRows[0].Last_Payment_Date, '2026-09-14');
+  assert.equal(res.data[0].Last_Payment_Date, '2026-09-14');
+});

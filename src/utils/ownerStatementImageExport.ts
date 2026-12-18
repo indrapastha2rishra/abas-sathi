@@ -172,8 +172,34 @@ function triggerBlobDownload(blob: Blob, fileName: string) {
   }, 1500);
 }
 
-async function captureElementToCanvas(element: HTMLElement, pixelRatio = 2): Promise<HTMLCanvasElement> {
-  const width = Math.max(element.offsetWidth || 0, element.scrollWidth || 0, 794);
+const CAPTURE_ROOT_STYLE_RESET: Record<string, string> = {
+  margin: '0',
+  marginTop: '0',
+  marginRight: '0',
+  marginBottom: '0',
+  marginLeft: '0',
+  transform: 'none',
+  boxShadow: 'none',
+  zoom: '1',
+};
+
+async function waitForDocumentFontsReady() {
+  try {
+    if (typeof document !== 'undefined' && (document as any).fonts?.ready) {
+      await (document as any).fonts.ready;
+    }
+  } catch {
+    // Ignore font readiness failures
+  }
+}
+
+async function captureElementToCanvas(
+  element: HTMLElement,
+  pixelRatio = 2,
+  minWidth = 794
+): Promise<HTMLCanvasElement> {
+  await waitForDocumentFontsReady();
+  const width = Math.max(element.offsetWidth || 0, element.scrollWidth || 0, minWidth);
   const height = Math.max(element.offsetHeight || 0, element.scrollHeight || 0);
   const baseOptions = {
     backgroundColor: '#ffffff',
@@ -181,6 +207,7 @@ async function captureElementToCanvas(element: HTMLElement, pixelRatio = 2): Pro
     width,
     height,
     cacheBust: true,
+    style: CAPTURE_ROOT_STYLE_RESET,
   };
   try {
     return await toCanvas(element, baseOptions);
@@ -190,8 +217,13 @@ async function captureElementToCanvas(element: HTMLElement, pixelRatio = 2): Pro
   }
 }
 
-async function captureElementToPngDataUrl(element: HTMLElement, pixelRatio = 2): Promise<string> {
-  const width = Math.max(element.offsetWidth || 0, element.scrollWidth || 0, 794);
+async function captureElementToPngDataUrl(
+  element: HTMLElement,
+  pixelRatio = 2,
+  minWidth = 794
+): Promise<string> {
+  await waitForDocumentFontsReady();
+  const width = Math.max(element.offsetWidth || 0, element.scrollWidth || 0, minWidth);
   const height = Math.max(element.offsetHeight || 0, element.scrollHeight || 0);
   const baseOptions = {
     backgroundColor: '#ffffff',
@@ -199,6 +231,7 @@ async function captureElementToPngDataUrl(element: HTMLElement, pixelRatio = 2):
     width,
     height,
     cacheBust: true,
+    style: CAPTURE_ROOT_STYLE_RESET,
   };
   try {
     return await toPng(element, baseOptions);
@@ -212,15 +245,44 @@ export async function exportReportPagesAsPng(params: {
   fileBaseName: string;
   mode?: 'combined' | 'separate';
   pixelRatio?: number;
+  minWidth?: number;
+  outerPaddingPx?: number;
 }): Promise<{ downloadedCount: number; modeUsed: 'combined' | 'separate' }> {
-  const { pageElements, fileBaseName, mode = 'combined', pixelRatio = 2 } = params;
+  const {
+    pageElements,
+    fileBaseName,
+    mode = 'combined',
+    pixelRatio = 2,
+    minWidth = 794,
+    outerPaddingPx = 0,
+  } = params;
   const validElements = (pageElements || []).filter(Boolean);
   if (validElements.length === 0) {
     throw new Error('No printable report pages available to export.');
   }
 
   if (validElements.length === 1) {
-    const dataUrl = await captureElementToPngDataUrl(validElements[0], pixelRatio);
+    if (outerPaddingPx > 0) {
+      const sheetCanvas = await captureElementToCanvas(validElements[0], pixelRatio, minWidth);
+      if (sheetCanvas.width > 0 && sheetCanvas.height > 0) {
+        const pad = Math.round(outerPaddingPx * pixelRatio);
+        const framed = document.createElement('canvas');
+        framed.width = sheetCanvas.width + pad * 2;
+        framed.height = sheetCanvas.height + pad * 2;
+        const ctx = framed.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, framed.width, framed.height);
+          ctx.drawImage(sheetCanvas, pad, pad);
+          const blob = await new Promise<Blob>((resolve, reject) => {
+            framed.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG encoding failed.'))), 'image/png', 1.0);
+          });
+          triggerBlobDownload(blob, `${fileBaseName}.png`);
+          return { downloadedCount: 1, modeUsed: 'combined' };
+        }
+      }
+    }
+    const dataUrl = await captureElementToPngDataUrl(validElements[0], pixelRatio, minWidth);
     const blob = await dataUrlToBlob(dataUrl);
     triggerBlobDownload(blob, `${fileBaseName}.png`);
     return { downloadedCount: 1, modeUsed: 'combined' };
@@ -229,7 +291,7 @@ export async function exportReportPagesAsPng(params: {
   if (mode === 'combined') {
     const canvases: HTMLCanvasElement[] = [];
     for (const el of validElements) {
-      canvases.push(await captureElementToCanvas(el, pixelRatio));
+      canvases.push(await captureElementToCanvas(el, pixelRatio, minWidth));
     }
     const gapPx = Math.round(16 * pixelRatio);
     const maxWidth = Math.max(...canvases.map((c) => c.width));

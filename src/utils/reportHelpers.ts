@@ -121,9 +121,9 @@ export function toReportDateKey(value: unknown): string {
   if (!raw) return '';
   if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
   if (/^\d{4}\/\d{2}\/\d{2}$/.test(raw)) return raw.replace(/\//g, '-');
-  const dmy = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  const dmy = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:[T ]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?$/);
   if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
-  const dMonY = raw.match(/^(\d{1,2})[\s/-]([A-Za-z]{3,9})[\s/-](\d{4})$/);
+  const dMonY = raw.match(/^(\d{1,2})[\s/-]([A-Za-z]{3,9})[\s/-](\d{4})(?:[T ,]+\d{1,2}:\d{2}(?::\d{2})?)?$/);
   if (dMonY) {
     const mm = MONTH_NAME_TO_NUM[dMonY[2].toLowerCase()];
     if (mm) return `${dMonY[3]}-${mm}-${dMonY[1].padStart(2, '0')}`;
@@ -1021,9 +1021,19 @@ export function computeOwnershipOutstandingClient(params: {
     ownerName: string;
     ownershipId: string;
     propertyId: string;
+    recDate: string;
   }
   const receiptByTxnIdUpper = new Map<string, ReceiptLookupMeta>();
   const receiptByReceiptNoUpper = new Map<string, ReceiptLookupMeta>();
+  const lastConfirmedReceiptDateByOwnershipUpper = new Map<string, string>();
+  const lastConfirmedReceiptDateByPropOwnerUpper = new Map<string, string>();
+  const maxDateStr = (a: string | undefined, b: string | undefined): string => {
+    const sa = String(a || '').trim();
+    const sb = String(b || '').trim();
+    if (!sa) return sb;
+    if (!sb) return sa;
+    return sb > sa ? sb : sa;
+  };
   const upsertReceiptLookup = (map: Map<string, ReceiptLookupMeta>, key: string, meta: ReceiptLookupMeta) => {
     if (!key) return;
     const existing = map.get(key);
@@ -1032,17 +1042,39 @@ export function computeOwnershipOutstandingClient(params: {
     }
   };
   (receipts || []).forEach((r) => {
+    const recDate =
+      toReportDateKey(r.Date_Of_Received) ||
+      toReportDateKey((r as any).Receipt_Date) ||
+      toReportDateKey((r as any).Date_Of_Receipt) ||
+      toReportDateKey((r as any).Payment_Date) ||
+      toReportDateKey(r.Created_At);
     const meta: ReceiptLookupMeta = {
       status: String(r.Receipt_Status || (r as any).Status || '').trim().toLowerCase(),
       ownerId: String(r.OwnerID || (r as any).Owner_ID || '').trim(),
       ownerName: String(r.Owner_Name || '').trim(),
       ownershipId: String(r.Ownership_ID || (r as any).OwnershipID || '').trim(),
       propertyId: resolveCanonicalPropertyId(String(r.PropertyID || (r as any).Property_ID || '').trim()),
+      recDate,
     };
     const txnId = String(r.Transaction_ID || (r as any).TransactionID || (r as any).Txn_ID || '').trim().toUpperCase();
     const recNo = String(r.Receipt_Number || (r as any).Receipt_No || (r as any).ReceiptNo || '').trim().toUpperCase();
     upsertReceiptLookup(receiptByTxnIdUpper, txnId, meta);
     upsertReceiptLookup(receiptByReceiptNoUpper, recNo, meta);
+    if (meta.status === 'confirmed' && recDate) {
+      if (meta.ownershipId) {
+        const ownUp = meta.ownershipId.toUpperCase();
+        lastConfirmedReceiptDateByOwnershipUpper.set(
+          ownUp,
+          maxDateStr(lastConfirmedReceiptDateByOwnershipUpper.get(ownUp), recDate)
+        );
+      } else if (meta.propertyId && meta.ownerId) {
+        const poKey = `${meta.propertyId.toUpperCase()}::${meta.ownerId.toUpperCase()}`;
+        lastConfirmedReceiptDateByPropOwnerUpper.set(
+          poKey,
+          maxDateStr(lastConfirmedReceiptDateByPropOwnerUpper.get(poKey), recDate)
+        );
+      }
+    }
   });
 
   interface IssuedInvoiceMeta {
@@ -1205,6 +1237,9 @@ export function computeOwnershipOutstandingClient(params: {
   const allocatedByOwnership = new Map<string, number>();
   const allocatedByInvoiceKey = new Map<string, number>();
   const unassignedAllocatedByOwnership = new Map<string, number>();
+  const lastPaymentDateByOwnership = new Map<string, string>();
+  const lastPaymentDateByInvoiceKey = new Map<string, string>();
+  const unassignedLastPaymentDateByOwnership = new Map<string, string>();
   (billAllocations || []).forEach((row) => {
     if (isExcludedAllocationStatus(row as any)) return;
 
@@ -1308,6 +1343,18 @@ export function computeOwnershipOutstandingClient(params: {
           invAllocKey,
           Math.round(((allocatedByInvoiceKey.get(invAllocKey) || 0) + allocatedAmt) * 100) / 100
         );
+        const allocPayDate =
+          recInfo?.recDate ||
+          toReportDateKey(row.Allocation_Date) ||
+          toReportDateKey((row as any).Payment_Date) ||
+          toReportDateKey((row as any).Receipt_Date) ||
+          toReportDateKey(row.Created_At);
+        if (allocPayDate) {
+          lastPaymentDateByInvoiceKey.set(
+            invAllocKey,
+            maxDateStr(lastPaymentDateByInvoiceKey.get(invAllocKey), allocPayDate)
+          );
+        }
       }
     } else {
       // Fallback: match Ownership_ID (or unique Property+Owner / Property+OwnerName / single-ownership Property)
@@ -1366,12 +1413,28 @@ export function computeOwnershipOutstandingClient(params: {
         resolvedKey,
         Math.round(((unassignedAllocatedByOwnership.get(resolvedKey) || 0) + allocatedAmt) * 100) / 100
       );
+      const unassignedPayDate =
+        recInfo?.recDate || toReportDateKey(row.Allocation_Date) || toReportDateKey(row.Created_At);
+      if (unassignedPayDate) {
+        unassignedLastPaymentDateByOwnership.set(
+          resolvedKey,
+          maxDateStr(unassignedLastPaymentDateByOwnership.get(resolvedKey), unassignedPayDate)
+        );
+      }
     }
 
     allocatedByOwnership.set(
       resolvedKey,
       Math.round(((allocatedByOwnership.get(resolvedKey) || 0) + allocatedAmt) * 100) / 100
     );
+    const payDate =
+      recInfo?.recDate || toReportDateKey(row.Allocation_Date) || toReportDateKey(row.Created_At);
+    if (payDate) {
+      lastPaymentDateByOwnership.set(
+        resolvedKey,
+        maxDateStr(lastPaymentDateByOwnership.get(resolvedKey), payDate)
+      );
+    }
   });
 
   let unlinkedInvoiceCount = 0;
@@ -1392,6 +1455,24 @@ export function computeOwnershipOutstandingClient(params: {
       return 0;
     });
     let remainingUnassigned = unassignedAllocatedByOwnership.get(key) || 0;
+    const unassignedPayDate = unassignedLastPaymentDateByOwnership.get(key) || '';
+    const poKey =
+      entry.PropertyID && entry.OwnerID
+        ? `${String(entry.PropertyID).trim().toUpperCase()}::${String(entry.OwnerID).trim().toUpperCase()}`
+        : '';
+    const uniquePropOwnerReceiptDate =
+      poKey && (keysByPropertyAndOwnerUpper.get(poKey)?.size || 0) === 1
+        ? lastConfirmedReceiptDateByPropOwnerUpper.get(poKey) || ''
+        : '';
+    const ownershipPayDate = maxDateStr(
+      lastPaymentDateByOwnership.get(key),
+      maxDateStr(
+        entry._hasOwnershipId
+          ? lastConfirmedReceiptDateByOwnershipUpper.get(String(entry.Ownership_ID || '').trim().toUpperCase())
+          : '',
+        uniquePropOwnerReceiptDate
+      )
+    );
     const remainingByInvKey = new Map<string, number>();
 
     const invoiceOutcomes: Array<{
@@ -1401,6 +1482,7 @@ export function computeOwnershipOutstandingClient(params: {
       due: number;
       refDate: string;
       billPeriodMonth: string;
+      lastPaymentDate: string;
     }> = [];
 
     sortedInvoices.forEach((invItem) => {
@@ -1418,11 +1500,17 @@ export function computeOwnershipOutstandingClient(params: {
         remainingByInvKey.set(invAllocKey, Math.round((availAlloc - appliedDirect) * 100) / 100);
       }
       let invDue = Math.max(0, Math.round((invItem.net - appliedDirect) * 100) / 100);
+      let appliedUnassigned = 0;
       if (invDue > 0 && remainingUnassigned > 0) {
-        const appliedUnassigned = Math.min(invDue, remainingUnassigned);
+        appliedUnassigned = Math.min(invDue, remainingUnassigned);
         invDue = Math.round((invDue - appliedUnassigned) * 100) / 100;
         remainingUnassigned = Math.round((remainingUnassigned - appliedUnassigned) * 100) / 100;
       }
+      const directPayDate = invAllocKey ? lastPaymentDateByInvoiceKey.get(invAllocKey) || '' : '';
+      const invPayDate = maxDateStr(
+        appliedDirect > 0 || directPayDate ? directPayDate : '',
+        appliedUnassigned > 0 ? unassignedPayDate : ''
+      );
       invoiceOutcomes.push({
         purpose: invItem.purpose,
         net: invItem.net,
@@ -1430,6 +1518,7 @@ export function computeOwnershipOutstandingClient(params: {
         due: invDue,
         refDate: invItem.refDate,
         billPeriodMonth: invItem.billPeriodMonth,
+        lastPaymentDate: invPayDate,
       });
     });
 
@@ -1461,6 +1550,7 @@ export function computeOwnershipOutstandingClient(params: {
         totalPaid: number;
         outstanding: number;
         oldestPendingDate: string;
+        lastPaymentDate: string;
         dueMonthKeys: Set<string>;
       }
     >();
@@ -1476,6 +1566,7 @@ export function computeOwnershipOutstandingClient(params: {
           totalPaid: 0,
           outstanding: 0,
           oldestPendingDate: '',
+          lastPaymentDate: '',
           dueMonthKeys: new Set<string>(),
         };
         purposeBuckets.set(pKey, pb);
@@ -1484,6 +1575,9 @@ export function computeOwnershipOutstandingClient(params: {
       pb.totalBilled = roundMoney(pb.totalBilled + it.net);
       pb.totalPaid = roundMoney(pb.totalPaid + it.paid);
       pb.outstanding = roundMoney(pb.outstanding + it.due);
+      if (it.lastPaymentDate) {
+        pb.lastPaymentDate = maxDateStr(pb.lastPaymentDate, it.lastPaymentDate);
+      }
       if (it.due > 0) {
         pendingInvoiceCount += 1;
         if (it.refDate && (!oldestPendingDate || it.refDate < oldestPendingDate)) {
@@ -1506,11 +1600,17 @@ export function computeOwnershipOutstandingClient(params: {
       .filter((pb) => pb.outstanding > 0)
       .map(({ dueMonthKeys: pbDueMonthKeys, ...pb }) => ({
         ...pb,
+        lastPaymentDate:
+          pb.lastPaymentDate || (pb.totalPaid > 0 ? maxDateStr(unassignedPayDate, ownershipPayDate) : ''),
         dueMonths: pbDueMonthKeys.size,
       }));
 
     const dueMonths = dueMonthKeys.size;
     const { _legacyPaid, _hasOwnershipId, _invoices, ...publicRow } = entry;
+    let combinedLastPaymentDate = ownershipPayDate;
+    purposeBreakdown.forEach((pb) => {
+      combinedLastPaymentDate = maxDateStr(combinedLastPaymentDate, pb.lastPaymentDate);
+    });
 
     if (outstanding > 0) {
       purposeBreakdown.forEach((pb) => {
@@ -1521,6 +1621,7 @@ export function computeOwnershipOutstandingClient(params: {
           Pending_Invoice_Count: pb.pendingInvoiceCount,
           Due_Months: pb.dueMonths,
           Oldest_Pending_Date: pb.oldestPendingDate,
+          Last_Payment_Date: pb.lastPaymentDate,
           Total_Billed: pb.totalBilled,
           Total_Paid: pb.totalPaid,
           Outstanding: pb.outstanding,
@@ -1535,6 +1636,7 @@ export function computeOwnershipOutstandingClient(params: {
       Pending_Invoice_Count: pendingInvoiceCount,
       Due_Months: dueMonths,
       Oldest_Pending_Date: oldestPendingDate,
+      Last_Payment_Date: combinedLastPaymentDate,
       Total_Paid: totalPaid,
       Outstanding: outstanding,
     };

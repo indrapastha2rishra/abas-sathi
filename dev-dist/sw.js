@@ -82,7 +82,7 @@ define(['./workbox-43e44e5a'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "/abas-sathi/index.html",
-    "revision": "0.tsetqe68klo"
+    "revision": "0.eu3f0e8v8vo"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("/abas-sathi/index.html"), {
