@@ -11,7 +11,6 @@ import {
   OwnershipOutstandingPrintModal,
   OwnershipPurposePrintGroup,
 } from '../modals/OwnershipOutstandingPrintModal';
-import { OwnershipStatementPrintModal } from '../modals/OwnershipStatementPrintModal';
 import { MonthlyReceiptPaymentPrintModal } from '../modals/MonthlyReceiptPaymentPrintModal';
 import { OwnerOutstandingStatementPrintModal } from '../modals/OwnerOutstandingStatementPrintModal';
 import {
@@ -30,20 +29,17 @@ import {
   computeConfirmedInvoiceMetrics,
   computeOwnerOutstandingRows,
   computeOwnershipOutstandingClient,
-  computeOwnershipStatementClient,
   computePropertyOutstandingRows,
   formatDueMonthsLabel,
   getFloorMeta,
   groupOwnershipOutstandingByFloor,
   groupOwnershipOutstandingByPurpose,
   normalizePurposeLabel,
-  OwnershipStatementRow,
   PropertyOutstandingRow,
   ReportKey,
   resolveFloorValue,
   resolveFYRangeForMonth,
   resolveReportKey,
-  summarizeOwnershipStatementRows,
   tabForReportKey,
   toReportAmount,
   toReportDateKey,
@@ -123,24 +119,12 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
   const [ownershipViewMode, setOwnershipViewMode] = useState<'by_floor' | 'flat_list'>('by_floor');
   const [selectedOwnershipFloor, setSelectedOwnershipFloor] = useState<string>('all');
   const [selectedOwnershipPurpose, setSelectedOwnershipPurpose] = useState<string>('all');
-  const [statementViewMode, setStatementViewMode] = useState<'by_floor' | 'flat_list'>('by_floor');
-  const [statementFyId, setStatementFyId] = useState<string>(() =>
-    resolveDefaultFinancialYearId(buildFinancialYearOptions(financialYears))
-  );
-  const [statementAsOfDate, setStatementAsOfDate] = useState<string>(() => formatLocalDateKey());
-  const [statementPropertyFilter, setStatementPropertyFilter] = useState<string>('all');
-  const [statementOwnerSearch, setStatementOwnerSearch] = useState<string>('');
-  const [statementOwnershipStatusFilter, setStatementOwnershipStatusFilter] = useState<string>('all');
-  const [statementFloorFilter, setStatementFloorFilter] = useState<string>('all');
-  const [statementBalanceFilter, setStatementBalanceFilter] = useState<'all' | 'outstanding' | 'zero' | 'advance'>('all');
-  const [statementSortBy, setStatementSortBy] = useState<'floor_flat' | 'owner_asc' | 'outstanding_desc' | 'advance_desc'>('floor_flat');
   const [serverReport, setServerReport] = useState<any>(null);
   const [serverReportError, setServerReportError] = useState('');
   const [serverReportLoading, setServerReportLoading] = useState(false);
   const [balanceSheetReport, setBalanceSheetReport] = useState<any>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [showOwnershipPrintModal, setShowOwnershipPrintModal] = useState(false);
-  const [showStatementPrintModal, setShowStatementPrintModal] = useState(false);
   const [showMonthlyPrintModal, setShowMonthlyPrintModal] = useState(false);
   const [showOwnerStatementPrintModal, setShowOwnerStatementPrintModal] = useState(false);
   const [ownerDueFyId, setOwnerDueFyId] = useState<string>('ALL');
@@ -198,23 +182,11 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
     return resolveDefaultFinancialYearId(fyOptions);
   }, [financialYears, activeFinancialYear, fyOptions]);
 
-  const defaultStatementFyId = useMemo(() => resolveDefaultFinancialYearId(fyOptions), [fyOptions]);
-
   useEffect(() => {
     if (fyOptions.length > 0 && !fyOptions.some((opt) => opt.fyId === selectedFyId)) {
       setSelectedFyId(defaultFyId);
     }
   }, [fyOptions, selectedFyId, defaultFyId]);
-
-  useEffect(() => {
-    if (
-      statementFyId !== 'ALL' &&
-      fyOptions.length > 0 &&
-      !fyOptions.some((opt) => opt.fyId === statementFyId)
-    ) {
-      setStatementFyId(defaultStatementFyId);
-    }
-  }, [fyOptions, statementFyId, defaultStatementFyId]);
 
   const activeFyOption = useMemo(
     () =>
@@ -304,13 +276,6 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
           type = 'ownerOutstanding';
         } else if (activeReport === 'ownership_due') {
           type = 'ownershipOutstanding';
-        } else if (activeReport === 'ownership_statement') {
-          type = 'ownershipStatement';
-          const stmtFy = statementFyId === 'ALL' ? null : fyOptions.find((opt) => opt.fyId === statementFyId);
-          filters = {
-            ...(stmtFy ? { fromDate: stmtFy.startDate, toDate: stmtFy.endDate } : {}),
-            ...(statementAsOfDate ? { asOfDate: statementAsOfDate } : {}),
-          };
         } else if (activeReport === 'expense_summary') {
           type = 'expenseSummary';
           filters = { fromDate: monthStartKey, toDate: monthEndKey };
@@ -332,7 +297,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
     return () => {
       cancelled = true;
     };
-  }, [activeReport, monthStartKey, monthEndKey, activeFYRange.startDate, activeFYRange.endDate, statementFyId, statementAsOfDate, reloadNonce]);
+  }, [activeReport, monthStartKey, monthEndKey, activeFYRange.startDate, activeFYRange.endDate, reloadNonce]);
 
   const handleSelectReport = (key: ReportKey) => {
     setActiveReport(key);
@@ -752,198 +717,109 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
     [filteredOwnershipPurposeSections]
   );
 
-  const ownershipPrintPurposeGroups = useMemo<OwnershipPurposePrintGroup[]>(
-    () =>
-      filteredOwnershipPurposeSections.map((sec) => ({
+  const ownershipPrintPurposeGroups = useMemo<OwnershipPurposePrintGroup[]>(() => {
+    const pickBestRange = (
+      candidates: Array<{ from: string; to: string; hasExplicitFrom: boolean }>
+    ): { from: string; to: string } => {
+      let best: { from: string; to: string; hasExplicitFrom: boolean } | null = null;
+      candidates.forEach((c) => {
+        const to = String(c.to || c.from || '').trim();
+        const from = String(c.from || c.to || '').trim();
+        if (!/^\d{4}-\d{2}/.test(to)) return;
+        const normalized = {
+          from: /^\d{4}-\d{2}/.test(from) ? from.slice(0, 7) : to.slice(0, 7),
+          to: to.slice(0, 7),
+          hasExplicitFrom: c.hasExplicitFrom,
+        };
+        if (
+          !best ||
+          normalized.to > best.to ||
+          (normalized.to === best.to &&
+            ((normalized.hasExplicitFrom && !best.hasExplicitFrom) ||
+              (normalized.hasExplicitFrom === best.hasExplicitFrom && normalized.from > best.from)))
+        ) {
+          best = normalized;
+        }
+      });
+      return best ? { from: (best as any).from, to: (best as any).to } : { from: '', to: '' };
+    };
+
+    const clientPeriodByPurpose = new Map<string, { from: string; to: string; hasExplicitFrom: boolean }>();
+    (clientOwnershipDues.byPurpose || []).forEach((g) => {
+      const to = g.lastInvoicePeriodTo || g.lastInvoicePeriod || '';
+      const from = g.lastInvoicePeriodFrom || '';
+      if (to || from) {
+        clientPeriodByPurpose.set(g.purposeKey, {
+          from: from || to,
+          to: to || from,
+          hasExplicitFrom: Boolean(from),
+        });
+      }
+    });
+
+    const serverPeriodByPurpose = new Map<string, { from: string; to: string; hasExplicitFrom: boolean }>();
+    if (
+      !useClientOwnershipReport &&
+      activeReport === 'ownership_due' &&
+      serverReport?.reportType === 'ownershipOutstanding' &&
+      Array.isArray(serverReport?.byPurpose)
+    ) {
+      serverReport.byPurpose.forEach((g: any) => {
+        const pk = String(g?.purposeKey || '').trim().toLowerCase();
+        const to = String(g?.lastInvoicePeriodTo || g?.lastInvoicePeriod || '').trim();
+        const from = String(g?.lastInvoicePeriodFrom || '').trim();
+        if (pk && (to || from)) {
+          serverPeriodByPurpose.set(pk, {
+            from: from || to,
+            to: to || from,
+            hasExplicitFrom: Boolean(from),
+          });
+        }
+      });
+    }
+
+    return filteredOwnershipPurposeSections.map((sec) => {
+      const candidates: Array<{ from: string; to: string; hasExplicitFrom: boolean }> = [];
+      const serverLp = serverPeriodByPurpose.get(sec.purposeKey);
+      if (serverLp) candidates.push(serverLp);
+      const clientLp = clientPeriodByPurpose.get(sec.purposeKey);
+      if (clientLp) candidates.push(clientLp);
+      sec.rows.forEach((r: any) => {
+        const to = String(r?.Last_Invoice_Period_To || r?.Last_Invoice_Period || '').trim();
+        const from = String(r?.Last_Invoice_Period_From || '').trim();
+        if (to || from) {
+          candidates.push({
+            from: from || to,
+            to: to || from,
+            hasExplicitFrom: Boolean(from),
+          });
+        }
+      });
+      const best = pickBestRange(candidates);
+      return {
         purposeKey: sec.purposeKey,
         purposeLabel: sec.purposeLabel,
         ownershipCount: sec.ownershipCount,
         pendingInvoiceCount: sec.pendingInvoiceCount,
         totalOutstanding: sec.totalOutstanding,
+        lastInvoicePeriod: best.to,
+        lastInvoicePeriodFrom: best.from,
+        lastInvoicePeriodTo: best.to,
         floorGroups: sec.floorGroups,
-      })),
-    [filteredOwnershipPurposeSections]
-  );
+      };
+    });
+  }, [
+    filteredOwnershipPurposeSections,
+    clientOwnershipDues.byPurpose,
+    useClientOwnershipReport,
+    activeReport,
+    serverReport,
+  ]);
 
   const ownershipTotalAllocatedPaid = useMemo(() => {
     const base = activeOwnershipPurposeGroup ? activeOwnershipPurposeGroup.rows : ownershipDuesRows;
     return Math.round(base.reduce((s: number, r: any) => s + toReportAmount(r.Total_Paid), 0) * 100) / 100;
   }, [activeOwnershipPurposeGroup, ownershipDuesRows]);
-
-  // Ownership-wise Statement (ALL owners: Outstanding, Zero Balance & Advance Balance)
-  const activeStatementFyOption = useMemo(
-    () => (statementFyId === 'ALL' ? null : fyOptions.find((opt) => opt.fyId === statementFyId) || null),
-    [statementFyId, fyOptions]
-  );
-
-  const clientOwnershipStatement = useMemo(
-    () =>
-      computeOwnershipStatementClient({
-        invoices,
-        receipts,
-        billAllocations,
-        ownerships,
-        properties,
-        owners,
-        rates,
-        fyStartDate: activeStatementFyOption?.startDate || '',
-        fyEndDate: activeStatementFyOption?.endDate || '',
-        asOfDate: statementAsOfDate || '',
-      }),
-    [invoices, receipts, billAllocations, ownerships, properties, owners, rates, activeStatementFyOption, statementAsOfDate]
-  );
-
-  const useClientStatementReport =
-    (invoices.length > 0 || ownerships.length > 0 || owners.length > 0) &&
-    (hasPermission('Bill Wise Details', 'Can_View') ||
-      hasPermission('Reports', 'Can_View') ||
-      hasPermission('Maintenance & Invoices', 'Can_View') ||
-      serverReport?.reportType !== 'ownershipStatement');
-
-  const ownershipStatementRows = useMemo<OwnershipStatementRow[]>(() => {
-    const rawRows =
-      !useClientStatementReport &&
-      activeReport === 'ownership_statement' &&
-      serverReport?.reportType === 'ownershipStatement' &&
-      Array.isArray(serverReport?.data)
-        ? serverReport.data
-        : clientOwnershipStatement.data;
-    return enrichFloorOnRows(rawRows) as OwnershipStatementRow[];
-  }, [useClientStatementReport, activeReport, serverReport, clientOwnershipStatement.data, properties]);
-
-  const statementOwnershipStatusOptions = useMemo(() => {
-    const set = new Set<string>();
-    ownershipStatementRows.forEach((r) => {
-      const st = String(r.Ownership_Status || '').trim();
-      if (st) set.add(st);
-    });
-    return Array.from(set);
-  }, [ownershipStatementRows]);
-
-  const statementPropertyOptions = useMemo(() => {
-    const byId = new Map<string, { propertyId: string; flatNo: string }>();
-    properties.forEach((p) => {
-      if (p.PropertyID) {
-        byId.set(String(p.PropertyID), {
-          propertyId: String(p.PropertyID),
-          flatNo: String(p.Flat_No || p.PropertyID),
-        });
-      }
-    });
-    ownershipStatementRows.forEach((r) => {
-      if (r.PropertyID && !byId.has(r.PropertyID)) {
-        byId.set(r.PropertyID, {
-          propertyId: r.PropertyID,
-          flatNo: String(r.Flat_No || r.PropertyID),
-        });
-      }
-    });
-    return Array.from(byId.values()).sort((a, b) =>
-      a.flatNo.localeCompare(b.flatNo, undefined, { numeric: true, sensitivity: 'base' })
-    );
-  }, [properties, ownershipStatementRows]);
-
-  const statementBaseFilteredRows = useMemo(() => {
-    const q = statementOwnerSearch.trim().toLowerCase();
-    return ownershipStatementRows.filter((r) => {
-      if (statementPropertyFilter !== 'all' && r.PropertyID !== statementPropertyFilter) return false;
-      if (
-        statementOwnershipStatusFilter !== 'all' &&
-        String(r.Ownership_Status || '').trim().toLowerCase() !== statementOwnershipStatusFilter.toLowerCase()
-      ) {
-        return false;
-      }
-      if (statementBalanceFilter === 'outstanding' && toReportAmount(r.Outstanding) <= 0) return false;
-      if (
-        statementBalanceFilter === 'zero' &&
-        (toReportAmount(r.Outstanding) !== 0 || toReportAmount(r.Advance_Balance) !== 0)
-      ) {
-        return false;
-      }
-      if (statementBalanceFilter === 'advance' && toReportAmount(r.Advance_Balance) <= 0) return false;
-      if (q) {
-        const hay = `${r.Owner_Name} ${r.OwnerID} ${r.Ownership_ID} ${r.Flat_No} ${r.PropertyID}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [
-    ownershipStatementRows,
-    statementPropertyFilter,
-    statementOwnershipStatusFilter,
-    statementBalanceFilter,
-    statementOwnerSearch,
-  ]);
-
-  const statementFloorGroupsAll = useMemo(
-    () => groupOwnershipOutstandingByFloor(statementBaseFilteredRows, properties),
-    [statementBaseFilteredRows, properties]
-  );
-
-  useEffect(() => {
-    if (
-      statementFloorFilter !== 'all' &&
-      !statementFloorGroupsAll.some((g) => g.floorKey === statementFloorFilter)
-    ) {
-      setStatementFloorFilter('all');
-    }
-  }, [statementFloorGroupsAll, statementFloorFilter]);
-
-  const filteredStatementRows = useMemo(() => {
-    const rows =
-      statementFloorFilter === 'all'
-        ? statementBaseFilteredRows
-        : statementBaseFilteredRows.filter((r) => getFloorMeta(r.Floor_No).floorKey === statementFloorFilter);
-    return [...rows].sort((a, b) => {
-      if (statementSortBy === 'owner_asc') {
-        const cmp = String(a.Owner_Name || a.OwnerID || '').localeCompare(String(b.Owner_Name || b.OwnerID || ''), undefined, {
-          sensitivity: 'base',
-        });
-        if (cmp !== 0) return cmp;
-      } else if (statementSortBy === 'outstanding_desc') {
-        const diff = toReportAmount(b.Outstanding) - toReportAmount(a.Outstanding);
-        if (diff !== 0) return diff;
-      } else if (statementSortBy === 'advance_desc') {
-        const diff = toReportAmount(b.Advance_Balance) - toReportAmount(a.Advance_Balance);
-        if (diff !== 0) return diff;
-      }
-      const floorA = getFloorMeta(a.Floor_No);
-      const floorB = getFloorMeta(b.Floor_No);
-      if (floorA.floorRank !== floorB.floorRank) return floorA.floorRank - floorB.floorRank;
-      const flatCmp = String(a.Flat_No || a.PropertyID || '').localeCompare(
-        String(b.Flat_No || b.PropertyID || ''),
-        undefined,
-        { numeric: true, sensitivity: 'base' }
-      );
-      if (flatCmp !== 0) return flatCmp;
-      const startCmp = toReportDateKey(a.Ownership_Start_Date).localeCompare(
-        toReportDateKey(b.Ownership_Start_Date)
-      );
-      if (startCmp !== 0) return startCmp;
-      return String(a.Ownership_ID || '').localeCompare(String(b.Ownership_ID || ''));
-    });
-  }, [statementBaseFilteredRows, statementFloorFilter, statementSortBy]);
-
-  const filteredStatementFloorGroups = useMemo(
-    () => groupOwnershipOutstandingByFloor(filteredStatementRows, properties),
-    [filteredStatementRows, properties]
-  );
-
-  const statementUnlinkedCount = useMemo(() => {
-    if (
-      !useClientStatementReport &&
-      activeReport === 'ownership_statement' &&
-      serverReport?.reportType === 'ownershipStatement'
-    ) {
-      return Number(serverReport?.summary?.unlinkedInvoiceCount || 0);
-    }
-    return clientOwnershipStatement.summary.unlinkedInvoiceCount;
-  }, [useClientStatementReport, activeReport, serverReport, clientOwnershipStatement.summary.unlinkedInvoiceCount]);
-
-  const filteredStatementSummary = useMemo(
-    () => summarizeOwnershipStatementRows(filteredStatementRows, statementUnlinkedCount),
-    [filteredStatementRows, statementUnlinkedCount]
-  );
 
   // Expense Summary (Server + Client fallback)
   const clientExpenseCategories = useMemo(() => {
@@ -1040,13 +916,6 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
   };
 
   const handlePrint = () => {
-    if (activeReport === 'ownership_statement') {
-      flushSync(() => {
-        setShowStatementPrintModal(true);
-      });
-      window.print();
-      return;
-    }
     if (activeReport === 'ownership_due') {
       flushSync(() => {
         setShowOwnershipPrintModal(true);
@@ -1148,14 +1017,6 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
           }`}
         >
           {t.navOwnershipOutstanding}
-        </button>
-        <button
-          onClick={() => handleSelectReport('ownership_statement')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-            activeReport === 'ownership_statement' ? 'bg-white text-[#536B4D] shadow-xs' : 'text-[#29352D]/70 hover:text-[#29352D]'
-          }`}
-        >
-          {t.navOwnershipStatement}
         </button>
         {canCreateYearEnd && (
           <button
@@ -2289,548 +2150,6 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
         </div>
       )}
 
-      {/* REPORT 6B: OWNERSHIP-WISE STATEMENT (ALL OWNERS: OUTSTANDING, ZERO BALANCE & ADVANCE BALANCE) */}
-      {activeReport === 'ownership_statement' && (
-        <div className="rounded-2xl border border-[#E8E1D4] bg-white p-5 shadow-2xs space-y-4">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-[#E8E1D4] pb-3">
-            <div>
-              <h3 className="font-bold text-[#29352D] text-sm uppercase tracking-wide">
-                {tx(language, 'OWNERSHIP-WISE STATEMENT', 'মালিকানাভিত্তিক বিবরণী (OWNERSHIP-WISE STATEMENT)')}
-              </h3>
-              <p className="text-xs text-gray-500">
-                {tx(
-                  language,
-                  'Includes ALL owners & ownership records (Outstanding, Zero Balance & Advance Balance) · Grouped by Floor & Ownership_ID',
-                  'সকল মালিক ও মালিকানা রেকর্ড অন্তর্ভুক্ত (বকেয়া, শূন্য ব্যালেন্স ও অগ্রিম ব্যালেন্স) · ফ্লোর ও Ownership_ID অনুসারে বিন্যস্ত'
-                )}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 no-print">
-              <div className="inline-flex rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] p-0.5 text-xs font-semibold">
-                <button
-                  type="button"
-                  onClick={() => setStatementViewMode('by_floor')}
-                  className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
-                    statementViewMode === 'by_floor'
-                      ? 'bg-white text-[#536B4D] shadow-2xs font-bold'
-                      : 'text-[#29352D]/70 hover:text-[#29352D]'
-                  }`}
-                >
-                  {tx(language, 'By Floor', 'ফ্লোর অনুযায়ী')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStatementViewMode('flat_list')}
-                  className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
-                    statementViewMode === 'flat_list'
-                      ? 'bg-white text-[#536B4D] shadow-2xs font-bold'
-                      : 'text-[#29352D]/70 hover:text-[#29352D]'
-                  }`}
-                >
-                  {tx(language, 'All Ownerships', 'সকল মালিকানা')}
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  flushSync(() => {
-                    setShowStatementPrintModal(true);
-                  });
-                  window.print();
-                }}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E8E1D4] bg-white text-[#29352D] text-xs font-bold hover:bg-[#F7F4EC] cursor-pointer"
-              >
-                <Printer className="h-3.5 w-3.5 text-[#536B4D]" /> {tx(language, 'Print/Download PDF', 'প্রিন্ট / PDF ডাউনলোড')}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const rows = [
-                    [
-                      'Floor_No',
-                      'Ownership_ID',
-                      'Flat_No',
-                      'OwnerID',
-                      'Owner_Name',
-                      'Start_Date',
-                      'End_Date',
-                      'Ownership_Status',
-                      'Invoices',
-                      'Due_Month',
-                      'Total_Billed',
-                      'Confirmed_Received',
-                      'Allocated_Paid',
-                      'Outstanding',
-                      'Advance_Balance',
-                      'Balance_Status',
-                      'Link_Status',
-                    ],
-                    ...filteredStatementRows.map((r) => [
-                      getFloorMeta(r.Floor_No).floorLabel,
-                      String(r.Ownership_ID || ''),
-                      String(r.Flat_No || ''),
-                      String(r.OwnerID || ''),
-                      String(r.Owner_Name || r.OwnerID || ''),
-                      formatDateDisplay(r.Ownership_Start_Date, '—'),
-                      formatDateDisplay(r.Ownership_End_Date, 'Current'),
-                      String(r.Ownership_Status || ''),
-                      String(r.Invoice_Count || 0),
-                      formatDueMonthsLabel(r.Due_Months, 'en'),
-                      toReportAmount(r.Total_Billed).toFixed(2),
-                      toReportAmount(r.Total_Received).toFixed(2),
-                      toReportAmount(r.Total_Paid).toFixed(2),
-                      toReportAmount(r.Outstanding).toFixed(2),
-                      toReportAmount(r.Advance_Balance).toFixed(2),
-                      String(r.Balance_Status || ''),
-                      String(r.Data_Link_Status || ''),
-                    ]),
-                  ];
-                  handleExportCSV('Ownership_Wise_Statement', rows);
-                }}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#536B4D] text-white text-xs font-bold hover:bg-[#3F523A] cursor-pointer"
-              >
-                <Download className="h-3.5 w-3.5" /> {tx(language, 'Export CSV', 'CSV ডাউনলোড')} ({filteredStatementRows.length})
-              </button>
-            </div>
-          </div>
-
-          {/* Filters Bar */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-2.5 text-xs no-print">
-            <div>
-              <label htmlFor="statement-fy-filter" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
-                {tx(language, 'Financial Year', 'অর্থবছর (FY)')}
-              </label>
-              <select
-                id="statement-fy-filter"
-                value={statementFyId}
-                onChange={(e) => setStatementFyId(e.target.value)}
-                className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-2.5 py-1.5 text-xs font-semibold text-[#29352D]"
-              >
-                <option value="ALL">{tx(language, 'All Financial Years', 'সকল অর্থবছর')}</option>
-                {fyOptions.map((fy) => (
-                  <option key={fy.fyId} value={fy.fyId}>
-                    {tx(language, `FY ${fy.label}`, `অর্থবছর ${fy.label}`)}{fy.isCurrent ? tx(language, ' (Current)', ' (চলতি)') : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="statement-as-of-date" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
-                {tx(language, 'As on Date', 'নির্দিষ্ট তারিখ পর্যন্ত')}
-              </label>
-              <input
-                id="statement-as-of-date"
-                type="date"
-                value={statementAsOfDate}
-                onChange={(e) => setStatementAsOfDate(e.target.value)}
-                className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-2.5 py-1.5 text-xs font-semibold text-[#29352D]"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="statement-property-filter" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
-                {tx(language, 'Property / Flat', 'ফ্ল্যাট / সম্পত্তি')}
-              </label>
-              <select
-                id="statement-property-filter"
-                value={statementPropertyFilter}
-                onChange={(e) => setStatementPropertyFilter(e.target.value)}
-                className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-2.5 py-1.5 text-xs font-semibold text-[#29352D]"
-              >
-                <option value="all">{tx(language, `All Flats (${statementPropertyOptions.length})`, `সকল ফ্ল্যাট (${statementPropertyOptions.length})`)}</option>
-                {statementPropertyOptions.map((p) => (
-                  <option key={p.propertyId} value={p.propertyId}>
-                    {p.flatNo}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="statement-owner-search" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
-                {tx(language, 'Owner Name / ID', 'মালিকের নাম / আইডি')}
-              </label>
-              <input
-                id="statement-owner-search"
-                type="text"
-                value={statementOwnerSearch}
-                onChange={(e) => setStatementOwnerSearch(e.target.value)}
-                placeholder={tx(language, 'Search owner, flat, ID…', 'মালিক, ফ্ল্যাট বা আইডি খুঁজুন…')}
-                className="w-full rounded-xl border border-[#E8E1D4] bg-white px-2.5 py-1.5 text-xs text-[#29352D]"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="statement-ownership-status-filter" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
-                {tx(language, 'Ownership Status', 'মালিকানা অবস্থা')}
-              </label>
-              <select
-                id="statement-ownership-status-filter"
-                value={statementOwnershipStatusFilter}
-                onChange={(e) => setStatementOwnershipStatusFilter(e.target.value)}
-                className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-2.5 py-1.5 text-xs font-semibold text-[#29352D]"
-              >
-                <option value="all">{tx(language, 'All Statuses', 'সকল অবস্থা')}</option>
-                {statementOwnershipStatusOptions.map((st) => (
-                  <option key={st} value={st}>
-                    {translateStatus(st, language)}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="statement-floor-filter" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
-                {tx(language, 'Floor', 'ফ্লোর')}
-              </label>
-              <select
-                id="statement-floor-filter"
-                value={statementFloorFilter}
-                onChange={(e) => setStatementFloorFilter(e.target.value)}
-                className="w-full rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-2.5 py-1.5 text-xs font-semibold text-[#29352D]"
-              >
-                <option value="all">{tx(language, `All Floors (${statementFloorGroupsAll.length})`, `সকল ফ্লোর (${statementFloorGroupsAll.length})`)}</option>
-                {statementFloorGroupsAll.map((g) => (
-                  <option key={g.floorKey} value={g.floorKey}>
-                    {g.floorLabel} ({g.ownershipCount})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="statement-balance-filter" className="block text-[11px] font-semibold text-[#536B4D] mb-1">
-                {tx(language, 'Balance / Sort', 'ব্যালেন্স / সাজানো')}
-              </label>
-              <div className="flex gap-1.5">
-                <select
-                  id="statement-balance-filter"
-                  aria-label={tx(language, 'Balance Status', 'ব্যালেন্স অবস্থা')}
-                  value={statementBalanceFilter}
-                  onChange={(e) => setStatementBalanceFilter(e.target.value as 'all' | 'outstanding' | 'zero' | 'advance')}
-                  className="w-1/2 rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-2 py-1.5 text-xs font-semibold text-[#29352D]"
-                >
-                  <option value="all">{tx(language, 'All', 'সকল')}</option>
-                  <option value="outstanding">{tx(language, 'Due', 'বকেয়া')}</option>
-                  <option value="zero">{tx(language, 'Zero', 'শূন্য')}</option>
-                  <option value="advance">{tx(language, 'Advance', 'অগ্রিম')}</option>
-                </select>
-                <select
-                  id="statement-sort-by"
-                  aria-label={tx(language, 'Sort Order', 'সাজানোর ক্রম')}
-                  value={statementSortBy}
-                  onChange={(e) =>
-                    setStatementSortBy(e.target.value as 'floor_flat' | 'owner_asc' | 'outstanding_desc' | 'advance_desc')
-                  }
-                  className="w-1/2 rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-2 py-1.5 text-xs font-semibold text-[#29352D]"
-                >
-                  <option value="floor_flat">{tx(language, 'Flat ↑', 'ফ্ল্যাট ↑')}</option>
-                  <option value="owner_asc">{tx(language, 'Owner ↑', 'মালিক ↑')}</option>
-                  <option value="outstanding_desc">{tx(language, 'Due ↓', 'বকেয়া ↓')}</option>
-                  <option value="advance_desc">{tx(language, 'Adv ↓', 'অগ্রিম ↓')}</option>
-                </select>
-              </div>
-            </div>
-          </div>
-
-          {/* 5 Required Summary Cards + Financial Totals */}
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 text-xs">
-            <div className="rounded-xl bg-[#F7F4EC] border border-[#E8E1D4] p-3.5">
-              <span className="text-gray-600">{tx(language, 'Total Owners / Ownership Records', 'মোট মালিক / মালিকানা রেকর্ড')}</span>
-              <strong className="block text-lg text-[#29352D] mt-1">{filteredStatementSummary.ownershipCount}</strong>
-              <span className="text-[10px] text-gray-500">
-                {tx(language, `Billed: ${formatINR(filteredStatementSummary.totalBilled)}`, `বিল: ${formatINR(filteredStatementSummary.totalBilled)}`)}
-              </span>
-            </div>
-            <div className="rounded-xl bg-red-50 border border-red-200 p-3.5">
-              <span className="text-red-800">{tx(language, 'Total Outstanding Balance', 'মোট বকেয়া ব্যালেন্স')}</span>
-              <strong className="block text-lg text-red-700 mt-1">{formatINR(filteredStatementSummary.totalOutstanding)}</strong>
-              <span className="text-[10px] text-red-700/80">
-                {tx(language, `${filteredStatementSummary.outstandingOwnersCount} owner(s) with dues`, `বকেয়া থাকা মালিক: ${filteredStatementSummary.outstandingOwnersCount}`)}
-              </span>
-            </div>
-            <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3.5">
-              <span className="text-emerald-800">{tx(language, 'Total Zero Balance Owners', 'শূন্য ব্যালেন্স মালিক সংখ্যা')}</span>
-              <strong className="block text-lg text-emerald-700 mt-1">{filteredStatementSummary.zeroBalanceOwnersCount}</strong>
-              <span className="text-[10px] text-emerald-700/80">
-                {tx(language, `Allocated Paid: ${formatINR(filteredStatementSummary.totalAllocatedPaid)}`, `সমন্বিত পরিশোধ: ${formatINR(filteredStatementSummary.totalAllocatedPaid)}`)}
-              </span>
-            </div>
-            <div className="rounded-xl bg-blue-50 border border-blue-200 p-3.5">
-              <span className="text-blue-800">{tx(language, 'Total Advance Balance', 'মোট অগ্রিম ব্যালেন্স')}</span>
-              <strong className="block text-lg text-blue-700 mt-1">{formatINR(filteredStatementSummary.totalAdvanceBalance)}</strong>
-              <span className="text-[10px] text-blue-700/80">
-                {tx(language, `Confirmed Received: ${formatINR(filteredStatementSummary.totalReceived)}`, `মোট প্রাপ্তি: ${formatINR(filteredStatementSummary.totalReceived)}`)}
-              </span>
-            </div>
-            <div className="rounded-xl bg-blue-50 border border-blue-200 p-3.5">
-              <span className="text-blue-800">{tx(language, 'Total Advance Balance Owners', 'অগ্রিম ব্যালেন্স মালিক সংখ্যা')}</span>
-              <strong className="block text-lg text-blue-700 mt-1">{filteredStatementSummary.advanceBalanceOwnersCount}</strong>
-              <span className="text-[10px] text-blue-700/80">
-                {tx(language, 'Confirmed unallocated receipts', 'অসমন্বিত নিশ্চিত রসিদ')}
-              </span>
-            </div>
-          </div>
-
-          {filteredStatementSummary.unlinkedInvoiceCount > 0 && (
-            <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2 text-xs text-amber-900">
-              {tx(language, 'Unlinked Legacy Invoices:', 'সংযোগবিহীন পুরনো ইনভয়েস:')} <strong>{filteredStatementSummary.unlinkedInvoiceCount}</strong> {tx(language, 'invoice(s) have no Ownership_ID linked.', 'টি ইনভয়েসে কোনো Ownership_ID সংযুক্ত নেই।')}
-            </div>
-          )}
-
-          {/* Floor-wise Summary Strip */}
-          {statementFloorGroupsAll.length > 0 && (
-            <div data-testid="ownership-statement-floor-summary" className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-[#536B4D]">
-                  {tx(language, 'Floor-wise Summary', 'ফ্লোরভিত্তিক সারসংক্ষেপ')}
-                </span>
-                {statementFloorFilter !== 'all' && (
-                  <button
-                    type="button"
-                    onClick={() => setStatementFloorFilter('all')}
-                    className="text-xs font-semibold text-[#536B4D] hover:underline cursor-pointer no-print"
-                  >
-                    {tx(language, 'Show All Floors', 'সকল ফ্লোর দেখুন')}
-                  </button>
-                )}
-              </div>
-              <div className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC]/50 p-2.5 flex flex-wrap items-center gap-2 text-xs">
-                {statementFloorGroupsAll.map((grp) => {
-                  const isSelected = statementFloorFilter === grp.floorKey;
-                  return (
-                    <button
-                      key={grp.floorKey}
-                      type="button"
-                      onClick={() =>
-                        setStatementFloorFilter((cur) => (cur === grp.floorKey ? 'all' : grp.floorKey))
-                      }
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 transition-colors cursor-pointer ${
-                        isSelected
-                          ? 'border-[#536B4D] bg-[#536B4D]/10 ring-1 ring-[#536B4D]'
-                          : 'border-[#E8E1D4] bg-white hover:bg-[#F7F4EC]'
-                      }`}
-                    >
-                      <span className="font-bold text-[#29352D]">{grp.floorLabel} ({grp.ownershipCount}):</span>
-                      <strong className={`text-sm ${grp.totalOutstanding > 0 ? 'text-red-700' : 'text-emerald-700'}`}>
-                        {formatINR(grp.totalOutstanding)}
-                      </strong>
-                      {toReportAmount(grp.totalAdvance) > 0 && (
-                        <strong className="text-xs text-blue-700">· Adv {formatINR(grp.totalAdvance)}</strong>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* By Floor Grouped Table Display */}
-          {statementViewMode === 'by_floor' && (
-            <div className="space-y-4">
-              {filteredStatementFloorGroups.map((grp) => (
-                <div key={grp.floorKey} className="overflow-hidden rounded-xl border border-[#E8E1D4] bg-white">
-                  <div className="bg-[#536B4D] text-white px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-sm">{grp.floorLabel}</span>
-                      <span className="rounded-md bg-white/15 px-2 py-0.5 text-[11px] font-semibold">
-                        {tx(language, `${grp.ownershipCount} ownership${grp.ownershipCount === 1 ? '' : 's'}`, `${grp.ownershipCount}টি মালিকানা`)}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-3 text-[11px]">
-                      <span>{tx(language, 'Billed:', 'বিল:')} <strong>{formatINR(grp.totalBilled)}</strong></span>
-                      <span>{tx(language, 'Received:', 'প্রাপ্তি:')} <strong>{formatINR(grp.totalReceived)}</strong></span>
-                      <span>{tx(language, 'Allocated:', 'সমন্বিত:')} <strong>{formatINR(grp.totalPaid)}</strong></span>
-                      <span className={`rounded-md bg-white px-2 py-0.5 font-bold ${grp.totalOutstanding > 0 ? 'text-red-700' : 'text-emerald-700'}`}>
-                        {tx(language, 'Due:', 'বকেয়া:')} {formatINR(grp.totalOutstanding)}
-                      </span>
-                      {toReportAmount(grp.totalAdvance) > 0 && (
-                        <span className="rounded-md bg-blue-50 px-2 py-0.5 text-blue-700 font-bold">
-                          {tx(language, 'Adv:', 'অগ্রিম:')} {formatINR(grp.totalAdvance)}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs text-left">
-                      <thead className="bg-[#F7F4EC] text-[#29352D] border-b border-[#E8E1D4]">
-                        <tr>
-                          <th className="p-3 font-bold">{tx(language, 'Ownership ID', 'মালিকানা আইডি')}</th>
-                          <th className="p-3 font-bold">{tx(language, 'Flat No.', 'ফ্ল্যাট নং')}</th>
-                          <th className="p-3 font-bold">{tx(language, 'Owner', 'মালিক')}</th>
-                          <th className="p-3 font-bold">{tx(language, 'Ownership Period', 'মালিকানা সময়কাল')}</th>
-                          <th className="p-3 font-bold">{tx(language, 'Status', 'অবস্থা')}</th>
-                          <th className="p-3 font-bold text-right">{tx(language, 'Invoices', 'বিল')}</th>
-                          <th className="p-3 font-bold text-right">{tx(language, 'Due Month', 'বকেয়া মাস')}</th>
-                          <th className="p-3 font-bold text-right">{tx(language, 'Billed', 'মোট বিল')}</th>
-                          <th className="p-3 font-bold text-right">{tx(language, 'Received', 'প্রাপ্তি')}</th>
-                          <th className="p-3 font-bold text-right">{tx(language, 'Paid (Allocated)', 'সমন্বিত')}</th>
-                          <th className="p-3 font-bold text-right text-red-700">{tx(language, 'Outstanding', 'বকেয়া')}</th>
-                          <th className="p-3 font-bold text-right text-blue-700">{tx(language, 'Advance', 'অগ্রিম')}</th>
-                          <th className="p-3 font-bold text-center">{tx(language, 'Balance Status', 'ব্যালেন্স অবস্থা')}</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#E8E1D4]">
-                        {grp.rows.map((r, i) => {
-                          const out = toReportAmount(r.Outstanding);
-                          const adv = toReportAmount(r.Advance_Balance);
-                          const badgeCls =
-                            r.Balance_Status === 'Outstanding'
-                              ? 'bg-red-100 text-red-800'
-                              : r.Balance_Status === 'Advance'
-                                ? 'bg-blue-100 text-blue-800'
-                                : r.Balance_Status === 'Zero Balance'
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : 'bg-amber-100 text-amber-900';
-                          return (
-                            <tr key={`${r.Ownership_ID}-${r.PropertyID}-${r.OwnerID}-${i}`} className="hover:bg-neutral-50">
-                              <td className="p-3 font-mono">{r.Ownership_ID}</td>
-                              <td className="p-3 font-semibold text-[#536B4D]">{r.Flat_No || '—'}</td>
-                              <td className="p-3 font-medium text-[#29352D]">{r.Owner_Name || r.OwnerID || '—'}</td>
-                              <td className="p-3 whitespace-nowrap">
-                                {formatDateDisplay(r.Ownership_Start_Date, '—')} {tx(language, 'to', 'থেকে')} {formatDateDisplay(r.Ownership_End_Date, translateStatus('Current', language))}
-                              </td>
-                              <td className="p-3">{translateStatus(r.Ownership_Status, language)}</td>
-                              <td className="p-3 text-right">{r.Invoice_Count}</td>
-                              <td className="p-3 text-right whitespace-nowrap font-medium text-gray-700">{formatDueMonthsLabel(r.Due_Months, language)}</td>
-                              <td className="p-3 text-right">{formatINR(r.Total_Billed)}</td>
-                              <td className="p-3 text-right">{formatINR(r.Total_Received)}</td>
-                              <td className="p-3 text-right text-emerald-700">{formatINR(r.Total_Paid)}</td>
-                              <td className={`p-3 text-right font-semibold ${out > 0 ? 'text-red-700' : 'text-emerald-700'}`}>
-                                {formatINR(out)}
-                              </td>
-                              <td className={`p-3 text-right font-semibold ${adv > 0 ? 'text-blue-700' : 'text-gray-400 font-normal'}`}>
-                                {formatINR(adv)}
-                              </td>
-                              <td className="p-3 text-center whitespace-nowrap">
-                                <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${badgeCls}`}>
-                                  {r.Balance_Status}
-                                </span>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                      <tfoot className="bg-[#F7F4EC]/80 border-t border-[#E8E1D4] font-bold text-[#29352D]">
-                        <tr>
-                          <td colSpan={5} className="p-3">{grp.floorLabel} {tx(language, 'Subtotal', 'উপমোট')}</td>
-                          <td className="p-3 text-right">{grp.invoiceCount}</td>
-                          <td className="p-3"></td>
-                          <td className="p-3 text-right">{formatINR(grp.totalBilled)}</td>
-                          <td className="p-3 text-right">{formatINR(grp.totalReceived)}</td>
-                          <td className="p-3 text-right text-emerald-700">{formatINR(grp.totalPaid)}</td>
-                          <td className={`p-3 text-right ${grp.totalOutstanding > 0 ? 'text-red-700' : 'text-emerald-700'}`}>
-                            {formatINR(grp.totalOutstanding)}
-                          </td>
-                          <td className={`p-3 text-right ${toReportAmount(grp.totalAdvance) > 0 ? 'text-blue-700' : 'text-gray-500'}`}>
-                            {formatINR(grp.totalAdvance)}
-                          </td>
-                          <td className="p-3"></td>
-                        </tr>
-                      </tfoot>
-                    </table>
-                  </div>
-                </div>
-              ))}
-              {filteredStatementFloorGroups.length === 0 && (
-                <div className="rounded-xl border border-[#E8E1D4] p-6 text-center text-xs text-gray-500">
-                  {serverReportLoading
-                    ? tx(language, 'Loading ownership-wise statement…', 'মালিকানাভিত্তিক বিবরণী লোড হচ্ছে…')
-                    : tx(language, 'No ownership records match the selected filters.', 'নির্বাচিত ফিল্টারের সাথে কোনো মালিকানা রেকর্ড মেলেনি।')}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Flat List Display (All Ownerships) */}
-          {statementViewMode === 'flat_list' && (
-            <div className="overflow-x-auto rounded-xl border border-[#E8E1D4]">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-[#536B4D] text-white">
-                  <tr>
-                    <th className="p-3">{tx(language, 'Floor', 'ফ্লোর')}</th>
-                    <th className="p-3">{tx(language, 'Ownership ID', 'মালিকানা আইডি')}</th>
-                    <th className="p-3">{tx(language, 'Flat No.', 'ফ্ল্যাট নং')}</th>
-                    <th className="p-3">{tx(language, 'Owner', 'মালিক')}</th>
-                    <th className="p-3">{tx(language, 'Ownership Period', 'মালিকানা সময়কাল')}</th>
-                    <th className="p-3">{tx(language, 'Status', 'অবস্থা')}</th>
-                    <th className="p-3 text-right">{tx(language, 'Invoices', 'বিল')}</th>
-                    <th className="p-3 text-right">{tx(language, 'Due Month', 'বকেয়া মাস')}</th>
-                    <th className="p-3 text-right">{tx(language, 'Billed', 'মোট বিল')}</th>
-                    <th className="p-3 text-right">{tx(language, 'Received', 'প্রাপ্তি')}</th>
-                    <th className="p-3 text-right">{tx(language, 'Paid (Allocated)', 'সমন্বিত')}</th>
-                    <th className="p-3 text-right">{tx(language, 'Outstanding', 'বকেয়া')}</th>
-                    <th className="p-3 text-right">{tx(language, 'Advance', 'অগ্রিম')}</th>
-                    <th className="p-3 text-center">{tx(language, 'Balance Status', 'ব্যালেন্স অবস্থা')}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#E8E1D4]">
-                  {filteredStatementRows.map((r, i) => {
-                    const out = toReportAmount(r.Outstanding);
-                    const adv = toReportAmount(r.Advance_Balance);
-                    const badgeCls =
-                      r.Balance_Status === 'Outstanding'
-                        ? 'bg-red-100 text-red-800'
-                        : r.Balance_Status === 'Advance'
-                          ? 'bg-blue-100 text-blue-800'
-                          : r.Balance_Status === 'Zero Balance'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-amber-100 text-amber-900';
-                    return (
-                      <tr key={`${r.Ownership_ID}-${r.PropertyID}-${r.OwnerID}-${i}`} className="hover:bg-neutral-50">
-                        <td className="p-3 font-semibold text-[#29352D]">{getFloorMeta(r.Floor_No).floorLabel}</td>
-                        <td className="p-3 font-mono">{r.Ownership_ID}</td>
-                        <td className="p-3 font-semibold text-[#536B4D]">{r.Flat_No || '—'}</td>
-                        <td className="p-3 font-medium">{r.Owner_Name || r.OwnerID || '—'}</td>
-                        <td className="p-3 whitespace-nowrap">
-                          {formatDateDisplay(r.Ownership_Start_Date, '—')} {tx(language, 'to', 'থেকে')} {formatDateDisplay(r.Ownership_End_Date, translateStatus('Current', language))}
-                        </td>
-                        <td className="p-3">{translateStatus(r.Ownership_Status, language)}</td>
-                        <td className="p-3 text-right">{r.Invoice_Count}</td>
-                        <td className="p-3 text-right whitespace-nowrap font-medium text-gray-700">{formatDueMonthsLabel(r.Due_Months, language)}</td>
-                        <td className="p-3 text-right">{formatINR(r.Total_Billed)}</td>
-                        <td className="p-3 text-right">{formatINR(r.Total_Received)}</td>
-                        <td className="p-3 text-right text-emerald-700">{formatINR(r.Total_Paid)}</td>
-                        <td className={`p-3 text-right font-semibold ${out > 0 ? 'text-red-700' : 'text-emerald-700'}`}>
-                          {formatINR(out)}
-                        </td>
-                        <td className={`p-3 text-right font-semibold ${adv > 0 ? 'text-blue-700' : 'text-gray-400 font-normal'}`}>
-                          {formatINR(adv)}
-                        </td>
-                        <td className="p-3 text-center whitespace-nowrap">
-                          <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${badgeCls}`}>
-                            {r.Balance_Status}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {filteredStatementRows.length === 0 && (
-                    <tr>
-                      <td colSpan={14} className="p-6 text-center text-gray-500">
-                        {serverReportLoading
-                          ? tx(language, 'Loading ownership-wise statement…', 'মালিকানাভিত্তিক বিবরণী লোড হচ্ছে…')
-                          : tx(language, 'No ownership records match the selected filters.', 'নির্বাচিত ফিল্টারের সাথে কোনো মালিকানা রেকর্ড মেলেনি।')}
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          <p className="text-[11px] text-[#536B4D]">
-            {tx(
-              language,
-              'All ownership records are displayed (Outstanding in Red, Zero Balance ₹0.00 in Green, Advance Balance in Blue). Issued invoices exclude Draft/Pending/Cancelled; Received counts Confirmed receipts only; Allocated comes from valid Bill Wise Details.',
-              'সকল মালিকানা রেকর্ড প্রদর্শিত হয়েছে (বকেয়া লাল, শূন্য ব্যালেন্স ₹0.00 সবুজ, অগ্রিম ব্যালেন্স নীল)। শুধুমাত্র জারি করা ইনভয়েস, নিশ্চিতকৃত প্রাপ্তি এবং বৈধ Bill Wise Details অন্তর্ভুক্ত।'
-            )}
-          </p>
-        </div>
-      )}
-
       {/* REPORT 7: YEAR-END CLOSING */}
       {activeReport === 'year_end' && <YearEndClosingWorkflow />}
 
@@ -2942,83 +2261,6 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
           const d = new Date();
           return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
         })()}
-        societyName={societySettings.societyName || translations.en.appName}
-        societyAddress={societySettings.societyAddress}
-        societyRegistrationNo={societySettings.societyRegistrationNo}
-      />
-      <OwnershipStatementPrintModal
-        isOpen={showStatementPrintModal}
-        onClose={() => setShowStatementPrintModal(false)}
-        floorGroups={filteredStatementFloorGroups}
-        summary={filteredStatementSummary}
-        fyLabel={
-          statementFyId === 'ALL'
-            ? 'All Financial Years (Cumulative)'
-            : `FY ${activeStatementFyOption?.label || statementFyId}`
-        }
-        asOfDate={statementAsOfDate}
-        printedDate={formatLocalDateKey()}
-        selectedFilters={[
-          {
-            label: 'Financial Year',
-            value:
-              statementFyId === 'ALL'
-                ? 'All Financial Years'
-                : `FY ${activeStatementFyOption?.label || statementFyId}`,
-          },
-          {
-            label: 'As on Date',
-            value: statementAsOfDate ? formatDateDisplay(statementAsOfDate) : 'All Dates',
-          },
-          {
-            label: 'Flat',
-            value:
-              statementPropertyFilter === 'all'
-                ? 'All Flats'
-                : statementPropertyOptions.find((p) => p.propertyId === statementPropertyFilter)?.flatNo ||
-                  statementPropertyFilter,
-          },
-          {
-            label: 'Floor',
-            value:
-              statementFloorFilter === 'all'
-                ? 'All Floors'
-                : statementFloorGroupsAll.find((g) => g.floorKey === statementFloorFilter)?.floorLabel ||
-                  statementFloorFilter,
-          },
-          {
-            label: 'Ownership Status',
-            value:
-              statementOwnershipStatusFilter === 'all'
-                ? 'All Statuses'
-                : statementOwnershipStatusFilter,
-          },
-          {
-            label: 'Balance',
-            value:
-              statementBalanceFilter === 'all'
-                ? 'All (Due, Zero & Advance)'
-                : statementBalanceFilter === 'outstanding'
-                  ? 'Outstanding Due'
-                  : statementBalanceFilter === 'zero'
-                    ? 'Zero Balance'
-                    : 'Advance Balance',
-          },
-          {
-            label: 'Sort',
-            value:
-              statementSortBy === 'floor_flat'
-                ? 'Floor & Flat ↑'
-                : statementSortBy === 'owner_asc'
-                  ? 'Owner ↑'
-                  : statementSortBy === 'outstanding_desc'
-                    ? 'Due ↓'
-                    : 'Advance ↓',
-          },
-          ...(statementOwnerSearch.trim()
-            ? [{ label: 'Search', value: statementOwnerSearch.trim() }]
-            : []),
-        ]}
         societyName={societySettings.societyName || translations.en.appName}
         societyAddress={societySettings.societyAddress}
         societyRegistrationNo={societySettings.societyRegistrationNo}

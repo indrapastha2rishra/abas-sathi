@@ -10,6 +10,7 @@ import { formatDateDisplay, formatMonthYearQuoteDisplay } from '../../utils/date
 import { exportReportPagesAsPng } from '../../utils/ownerStatementImageExport';
 import {
   computeFloorSummaryFromPurposeGroups,
+  extractBillPeriodMonthKey,
   formatDueMonthsLabel,
   OwnershipFloorGroup,
   toReportAmount,
@@ -21,6 +22,9 @@ export interface OwnershipPurposePrintGroup {
   ownershipCount: number;
   pendingInvoiceCount: number;
   totalOutstanding: number;
+  lastInvoicePeriod?: string;
+  lastInvoicePeriodFrom?: string;
+  lastInvoicePeriodTo?: string;
   floorGroups: OwnershipFloorGroup<any>[];
 }
 
@@ -482,7 +486,7 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
                         Ownership Period
                       </th>
                       <th className={`${cellPad} w-[13%] text-center font-bold leading-tight`}>
-                        Date of Last Payment
+                        Last Payment Date
                       </th>
                       <th className={`${cellPad} ${isPortrait ? 'w-[12%]' : 'w-[11%]'} text-right font-bold whitespace-nowrap`}>
                         Outstanding
@@ -497,6 +501,14 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
                       const isElectricitySection =
                         pGrp.purposeKey.includes('electric') || (!pGrp.purposeKey.includes('maintenance') && pIdx % 2 === 1);
                       const purposeHeaderBg = isElectricitySection ? 'bg-[#162D4C]' : 'bg-[#2D5F5D]';
+                      const rawToKey = extractBillPeriodMonthKey(pGrp.lastInvoicePeriodTo || pGrp.lastInvoicePeriod);
+                      const rawFromKey = extractBillPeriodMonthKey(pGrp.lastInvoicePeriodFrom) || rawToKey;
+                      const formattedFrom = rawFromKey ? formatMonthYearQuoteDisplay(rawFromKey, '') : '';
+                      const formattedTo = (rawToKey || rawFromKey) ? formatMonthYearQuoteDisplay(rawToKey || rawFromKey, '') : '';
+                      const formattedLastInvoicePeriod =
+                        formattedFrom && formattedTo
+                          ? `${formattedFrom} to ${formattedTo}`
+                          : formattedTo || formattedFrom;
                       return (
                         <React.Fragment key={pGrp.purposeKey}>
                           {pIdx > 0 && (
@@ -510,8 +522,17 @@ export const OwnershipOutstandingPrintModal: React.FC<OwnershipOutstandingPrintM
                             className={`ownership-purpose-header-row ${purposeHeaderBg} text-white`}
                           >
                             <td colSpan={7} className={`${cellPad} py-1.5 font-bold`}>
-                              PURPOSE {pGrp.purposeLabel.toUpperCase()} — Below details are for {pGrp.purposeLabel} dues only (
-                              {pGrp.ownershipCount} ownership{pGrp.ownershipCount === 1 ? '' : 's'})
+                              <div className="flex items-center justify-between gap-2">
+                                <span>
+                                  PURPOSE {pGrp.purposeLabel.toUpperCase()} — Below details are for {pGrp.purposeLabel} dues only (
+                                  {pGrp.ownershipCount} ownership{pGrp.ownershipCount === 1 ? '' : 's'})
+                                </span>
+                                {formattedLastInvoicePeriod && (
+                                  <span className="whitespace-nowrap font-semibold">
+                                    Last Invoice Period: {formattedLastInvoicePeriod}
+                                  </span>
+                                )}
+                              </div>
                             </td>
                           </tr>
 

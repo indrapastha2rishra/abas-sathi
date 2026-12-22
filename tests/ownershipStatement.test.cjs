@@ -123,28 +123,15 @@ test('apps script buildOwnershipStatementRows_ includes all owners (outstanding,
   assert.equal(outOnly.data[0].Ownership_ID, 'OSH-DUE');
 });
 
-test('Ownership-wise Statement navigation, permissions, UI, and multi-page print modal markup are wired', () => {
+test('Ownership-wise Statement is removed from navigation, permissions, and ReportsView', () => {
   const sidebarSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'common', 'Sidebar.tsx'), 'utf8');
   const permSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'utils', 'permissions.ts'), 'utf8');
   const reportsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'reports', 'ReportsView.tsx'), 'utf8');
-  const modalSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'modals', 'OwnershipStatementPrintModal.tsx'), 'utf8');
-  const cssSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.css'), 'utf8');
 
-  assert.match(sidebarSrc, /reports_ownership_statement/);
-  assert.match(permSrc, /reports_ownership_statement:\s*'Reports'/);
-  assert.match(reportsSrc, /activeReport === 'ownership_statement'/);
-  assert.match(reportsSrc, /OWNERSHIP-WISE STATEMENT/);
-  assert.match(reportsSrc, /Total Zero Balance Owners/);
-  assert.match(reportsSrc, /Total Advance Balance Owners/);
-  assert.match(reportsSrc, /<OwnershipStatementPrintModal/);
-
-  assert.match(modalSrc, /OWNERSHIP-WISE STATEMENT/);
-  assert.match(modalSrc, /hidden print:table-row/);
-  assert.match(modalSrc, /Zero Balance/);
-  assert.match(modalSrc, /Advance/);
-
-  assert.match(cssSrc, /ownership-statement-print-table thead/);
-  assert.match(cssSrc, /display:\s*table-header-group/);
+  assert.doesNotMatch(sidebarSrc, /reports_ownership_statement/);
+  assert.doesNotMatch(permSrc, /reports_ownership_statement:/);
+  assert.doesNotMatch(reportsSrc, /activeReport === 'ownership_statement'/);
+  assert.doesNotMatch(reportsSrc, /<OwnershipStatementPrintModal/);
 });
 
 test('apps script reconciles Flat 304 (OSH-014) 115 Bill Wise Details allocations across edge cases and validates equations', () => {

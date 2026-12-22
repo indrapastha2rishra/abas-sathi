@@ -291,6 +291,9 @@ export const AdminDashboard: React.FC = () => {
       ownershipCount: pGrp.ownershipCount,
       pendingInvoiceCount: pGrp.pendingInvoiceCount,
       totalOutstanding: pGrp.totalOutstanding,
+      lastInvoicePeriod: pGrp.lastInvoicePeriod,
+      lastInvoicePeriodFrom: pGrp.lastInvoicePeriodFrom,
+      lastInvoicePeriodTo: pGrp.lastInvoicePeriodTo,
       floorGroups: groupOwnershipOutstandingByFloor(pGrp.rows, properties),
     }));
   }, [activeOwnershipPurposeGroup, ownershipPurposeGroups, properties]);

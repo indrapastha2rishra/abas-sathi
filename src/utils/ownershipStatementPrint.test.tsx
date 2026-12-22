@@ -16,6 +16,7 @@ import {
 import { OwnershipStatementPrintModal } from '../components/modals/OwnershipStatementPrintModal';
 import { OwnershipOutstandingPrintModal } from '../components/modals/OwnershipOutstandingPrintModal';
 import { OwnerOutstandingStatementPrintModal } from '../components/modals/OwnerOutstandingStatementPrintModal';
+import { formatFullMonthYearQuoteDisplay } from './dateFormat';
 
 test('OwnershipStatementPrintModal renders all 5 owners (Outstanding, Zero, Advance) while OwnershipOutstandingPrintModal remains dues-only', () => {
   const properties = [
@@ -318,7 +319,7 @@ test('OwnershipOutstandingPrintModal renders Page 2 Traditional Accounting A4 La
   assert.match(html, /Indra Prastha-II/);
   assert.match(html, /OWNERSHIP-WISE[\s\S]*OUTSTANDING REPORT/);
   assert.match(html, /Report Date: 15-Dec-2026/);
-  assert.match(html, /Ownership Period<\/th>\s*<th[^>]*>Date of Last Payment<\/th>\s*<th[^>]*>Outstanding<\/th>/);
+  assert.match(html, /Ownership Period<\/th>\s*<th[^>]*>Last Payment Date<\/th>\s*<th[^>]*>Outstanding<\/th>/);
   assert.match(html, />— to Oct&#x27;2026<\/td>/);
   assert.match(html, />Oct&#x27;2026 to Current<\/td>/);
   assert.match(html, />May&#x27;2019 to Current<\/td>/);
@@ -539,3 +540,120 @@ test('OwnershipOutstandingPrintModal renders camelCase lastPaymentDate inside Da
   );
   assert.match(html, />18-Oct-2026<\/td>/);
 });
+
+test('OwnershipOutstandingPrintModal renders Last Invoice Period in Mmmm\'yyyy format inside Purpose-wise header only', () => {
+  assert.equal(formatFullMonthYearQuoteDisplay('2026-10-31'), "October'2026");
+  assert.equal(formatFullMonthYearQuoteDisplay('30-Sep-2025'), "September'2025");
+  assert.equal(formatFullMonthYearQuoteDisplay('2026-06'), "June'2026");
+  assert.equal(formatFullMonthYearQuoteDisplay('May 2026'), "May'2026");
+  assert.equal(formatFullMonthYearQuoteDisplay('', ''), '');
+  assert.equal(formatFullMonthYearQuoteDisplay('invalid', ''), '');
+
+  const out = computeOwnershipOutstandingClient({
+    invoices: [
+      {
+        InvoiceID: 'M-1',
+        PropertyID: 'P1',
+        Ownership_ID: 'OSH-1',
+        OwnerID: 'O1',
+        Purpose: 'Maintenance',
+        Bill_Period_From: '2026-09-01',
+        Bill_Period_To: '2026-09-30',
+        Net_Charge_Amount: 500,
+        Invoice_Status: 'Issued',
+      } as any,
+      // Fully paid newer Maintenance invoice -> still defines the latest issued Maintenance invoice period!
+      {
+        InvoiceID: 'M-2',
+        PropertyID: 'P2',
+        Ownership_ID: 'OSH-2',
+        OwnerID: 'O2',
+        Purpose: 'Maintenance',
+        Bill_Period_From: '2026-11-01',
+        Bill_Period_To: '2026-11-30',
+        Net_Charge_Amount: 500,
+        Invoice_Status: 'Paid',
+      } as any,
+      // Cancelled newer Maintenance invoice -> must NOT affect Last Invoice Period
+      {
+        InvoiceID: 'M-3',
+        PropertyID: 'P1',
+        Ownership_ID: 'OSH-1',
+        OwnerID: 'O1',
+        Purpose: 'Maintenance',
+        Bill_Period_From: '2026-12-01',
+        Bill_Period_To: '2026-12-31',
+        Net_Charge_Amount: 500,
+        Invoice_Status: 'Cancelled',
+      } as any,
+      // Electricity invoice with Bill_Period_To in Sep 2025
+      {
+        InvoiceID: 'E-1',
+        PropertyID: 'P1',
+        Ownership_ID: 'OSH-1',
+        OwnerID: 'O1',
+        Purpose: 'Electricity',
+        Bill_Period_From: '27-Jun-2025',
+        Bill_Period_To: '25-Sep-2025',
+        Net_Charge_Amount: 200,
+        Invoice_Status: 'Issued',
+      } as any,
+    ],
+    receipts: [{ Transaction_ID: 'TXN-M2', Receipt_Status: 'Confirmed', Date_Of_Received: '2026-11-10' } as any],
+    billAllocations: [
+      { Allocation_ID: 'A-M2', Transaction_ID: 'TXN-M2', InvoiceID: 'M-2', Ownership_ID: 'OSH-2', OwnerID: 'O2', Allocated_Amount: 500 } as any,
+    ],
+    ownerships: [
+      { Ownership_ID: 'OSH-1', PropertyID: 'P1', OwnerID: 'O1', Ownership_Status: 'Current' } as any,
+      { Ownership_ID: 'OSH-2', PropertyID: 'P2', OwnerID: 'O2', Ownership_Status: 'Current' } as any,
+    ],
+    properties: [
+      { PropertyID: 'P1', Flat_No: '101', Floor_No: 1 } as any,
+      { PropertyID: 'P2', Flat_No: '102', Floor_No: 1 } as any,
+    ],
+    owners: [
+      { OwnerID: 'O1', Owner_Name: 'Asha Roy' } as any,
+      { OwnerID: 'O2', Owner_Name: 'Bimal Sen' } as any,
+    ],
+  });
+
+  const maintByPurpose = out.byPurpose.find((g) => g.purposeKey === 'maintenance')!;
+  const elecByPurpose = out.byPurpose.find((g) => g.purposeKey === 'electricity')!;
+  assert.equal(maintByPurpose.lastInvoicePeriodFrom, '2026-11');
+  assert.equal(maintByPurpose.lastInvoicePeriodTo, '2026-11');
+  assert.equal(elecByPurpose.lastInvoicePeriodFrom, '2025-06');
+  assert.equal(elecByPurpose.lastInvoicePeriodTo, '2025-09');
+
+  const purposeGroups = out.byPurpose.map((pg) => ({
+    purposeKey: pg.purposeKey,
+    purposeLabel: pg.purposeLabel,
+    ownershipCount: pg.ownershipCount,
+    pendingInvoiceCount: pg.pendingInvoiceCount,
+    totalOutstanding: pg.totalOutstanding,
+    lastInvoicePeriod: pg.lastInvoicePeriod,
+    lastInvoicePeriodFrom: pg.lastInvoicePeriodFrom,
+    lastInvoicePeriodTo: pg.lastInvoicePeriodTo,
+    floorGroups: groupOwnershipOutstandingByFloor(pg.rows, [
+      { PropertyID: 'P1', Flat_No: '101', Floor_No: 1 } as any,
+      { PropertyID: 'P2', Flat_No: '102', Floor_No: 1 } as any,
+    ]),
+  }));
+
+  const html = renderToStaticMarkup(
+    React.createElement(OwnershipOutstandingPrintModal, {
+      isOpen: true,
+      onClose: () => {},
+      purposeGroups,
+      totalOutstanding: out.summary.totalOutstanding,
+      ownershipCount: out.summary.ownershipCount,
+      printedDate: '2026-12-21',
+      societyName: 'Indra Prastha-II',
+    })
+  );
+
+  // Appears inside each Purpose header only in mmm'yyyy to mmm'yyyy format
+  assert.match(html, /data-testid="ownership-purpose-header-maintenance"[\s\S]*Last Invoice Period: Nov&#x27;2026 to Nov&#x27;2026/);
+  assert.match(html, /data-testid="ownership-purpose-header-electricity"[\s\S]*Last Invoice Period: Jun&#x27;2025 to Sep&#x27;2025/);
+  assert.equal((html.match(/Last Invoice Period:/g) || []).length, 2);
+});
+

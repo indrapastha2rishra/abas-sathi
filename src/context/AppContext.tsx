@@ -931,7 +931,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
       reports_property_due: ['invoices','receipts','billWiseDetails','properties','owners','ownershipHistory'],
       reports_owner_due: ['invoices','receipts','billWiseDetails','properties','owners','ownershipHistory'],
       reports_ownership_due: ['invoices','receipts','billWiseDetails','properties','owners','ownershipHistory','rates'],
-      reports_ownership_statement: ['invoices','receipts','billWiseDetails','properties','owners','ownershipHistory','financialYears','rates'],
       reports_balancesheet: ['invoices','receipts','expenses','bankAccounts','accountHeads','financialYears'],
       reports_year_end: ['financialYears','bankAccounts'],
       financial_rv: ['accountHeads','financialYears'], financial_pv: ['accountHeads','financialYears'], financial_jv: ['accountHeads','financialYears'], financial_cv: ['accountHeads','financialYears'],

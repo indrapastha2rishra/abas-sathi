@@ -993,6 +993,7 @@ function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows
   const keysByPropertyAndOwnerUpper = {};
   const keysByPropertyUpper = {};
   const grouped = {};
+  const lastInvoicePeriodByPurpose = {};
 
   (invoiceRows || []).forEach(inv => {
     const invId = cleanAllocInvoiceRef_(inv.InvoiceID || inv.Invoice_ID);
@@ -1085,14 +1086,39 @@ function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows
       fundDateKey_(inv.Bill_Period_From) ||
       fundDateKey_(inv.Due_Date) ||
       fundDateKey_(inv.Created_At);
-    const billPeriodMonth = extractBillPeriodMonthKey_(inv.Bill_Period_From);
     const rateId = String(inv.RateID || inv.Rate_ID || "").trim();
     const rateObj = rateId ? (rateByIdUpper[rateId.toUpperCase()] || null) : null;
     const purpose = normPurpose_(inv.Purpose || (rateObj && rateObj.Purpose));
+    const invFromMonth = extractBillPeriodMonthKey_(inv.Bill_Period_From);
+    const invToMonth = extractBillPeriodMonthKey_(inv.Bill_Period_To);
+    const effectiveTo = invToMonth || invFromMonth;
+    const effectiveFrom = invFromMonth || invToMonth;
+    const hasExplicitFrom = Boolean(invFromMonth);
+    if (effectiveTo) {
+      const pKey = purpose.toLowerCase();
+      const prev = lastInvoicePeriodByPurpose[pKey];
+      if (
+        !prev ||
+        effectiveTo > prev.to ||
+        (effectiveTo === prev.to &&
+          ((hasExplicitFrom && !prev.hasExplicitFrom) ||
+            (hasExplicitFrom === prev.hasExplicitFrom && effectiveFrom > prev.from)))
+      ) {
+        lastInvoicePeriodByPurpose[pKey] = { from: effectiveFrom, to: effectiveTo, hasExplicitFrom: hasExplicitFrom };
+      }
+    }
     grouped[key].Invoice_Count++;
     grouped[key].Total_Billed = fundMoney_(grouped[key].Total_Billed + net);
     grouped[key]._legacyPaid = fundMoney_(grouped[key]._legacyPaid + legacyPaid);
-    grouped[key]._invoices.push({ invId, invNum, net, refDate, billPeriodMonth, purpose });
+    grouped[key]._invoices.push({
+      invId,
+      invNum,
+      net,
+      refDate,
+      billPeriodFrom: inv.Bill_Period_From,
+      billPeriodTo: inv.Bill_Period_To,
+      purpose
+    });
   });
 
   function pickBestInvoiceByNumber_(candidates, rowOwnershipId, rowPropId, rowOwnerId) {
@@ -1292,12 +1318,15 @@ function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows
         appliedUnassigned > 0 ? unassignedPayDate : ""
       );
       invoiceOutcomes.push({
+        invId: invItem.invId,
+        invNum: invItem.invNum,
         purpose: invItem.purpose,
         net: invItem.net,
         paid: Math.max(0, fundMoney_(invItem.net - invDue)),
         due: invDue,
         refDate: invItem.refDate,
-        billPeriodMonth: invItem.billPeriodMonth,
+        billPeriodFrom: invItem.billPeriodFrom,
+        billPeriodTo: invItem.billPeriodTo,
         lastPaymentDate: invPayDate
       });
     });
@@ -1317,10 +1346,11 @@ function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows
 
     let pendingInvoiceCount = 0;
     let oldestPendingDate = "";
-    const dueMonthKeys = {};
+    let dueMonths = 0;
+    const countedDueInvoiceKeys = {};
 
     const purposeBuckets = {};
-    invoiceOutcomes.forEach(it => {
+    invoiceOutcomes.forEach((it, idx) => {
       const pKey = it.purpose.toLowerCase();
       if (!purposeBuckets[pKey]) {
         purposeBuckets[pKey] = {
@@ -1332,7 +1362,8 @@ function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows
           outstanding: 0,
           oldestPendingDate: "",
           lastPaymentDate: "",
-          _dueMonthKeys: {}
+          dueMonths: 0,
+          _countedDueInvoiceKeys: {}
         };
       }
       const pb = purposeBuckets[pKey];
@@ -1348,15 +1379,26 @@ function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows
         if (it.refDate && (!oldestPendingDate || it.refDate < oldestPendingDate)) {
           oldestPendingDate = it.refDate;
         }
-        if (it.billPeriodMonth) {
-          dueMonthKeys[it.billPeriodMonth] = true;
-        }
         pb.pendingInvoiceCount++;
         if (it.refDate && (!pb.oldestPendingDate || it.refDate < pb.oldestPendingDate)) {
           pb.oldestPendingDate = it.refDate;
         }
-        if (it.billPeriodMonth) {
-          pb._dueMonthKeys[it.billPeriodMonth] = true;
+
+        if (isInvoiceDueMonthEligible_(it.net, it.due)) {
+          const invDueMonths = calculateInvoiceDueMonths_(it.billPeriodFrom, it.billPeriodTo);
+          if (invDueMonths > 0) {
+            const dedupeKey = it.invId
+              ? ("ID:" + it.invId.toUpperCase())
+              : (it.invNum ? ("NUM:" + it.invNum.toUpperCase()) : ("IDX:" + idx));
+            if (!countedDueInvoiceKeys[dedupeKey]) {
+              countedDueInvoiceKeys[dedupeKey] = true;
+              dueMonths += invDueMonths;
+            }
+            if (!pb._countedDueInvoiceKeys[dedupeKey]) {
+              pb._countedDueInvoiceKeys[dedupeKey] = true;
+              pb.dueMonths += invDueMonths;
+            }
+          }
         }
       }
     });
@@ -1372,10 +1414,9 @@ function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows
         outstanding: pb.outstanding,
         oldestPendingDate: pb.oldestPendingDate,
         lastPaymentDate: pb.lastPaymentDate || (pb.totalPaid > 0 ? maxDateStr_(unassignedPayDate, ownershipPayDate) : ""),
-        dueMonths: Object.keys(pb._dueMonthKeys).length
+        dueMonths: pb.dueMonths
       }));
 
-    const dueMonths = Object.keys(dueMonthKeys).length;
     let combinedLastPaymentDate = ownershipPayDate;
     purposeBreakdown.forEach(pb => {
       combinedLastPaymentDate = maxDateStr_(combinedLastPaymentDate, pb.lastPaymentDate);
@@ -1399,6 +1440,9 @@ function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows
           Due_Months: pb.dueMonths,
           Oldest_Pending_Date: pb.oldestPendingDate,
           Last_Payment_Date: pb.lastPaymentDate,
+          Last_Invoice_Period: (lastInvoicePeriodByPurpose[pb.purpose.toLowerCase()] && lastInvoicePeriodByPurpose[pb.purpose.toLowerCase()].to) || "",
+          Last_Invoice_Period_From: (lastInvoicePeriodByPurpose[pb.purpose.toLowerCase()] && lastInvoicePeriodByPurpose[pb.purpose.toLowerCase()].from) || "",
+          Last_Invoice_Period_To: (lastInvoicePeriodByPurpose[pb.purpose.toLowerCase()] && lastInvoicePeriodByPurpose[pb.purpose.toLowerCase()].to) || "",
           Total_Billed: pb.totalBilled,
           Total_Paid: pb.totalPaid,
           Outstanding: pb.outstanding,
@@ -1475,7 +1519,10 @@ function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows
         pendingInvoiceCount: 0,
         totalBilled: 0,
         totalPaid: 0,
-        totalOutstanding: 0
+        totalOutstanding: 0,
+        lastInvoicePeriod: (lastInvoicePeriodByPurpose[pk] && lastInvoicePeriodByPurpose[pk].to) || "",
+        lastInvoicePeriodFrom: (lastInvoicePeriodByPurpose[pk] && lastInvoicePeriodByPurpose[pk].from) || "",
+        lastInvoicePeriodTo: (lastInvoicePeriodByPurpose[pk] && lastInvoicePeriodByPurpose[pk].to) || ""
       };
     }
     purposeGroupMap[pk].ownershipCount++;
@@ -1484,6 +1531,18 @@ function buildOwnershipOutstandingRows_(invoiceRows, ownershipRows, propertyRows
     purposeGroupMap[pk].totalBilled = fundMoney_(purposeGroupMap[pk].totalBilled + r.Total_Billed);
     purposeGroupMap[pk].totalPaid = fundMoney_(purposeGroupMap[pk].totalPaid + r.Total_Paid);
     purposeGroupMap[pk].totalOutstanding = fundMoney_(purposeGroupMap[pk].totalOutstanding + r.Outstanding);
+    const rowTo = extractBillPeriodMonthKey_(r.Last_Invoice_Period_To || r.Last_Invoice_Period);
+    const rowFrom = extractBillPeriodMonthKey_(r.Last_Invoice_Period_From) || rowTo;
+    if (
+      rowTo &&
+      (!purposeGroupMap[pk].lastInvoicePeriodTo ||
+        rowTo > purposeGroupMap[pk].lastInvoicePeriodTo ||
+        (rowTo === purposeGroupMap[pk].lastInvoicePeriodTo && rowFrom > purposeGroupMap[pk].lastInvoicePeriodFrom))
+    ) {
+      purposeGroupMap[pk].lastInvoicePeriod = rowTo;
+      purposeGroupMap[pk].lastInvoicePeriodTo = rowTo;
+      purposeGroupMap[pk].lastInvoicePeriodFrom = rowFrom;
+    }
   });
   const byPurpose = Object.values(purposeGroupMap).sort((a, b) => {
     if (b.totalOutstanding !== a.totalOutstanding) return b.totalOutstanding - a.totalOutstanding;
@@ -2199,6 +2258,28 @@ function extractBillPeriodMonthKey_(billPeriodFrom){
   }
   const k=fundDateKey_(s);
   return /^\d{4}-\d{2}-\d{2}/.test(k)?k.slice(0,7):"";
+}
+const DUE_MONTH_ELIGIBILITY_THRESHOLD_PERCENT_ = 50;
+function calculateInvoiceDueMonths_(billPeriodFrom, billPeriodTo) {
+  const fromKey = extractBillPeriodMonthKey_(billPeriodFrom);
+  const toKey = extractBillPeriodMonthKey_(billPeriodTo);
+  const fromMatch = fromKey.match(/^(\d{4})-(\d{2})$/);
+  const toMatch = toKey.match(/^(\d{4})-(\d{2})$/);
+  if (!fromMatch || !toMatch) return 0;
+  const fromYear = Number(fromMatch[1]);
+  const fromMonth = Number(fromMatch[2]);
+  const toYear = Number(toMatch[1]);
+  const toMonth = Number(toMatch[2]);
+  if (fromMonth < 1 || fromMonth > 12 || toMonth < 1 || toMonth > 12) return 0;
+  const monthDiff = (toYear - fromYear) * 12 + (toMonth - fromMonth);
+  return Math.max(1, monthDiff);
+}
+function isInvoiceDueMonthEligible_(invoiceAmount, outstandingAmount) {
+  const invAmt = fundMoney_(invoiceAmount);
+  const outAmt = fundMoney_(outstandingAmount);
+  if (invAmt <= 0 || outAmt <= 0) return false;
+  const outstandingPct = (outAmt / invAmt) * 100;
+  return outstandingPct + 1e-9 >= DUE_MONTH_ELIGIBILITY_THRESHOLD_PERCENT_;
 }
 function fundTodayKey_(){try{return Utilities.formatDate(new Date(),Session.getScriptTimeZone()||"Asia/Kolkata","yyyy-MM-dd");}catch(e){return new Date().toISOString().slice(0,10);}}
 function fundMoney_(v){
