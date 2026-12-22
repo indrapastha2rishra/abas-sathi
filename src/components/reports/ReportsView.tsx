@@ -47,6 +47,7 @@ import {
 import {
   computeFinancialYearSummary,
   computeMonthlyReceiptPaymentSummary,
+  computeYearlyReceiptPaymentSummary,
 } from '../../utils/dashboardHelpers';
 import {
   buildFinancialYearMonthOptions,
@@ -126,6 +127,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
   const [reloadNonce, setReloadNonce] = useState(0);
   const [showOwnershipPrintModal, setShowOwnershipPrintModal] = useState(false);
   const [showMonthlyPrintModal, setShowMonthlyPrintModal] = useState(false);
+  const [showYearlyPrintModal, setShowYearlyPrintModal] = useState(false);
   const [showOwnerStatementPrintModal, setShowOwnerStatementPrintModal] = useState(false);
   const [ownerDueFyId, setOwnerDueFyId] = useState<string>('ALL');
   const [ownerDueOwnerFilter, setOwnerDueOwnerFilter] = useState<string>('all');
@@ -163,14 +165,6 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
       live = false;
     };
   }, [activeRole, reloadNonce]);
-
-  const sortedFYs = useMemo(
-    () =>
-      [...financialYears].sort((a, b) =>
-        toReportDateKey(b.Start_Date).localeCompare(toReportDateKey(a.Start_Date))
-      ),
-    [financialYears]
-  );
 
   const fyOptions = useMemo(() => buildFinancialYearOptions(financialYears), [financialYears]);
 
@@ -847,17 +841,98 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
   }, [activeReport, isMatchingPeriodServerReport, serverReport, clientExpenseCategories]);
 
   // Financial Year summary (shared Admin calculation + server FY opening balance when viewing historical FYs)
+  const isMatchingFYServerReport = useMemo(() => {
+    if (activeReport !== 'fy' || !serverReport?.period) return false;
+    return (
+      toReportDateKey(serverReport.period.from) === toReportDateKey(activeFYRange.startDate) &&
+      toReportDateKey(serverReport.period.to) === toReportDateKey(activeFYRange.endDate)
+    );
+  }, [activeReport, serverReport, activeFYRange.startDate, activeFYRange.endDate]);
+
+  const fyPeriodLabel = useMemo(() => {
+    const startText = formatDateDisplay(activeFYRange.startDate);
+    const endText = formatDateDisplay(activeFYRange.endDate);
+    return startText && endText ? `${startText} to ${endText}` : activeFYRange.fyName;
+  }, [activeFYRange.startDate, activeFYRange.endDate, activeFYRange.fyName]);
+
   const fyOpeningEffective = useMemo(() => {
-    if (activeReport === 'fy' && typeof serverReport?.data?.openingFundBalance === 'number') {
+    if (isMatchingFYServerReport && typeof serverReport?.data?.openingFundBalance === 'number') {
       return toReportAmount(serverReport.data.openingFundBalance);
     }
     return fyOpeningFallback;
-  }, [activeReport, serverReport, fyOpeningFallback]);
+  }, [isMatchingFYServerReport, serverReport, fyOpeningFallback]);
 
   const fyOpeningSourceEffective =
-    (activeReport === 'fy' && serverReport?.data?.openingSource) ||
+    (isMatchingFYServerReport && serverReport?.data?.openingSource) ||
     fundBalanceSummary?.sourceStatus ||
     'Fund Balance Register';
+
+  const yearlyClientSummary = useMemo(
+    () =>
+      computeYearlyReceiptPaymentSummary({
+        startDate: activeFYRange.startDate,
+        endDate: activeFYRange.endDate,
+        openingFYBalance: fyOpeningEffective,
+        receipts,
+        expenses,
+      }),
+    [activeFYRange.startDate, activeFYRange.endDate, fyOpeningEffective, receipts, expenses]
+  );
+
+  const effectiveFYReceipts = useMemo(() => {
+    if (yearlyClientSummary.fyReceipts.length > 0 || receipts.length > 0) {
+      return yearlyClientSummary.fyReceipts;
+    }
+    return isMatchingFYServerReport && Array.isArray(serverReport?.data?.receipts) ? serverReport.data.receipts : [];
+  }, [yearlyClientSummary.fyReceipts, receipts.length, isMatchingFYServerReport, serverReport]);
+
+  const effectiveFYExpenses = useMemo(() => {
+    if (yearlyClientSummary.fyExpenses.length > 0 || expenses.length > 0) {
+      return yearlyClientSummary.fyExpenses;
+    }
+    return isMatchingFYServerReport && Array.isArray(serverReport?.data?.expenses) ? serverReport.data.expenses : [];
+  }, [yearlyClientSummary.fyExpenses, expenses.length, isMatchingFYServerReport, serverReport]);
+
+  const yearlyReceiptRows = useMemo(
+    () =>
+      buildMonthlyReceiptStatementRows({
+        receipts: effectiveFYReceipts,
+        billAllocations,
+        invoices,
+      }),
+    [effectiveFYReceipts, billAllocations, invoices]
+  );
+
+  const yearlyPaymentRows = useMemo(
+    () => buildMonthlyPaymentStatementRows(effectiveFYExpenses),
+    [effectiveFYExpenses]
+  );
+
+  const totalYearInflow = useMemo(
+    () =>
+      receipts.length > 0
+        ? yearlyClientSummary.totalFYInflow
+        : effectiveFYReceipts.length > 0
+          ? roundMoney(effectiveFYReceipts.reduce((sum: number, r: any) => sum + Math.max(0, toReportAmount(r.Received_Amount)), 0))
+          : isMatchingFYServerReport
+            ? roundMoney(toReportAmount(serverReport?.data?.receipts))
+            : 0,
+    [receipts.length, yearlyClientSummary.totalFYInflow, effectiveFYReceipts, isMatchingFYServerReport, serverReport]
+  );
+
+  const totalYearOutflow = useMemo(
+    () =>
+      expenses.length > 0
+        ? yearlyClientSummary.totalFYOutflow
+        : effectiveFYExpenses.length > 0
+          ? roundMoney(effectiveFYExpenses.reduce((sum: number, e: any) => sum + Math.max(0, toReportAmount(e.Payment_Amount)), 0))
+          : isMatchingFYServerReport
+            ? roundMoney(toReportAmount(serverReport?.data?.paidExpenses))
+            : 0,
+    [expenses.length, yearlyClientSummary.totalFYOutflow, effectiveFYExpenses, isMatchingFYServerReport, serverReport]
+  );
+
+  const yearlyClosingBalance = roundMoney(fyOpeningEffective + totalYearInflow - totalYearOutflow);
 
   const fyClientSummary = useMemo(
     () =>
@@ -889,11 +964,11 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
 
   const fySummary = useMemo(() => {
     const hasClientLedgerData = invoices.length > 0 || receipts.length > 0 || expenses.length > 0;
-    if (!hasClientLedgerData && activeReport === 'fy' && serverReport?.data) {
+    if (!hasClientLedgerData && isMatchingFYServerReport && serverReport?.data) {
       return { ...fyClientSummary, ...serverReport.data };
     }
     return fyClientSummary;
-  }, [invoices.length, receipts.length, expenses.length, activeReport, serverReport, fyClientSummary]);
+  }, [invoices.length, receipts.length, expenses.length, isMatchingFYServerReport, serverReport, fyClientSummary]);
 
   // Account Heads for Balance Sheet Reference (Sheet U)
   const effectiveAccountHeads = useMemo(() => {
@@ -980,7 +1055,7 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
             activeReport === 'fy' ? 'bg-white text-[#536B4D] shadow-xs' : 'text-[#29352D]/70 hover:text-[#29352D]'
           }`}
         >
-          {tx(language, 'Financial Year', 'আর্থিক বছর')}
+          {t.navFYReceiptPayment}
         </button>
         <button
           onClick={() => handleSelectReport('property_due')}
@@ -1299,94 +1374,229 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
         </div>
       )}
 
-      {/* REPORT 2: FINANCIAL YEAR REPORT */}
+      {/* REPORT 2: YEARLY RECEIPT & PAYMENT STATEMENT (FY-WISE) */}
       {activeReport === 'fy' && (
-        <div className="rounded-2xl border border-[#E8E1D4] bg-white p-6 shadow-2xs space-y-5">
+        <div className="rounded-2xl border border-[#E8E1D4] bg-white p-6 shadow-2xs space-y-6">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-[#E8E1D4] pb-4">
             <div>
-              <span className="px-2.5 py-0.5 rounded-md text-[10px] font-bold bg-[#536B4D]/10 text-[#536B4D] uppercase">
-                {tx(language, 'Financial Year Consolidation', 'আর্থিক বছর সমন্বয়')}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2.5 py-0.5 rounded-md text-[10px] font-bold bg-[#536B4D]/10 text-[#536B4D] uppercase">
+                  {tx(language, 'Accounting Basis: Pure Cash Flow', 'হিসাব পদ্ধতি: সম্পূর্ণ নগদ প্রবাহ')}
+                </span>
+                <span className="px-2.5 py-0.5 rounded-md text-[10px] font-semibold bg-[#F7F4EC] text-[#29352D] border border-[#E8E1D4]">
+                  {tx(language, 'Opening Source:', 'প্রারম্ভিক উৎস:')} {fyOpeningSourceEffective}
+                </span>
+              </div>
               <h2 className="text-lg font-bold text-[#29352D] mt-1">
-                {tx(language, 'Financial Year Summary', 'আর্থিক বছরের সারসংক্ষেপ')} — {fySummary.fyName || activeFYRange.fyName}
+                {t.navFYReceiptPayment} — {fySummary.fyName || activeFYRange.fyName}
               </h2>
               <p className="text-xs text-gray-500">
-                {tx(language, 'Period:', 'সময়কাল:')} {formatDateDisplay(activeFYRange.startDate)} {tx(language, 'to', 'থেকে')} {formatDateDisplay(activeFYRange.endDate)} • {tx(language, 'Source:', 'উৎস:')} {fySummary.openingSource || 'Fund Balance Register'}
+                {tx(
+                  language,
+                  `For the Financial Year ${fySummary.fyName || activeFYRange.fyName} (${fyPeriodLabel}) • Realized inflows and disbursed payments only`,
+                  `অর্থবছর: ${fySummary.fyName || activeFYRange.fyName} (${fyPeriodLabel}) • শুধুমাত্র প্রকৃত প্রাপ্তি ও পরিশোধিত ব্যয়`
+                )}
               </p>
             </div>
-            <div className="flex items-center gap-2 no-print">
-              {sortedFYs.length > 0 && (
-                <select
-                  value={selectedFyId || activeFYRange.fyId}
-                  onChange={(e) => handleFyChange(e.target.value)}
-                  className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-bold text-[#29352D]"
-                >
-                  {sortedFYs.map((fy) => (
-                    <option key={fy.FY_ID} value={fy.FY_ID}>
-                      {fy.FY_Name} ({formatDateDisplay(fy.Start_Date)} – {formatDateDisplay(fy.End_Date)})
-                    </option>
-                  ))}
-                </select>
-              )}
+
+            <div className="flex flex-wrap items-center gap-2 no-print">
+              <select
+                aria-label={tx(language, 'Financial Year', 'অর্থবছর (FY)')}
+                value={activeFyOption?.fyId || ''}
+                onChange={(e) => handleFyChange(e.target.value)}
+                className="rounded-xl border border-[#E8E1D4] bg-[#F7F4EC] px-3 py-2 text-xs font-bold text-[#29352D] cursor-pointer"
+              >
+                {fyOptions.map((fy) => (
+                  <option key={fy.fyId} value={fy.fyId}>
+                    {tx(language, `FY ${fy.label}`, `অর্থবছর ${fy.label}`)}{fy.isCurrent ? tx(language, ' (Current)', ' (চলতি)') : ''}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={() => setShowYearlyPrintModal(true)}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#E8E1D4] bg-white text-[#29352D] text-xs font-bold hover:bg-[#F7F4EC] transition-colors cursor-pointer"
+              >
+                <Printer className="h-4 w-4 text-[#536B4D]" />
+                <span>{tx(language, 'Print/Download PDF', 'প্রিন্ট / PDF ডাউনলোড')}</span>
+              </button>
+
               <button
                 onClick={() => {
-                  const rows = [
+                  const rows: string[][] = [
+                    [`${societySettings.societyName || 'Housing Society'} - Yearly Receipt and Payment Statement`],
                     ['Financial Year', fySummary.fyName || activeFYRange.fyName],
-                    ['Period', `${formatDateDisplay(activeFYRange.startDate)} to ${formatDateDisplay(activeFYRange.endDate)}`],
-                    ['Opening Fund Balance', toReportAmount(fySummary.openingFundBalance).toFixed(2)],
-                    ['Total Billed Invoices', toReportAmount(fySummary.billed).toFixed(2)],
-                    ['Confirmed Fund Receipts', toReportAmount(fySummary.receipts).toFixed(2)],
-                    ['Paid Expenses', toReportAmount(fySummary.paidExpenses).toFixed(2)],
-                    ['Closing / Available Fund Balance', toReportAmount(fySummary.closingFundBalance).toFixed(2)],
-                    ['FY Invoice Outstanding', toReportAmount(fySummary.outstanding).toFixed(2)],
-                    ['Maintenance Collection Rate (%)', `${fySummary.maintenanceCollectionRate ?? '0'}%`],
+                    ['Period', fyPeriodLabel],
+                    ['Opening Source', fyOpeningSourceEffective],
+                    ['Opening Balance', fyOpeningEffective.toFixed(2)],
+                    ['Confirmed Cash Inflows', totalYearInflow.toFixed(2)],
+                    ['Paid Cash Outflows', totalYearOutflow.toFixed(2)],
+                    ['Net Cash Movement', (totalYearInflow - totalYearOutflow).toFixed(2)],
+                    ['Closing Balance', yearlyClosingBalance.toFixed(2)],
+                    [],
+                    ['Type', 'Date', 'Ref / Voucher', 'Owner / Category', 'Flat / Payee', 'Purpose / Particulars', 'Mode', 'Amount (INR)'],
+                    ...yearlyReceiptRows.map((r) => [
+                      'Receipt',
+                      formatDateDisplay(r.dateOfReceived),
+                      r.receiptNumber,
+                      r.ownerName,
+                      r.flatNo,
+                      r.purpose,
+                      r.receivedMode,
+                      r.receivedAmount.toFixed(2),
+                    ]),
+                    ...yearlyPaymentRows.map((p) => [
+                      'Payment',
+                      formatDateDisplay(p.paymentDate),
+                      p.voucherNo,
+                      p.expenseCategory,
+                      p.payeeName,
+                      p.particulars,
+                      p.paymentMode,
+                      p.paymentAmount.toFixed(2),
+                    ]),
                   ];
-                  handleExportCSV(`Financial_Year_${(fySummary.fyName || activeFYRange.fyName).replace(/\s+/g, '_')}`, rows);
+                  handleExportCSV(
+                    `Yearly_Receipt_Payment_Statement_${(fySummary.fyName || activeFYRange.fyName).replace(/\s+/g, '_')}`,
+                    rows
+                  );
                 }}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#536B4D] text-white text-xs font-bold hover:bg-[#3F523A] cursor-pointer"
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#536B4D] text-white text-xs font-bold hover:bg-[#3F523A] transition-colors cursor-pointer"
               >
-                <FileSpreadsheet className="h-4 w-4" /> {tx(language, 'Export CSV', 'CSV ডাউনলোড')}
+                <FileSpreadsheet className="h-4 w-4" />
+                <span>{tx(language, 'Export CSV', 'CSV ডাউনলোড')}</span>
               </button>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
-            <div className="rounded-xl bg-[#F7F4EC] border border-[#E8E1D4] p-4">
-              <span className="text-gray-600">{tx(language, 'Opening Fund Balance', 'প্রারম্ভিক তহবিল ব্যালেন্স')}</span>
-              <strong className="block text-xl text-[#29352D] mt-1">{formatINR(fySummary.openingFundBalance)}</strong>
-              <span className="text-[11px] text-[#536B4D] mt-1 block">{fySummary.openingSource || 'Fund Balance Register'}</span>
+          {/* Summary Cards */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <div className="rounded-xl bg-[#F7F4EC] border border-[#E8E1D4] p-3.5">
+              <span className="text-gray-500">{tx(language, 'Opening Fund Balance', 'প্রারম্ভিক তহবিল ব্যালেন্স')}</span>
+              <strong className="block text-base text-[#29352D] mt-1">{formatINR(fyOpeningEffective)}</strong>
             </div>
-            <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4">
-              <span className="text-emerald-800">{tx(language, `Confirmed Fund Receipts (${fySummary.receiptCount || 0})`, `নিশ্চিতকৃত তহবিল প্রাপ্তি (${fySummary.receiptCount || 0})`)}</span>
-              <strong className="block text-xl text-emerald-900 mt-1">{formatINR(fySummary.receipts)}</strong>
-              <span className="text-[11px] text-emerald-700 mt-1 block">{tx(language, 'From Fund Inflow Register', 'ফান্ড ইনফ্লো রেজিস্টার থেকে')}</span>
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3.5">
+              <span className="text-emerald-800">{tx(language, `Confirmed Receipts (${yearlyReceiptRows.length})`, `নিশ্চিতকৃত প্রাপ্তি (${yearlyReceiptRows.length})`)}</span>
+              <strong className="block text-base text-emerald-900 mt-1">{formatINR(totalYearInflow)}</strong>
             </div>
-            <div className="rounded-xl bg-red-50 border border-red-200 p-4">
-              <span className="text-red-800">{tx(language, `Paid Expenses (${fySummary.expenseCount || 0})`, `পরিশোধিত ব্যয় (${fySummary.expenseCount || 0})`)}</span>
-              <strong className="block text-xl text-red-900 mt-1">{formatINR(fySummary.paidExpenses)}</strong>
-              <span className="text-[11px] text-red-700 mt-1 block">{tx(language, 'From Expense Register', 'ব্যয় রেজিস্টার থেকে')}</span>
+            <div className="rounded-xl bg-red-50 border border-red-200 p-3.5">
+              <span className="text-red-800">{tx(language, `Paid Expenses (${yearlyPaymentRows.length})`, `পরিশোধিত ব্যয় (${yearlyPaymentRows.length})`)}</span>
+              <strong className="block text-base text-red-900 mt-1">{formatINR(totalYearOutflow)}</strong>
             </div>
-            <div className="rounded-xl bg-[#536B4D]/10 border border-[#536B4D]/30 p-4">
-              <span className="text-[#536B4D] font-semibold">{tx(language, 'Available / Closing Fund Balance', 'উপলব্ধ / সমাপনী তহবিল ব্যালেন্স')}</span>
-              <strong className="block text-xl text-[#29352D] mt-1">{formatINR(fySummary.closingFundBalance)}</strong>
-              <span className="text-[11px] text-gray-600 mt-1 block">{tx(language, 'Opening + Receipts − Paid Expenses', 'প্রারম্ভিক + প্রাপ্তি − পরিশোধিত ব্যয়')}</span>
+            <div className="rounded-xl bg-[#536B4D]/10 border border-[#536B4D]/30 p-3.5">
+              <span className="text-[#536B4D] font-semibold">{tx(language, 'Closing Fund Balance', 'সমাপনী তহবিল ব্যালেন্স')}</span>
+              <strong className="block text-base text-[#29352D] mt-1">{formatINR(yearlyClosingBalance)}</strong>
             </div>
-            <div className="rounded-xl bg-white border border-[#E8E1D4] p-4">
-              <span className="text-gray-600">{tx(language, `Total Maintenance Billed (${fySummary.invoiceCount || 0} invoices)`, `মোট রক্ষণাবেক্ষণ বিল (${fySummary.invoiceCount || 0}টি ইনভয়েস)`)}</span>
-              <strong className="block text-xl text-[#29352D] mt-1">{formatINR(fySummary.billed)}</strong>
-              <span className="text-[11px] text-gray-500 mt-1 block">{tx(language, 'From Invoice Register (excl. cancelled)', 'ইনভয়েস রেজিস্টার থেকে (বাতিল ব্যতীত)')}</span>
+          </div>
+
+          {/* Two-Column Side-by-Side T-Account Layout (Left: Receipts, Right: Payments) */}
+          <div
+            data-testid="yearly-report-taccount"
+            className="grid grid-cols-1 md:grid-cols-2 gap-6"
+          >
+            {/* Left Side: Receipts Column */}
+            <div className="rounded-xl border border-[#E8E1D4] overflow-hidden flex flex-col justify-between">
+              <div>
+                <div className="bg-[#536B4D] text-white px-4 py-2.5 flex justify-between items-center text-xs font-bold">
+                  <span>{tx(language, 'RECEIPTS (INFLOWS)', 'প্রাপ্তি (আয়)')}</span>
+                  <span>{tx(language, 'AMOUNT (₹)', 'টাকা (₹)')}</span>
+                </div>
+                <div className="px-4 py-2.5 bg-[#F7F4EC]/70 border-b border-[#E8E1D4] flex justify-between text-xs font-bold text-[#536B4D]">
+                  <span>{tx(language, 'To Opening Bank & Cash Balance (b/d):', 'প্রারম্ভিক ব্যাংক ও নগদ ব্যালেন্স (b/d):')}</span>
+                  <span>{formatINR(fyOpeningEffective)}</span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-[#F7F4EC] text-[#29352D] border-b border-[#E8E1D4]">
+                      <tr>
+                        <th className="px-3.5 py-2 font-bold">{tx(language, 'Owner & Flat / Receipt Details', 'মালিক ও ফ্ল্যাট / রশিদের বিবরণ')}</th>
+                        <th className="px-3.5 py-2 font-bold text-right whitespace-nowrap">{tx(language, 'Amount', 'টাকা')}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E8E1D4]">
+                      {yearlyReceiptRows.map((row, idx) => (
+                        <tr key={row.transactionId || idx} className="hover:bg-neutral-50">
+                          <td className="px-3.5 py-2 align-top">
+                            <div className="font-semibold text-[#29352D] leading-snug">
+                              {formatMonthlyReceiptOwnerFlat(row)}
+                            </div>
+                            <div className="text-[11px] text-gray-500 leading-snug mt-0.5">
+                              {formatMonthlyReceiptDescription(row)}
+                            </div>
+                          </td>
+                          <td className="px-3.5 py-2 text-right font-semibold whitespace-nowrap align-top">
+                            {formatINR(row.receivedAmount)}
+                          </td>
+                        </tr>
+                      ))}
+                      {yearlyReceiptRows.length === 0 && (
+                        <tr>
+                          <td colSpan={2} className="px-3.5 py-4 text-center text-gray-400 italic">
+                            {tx(language, `No confirmed cash receipts in ${fySummary.fyName || activeFYRange.fyName}.`, `${fySummary.fyName || activeFYRange.fyName}-এ কোনো নিশ্চিতকৃত নগদ প্রাপ্তি নেই।`)}
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <div className="bg-[#F7F4EC] px-4 py-3 border-t border-[#E8E1D4] flex justify-between items-center text-xs font-bold">
+                <span>{tx(language, 'Total Receipts (incl. Opening):', 'মোট প্রাপ্তি (প্রারম্ভিক সহ):')}</span>
+                <span className="text-sm text-[#536B4D]">{formatINR(roundMoney(fyOpeningEffective + totalYearInflow))}</span>
+              </div>
             </div>
-            <div className="rounded-xl bg-amber-50 border border-amber-200 p-4">
-              <span className="text-amber-900">{tx(language, 'Outstanding Maintenance Dues (FY)', 'বকেয়া রক্ষণাবেক্ষণ পাওনা (আর্থিক বছর)')}</span>
-              <strong className="block text-xl text-red-700 mt-1">{formatINR(fySummary.outstanding)}</strong>
-              <span className="text-[11px] text-amber-800 mt-1 block">{tx(language, 'Net billed less confirmed allocations', 'নেট বিল বিয়োগ নিশ্চিতকৃত বরাদ্দ')}</span>
-            </div>
-            <div className="rounded-xl bg-white border border-[#E8E1D4] p-4">
-              <span className="text-gray-600">{tx(language, 'Maintenance Collection Rate', 'রক্ষণাবেক্ষণ আদায়ের হার')}</span>
-              <strong className="block text-xl text-[#536B4D] mt-1">{fySummary.maintenanceCollectionRate ?? '0'}%</strong>
-              <span className="text-[11px] text-gray-500 mt-1 block">
-                {formatINR(fySummary.maintenanceCollected)} / {formatINR(fySummary.maintenanceBilled)} {tx(language, 'allocated (Maintenance only)', 'সমন্বিত (শুধুমাত্র রক্ষণাবেক্ষণ)')}
-              </span>
+
+            {/* Right Side: Payments Column */}
+            <div className="rounded-xl border border-[#E8E1D4] overflow-hidden flex flex-col justify-between">
+              <div>
+                <div className="bg-[#C97958] text-white px-4 py-2.5 flex justify-between items-center text-xs font-bold">
+                  <span>{tx(language, 'PAYMENTS (OUTFLOWS)', 'পরিশোধ (ব্যয়)')}</span>
+                  <span>{tx(language, 'AMOUNT (₹)', 'টাকা (₹)')}</span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-[#F7F4EC] text-[#29352D] border-b border-[#E8E1D4]">
+                      <tr>
+                        <th className="px-3.5 py-2 font-bold">{tx(language, 'Expense Category / Payment Details', 'ব্যয়ের খাত / পরিশোধের বিবরণ')}</th>
+                        <th className="px-3.5 py-2 font-bold text-right whitespace-nowrap">{tx(language, 'Amount', 'টাকা')}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E8E1D4]">
+                      {yearlyPaymentRows.map((row, idx) => (
+                        <tr key={row.expenseId || idx} className="hover:bg-neutral-50">
+                          <td className="px-3.5 py-2 align-top">
+                            <div className="font-semibold text-[#536B4D] leading-snug">
+                              {row.expenseCategory}
+                            </div>
+                            <div className="text-[11px] text-gray-500 leading-snug mt-0.5">
+                              {formatMonthlyPaymentDescription(row)}
+                            </div>
+                          </td>
+                          <td className="px-3.5 py-2 text-right font-semibold whitespace-nowrap align-top">
+                            {formatINR(row.paymentAmount)}
+                          </td>
+                        </tr>
+                      ))}
+                      {yearlyPaymentRows.length === 0 && (
+                        <tr>
+                          <td colSpan={2} className="px-3.5 py-4 text-center text-gray-400 italic">
+                            {tx(language, `No paid expenses disbursed in ${fySummary.fyName || activeFYRange.fyName}.`, `${fySummary.fyName || activeFYRange.fyName}-এ কোনো পরিশোধিত ব্যয় নেই।`)}
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="px-4 py-2.5 bg-emerald-50/60 border-t border-[#E8E1D4] flex justify-between text-xs font-bold text-emerald-800">
+                  <span>{tx(language, 'By Closing Fund Balance (c/d):', 'সমাপনী তহবিল ব্যালেন্স (c/d):')}</span>
+                  <span>{formatINR(yearlyClosingBalance)}</span>
+                </div>
+              </div>
+              <div className="bg-[#F7F4EC] px-4 py-3 border-t border-[#E8E1D4] flex justify-between items-center text-xs font-bold">
+                <span>{tx(language, 'Total Outflows + Closing:', 'মোট পরিশোধ + সমাপনী:')}</span>
+                <span className="text-sm text-[#C97958]">{formatINR(roundMoney(totalYearOutflow + yearlyClosingBalance))}</span>
+              </div>
             </div>
           </div>
         </div>
@@ -2279,10 +2489,30 @@ export const ReportsView: React.FC<{ initialReport?: string }> = ({ initialRepor
         closingBalance={closingBank}
         receiptRows={monthlyReceiptRows}
         paymentRows={monthlyPaymentRows}
-        printedDate={(() => {
-          const d = new Date();
-          return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-        })()}
+        printedDate={formatLocalDateKey()}
+      />
+      <MonthlyReceiptPaymentPrintModal
+        isOpen={showYearlyPrintModal}
+        onClose={() => setShowYearlyPrintModal(false)}
+        societyName={societySettings.societyName || translations.en.appName}
+        societyAddress={societySettings.societyAddress}
+        societyRegistrationNo={societySettings.societyRegistrationNo}
+        periodLabel={fyPeriodLabel}
+        openingBalance={fyOpeningEffective}
+        openingSource={fyOpeningSourceEffective}
+        totalReceipts={totalYearInflow}
+        totalPayments={totalYearOutflow}
+        closingBalance={yearlyClosingBalance}
+        receiptRows={yearlyReceiptRows}
+        paymentRows={yearlyPaymentRows}
+        printedDate={formatLocalDateKey()}
+        statementTitle="Yearly Receipt and Payment Statement"
+        badgeLabel="YEARLY RECEIPT AND PAYMENT STATEMENT"
+        verificationLabel="End-of-Year Verification & Authorisation"
+        fileNamePrefix={`Yearly_Receipt_Payment_Statement_${(fySummary.fyName || activeFYRange.fyName).replace(/\s+/g, '_')}`}
+        testIdPrefix="yearly-statement"
+        emptyReceiptsText={`No confirmed cash receipts recorded for ${fySummary.fyName || activeFYRange.fyName}.`}
+        emptyPaymentsText={`No paid expenses disbursed for ${fySummary.fyName || activeFYRange.fyName}.`}
       />
       <OwnerOutstandingStatementPrintModal
         isOpen={showOwnerStatementPrintModal}

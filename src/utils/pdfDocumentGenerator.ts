@@ -1163,6 +1163,9 @@ export function generateMonthlyStatementPdfFile(params: {
   receiptRows: MonthlyReceiptStatementRow[];
   paymentRows: MonthlyPaymentStatementRow[];
   printedDate: string;
+  statementTitle?: string;
+  verificationTitle?: string;
+  fileNamePrefix?: string;
 }): GeneratedPdfDocument {
   const {
     societyName = 'Housing Society',
@@ -1177,6 +1180,9 @@ export function generateMonthlyStatementPdfFile(params: {
     receiptRows,
     paymentRows,
     printedDate,
+    statementTitle = 'MONTHLY RECEIPT AND PAYMENT STATEMENT',
+    verificationTitle = 'END-OF-MONTH VERIFICATION & AUTHORISATION',
+    fileNamePrefix = 'Monthly_Receipt_Payment_Statement',
   } = params;
 
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
@@ -1193,7 +1199,7 @@ export function generateMonthlyStatementPdfFile(params: {
     societyName,
     societyAddress,
     societyRegistrationNo,
-    badge: 'MONTHLY RECEIPT AND PAYMENT STATEMENT',
+    badge: statementTitle,
     metaLines: [
       `Period: ${periodLabel}`,
       `Opening Source: ${openingSource}`,
@@ -1421,7 +1427,7 @@ export function generateMonthlyStatementPdfFile(params: {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8);
   doc.setTextColor(83, 107, 77);
-  doc.text('END-OF-MONTH VERIFICATION & AUTHORISATION', margin, y);
+  doc.text(sanitizePdfText(verificationTitle), margin, y);
   y += 4;
 
   const sigW = (contentW - 8) / 3;
@@ -1446,5 +1452,5 @@ export function generateMonthlyStatementPdfFile(params: {
     doc.text(`${sig.role} | Date: ________`, sx + sigW / 2, y + 22, { align: 'center' });
   });
 
-  return finalizePdf(doc, `Monthly_Receipt_Payment_Statement_${periodLabel}`);
+  return finalizePdf(doc, `${fileNamePrefix}_${periodLabel}`);
 }

@@ -33,6 +33,13 @@ interface MonthlyReceiptPaymentPrintModalProps {
   receiptRows: MonthlyReceiptStatementRow[];
   paymentRows: MonthlyPaymentStatementRow[];
   printedDate: string;
+  statementTitle?: string;
+  badgeLabel?: string;
+  verificationLabel?: string;
+  fileNamePrefix?: string;
+  testIdPrefix?: string;
+  emptyReceiptsText?: string;
+  emptyPaymentsText?: string;
 }
 
 const formatINR = (val: unknown) =>
@@ -56,6 +63,13 @@ export const MonthlyReceiptPaymentPrintModal: React.FC<MonthlyReceiptPaymentPrin
   receiptRows,
   paymentRows,
   printedDate,
+  statementTitle = 'Monthly Receipt and Payment Statement',
+  badgeLabel = 'MONTHLY RECEIPT AND PAYMENT STATEMENT',
+  verificationLabel = 'End-of-Month Verification & Authorisation',
+  fileNamePrefix = 'Monthly_Receipt_Payment_Statement',
+  testIdPrefix = 'monthly-statement',
+  emptyReceiptsText = 'No confirmed cash receipts recorded for this period.',
+  emptyPaymentsText = 'No paid expenses disbursed for this period.',
 }) => {
   useEffect(() => {
     if (!isOpen) return;
@@ -86,6 +100,9 @@ export const MonthlyReceiptPaymentPrintModal: React.FC<MonthlyReceiptPaymentPrin
       receiptRows,
       paymentRows,
       printedDate,
+      statementTitle: badgeLabel,
+      verificationTitle: verificationLabel.toUpperCase(),
+      fileNamePrefix,
     });
     const url = URL.createObjectURL(pdf.blob);
     const link = document.createElement('a');
@@ -101,8 +118,8 @@ export const MonthlyReceiptPaymentPrintModal: React.FC<MonthlyReceiptPaymentPrin
     <div
       role="dialog"
       aria-modal="true"
-      aria-labelledby="monthly-statement-modal-title"
-      data-testid="monthly-statement-print-modal"
+      aria-labelledby={`${testIdPrefix}-modal-title`}
+      data-testid={`${testIdPrefix}-print-modal`}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -113,8 +130,8 @@ export const MonthlyReceiptPaymentPrintModal: React.FC<MonthlyReceiptPaymentPrin
         <div className="invoice-print-controls shrink-0 flex flex-wrap items-center justify-between gap-3 border-b border-[#E8E1D4] bg-[#F7F4EC] px-6 py-3.5">
           <div className="flex items-center gap-2 min-w-0">
             <span className="h-3 w-3 rounded-full bg-[#536B4D] shrink-0"></span>
-            <span id="monthly-statement-modal-title" className="font-semibold text-[#29352D] text-sm md:text-base truncate">
-              Monthly Receipt and Payment Statement — {periodLabel}
+            <span id={`${testIdPrefix}-modal-title`} className="font-semibold text-[#29352D] text-sm md:text-base truncate">
+              {statementTitle} — {periodLabel}
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -168,7 +185,7 @@ export const MonthlyReceiptPaymentPrintModal: React.FC<MonthlyReceiptPaymentPrin
               </div>
               <div className="text-left sm:text-right shrink-0">
                 <span className="inline-block rounded bg-[#536B4D]/10 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-[#536B4D] uppercase border border-[#536B4D]/30">
-                  MONTHLY RECEIPT AND PAYMENT STATEMENT
+                  {badgeLabel}
                 </span>
                 <p className="mt-1 text-xs font-bold text-[#29352D]">Period: {periodLabel}</p>
                 <p className="text-[10px] text-gray-500">
@@ -199,12 +216,12 @@ export const MonthlyReceiptPaymentPrintModal: React.FC<MonthlyReceiptPaymentPrin
 
             {/* Two-Column Side-by-Side T-Account (Left: Receipts, Right: Payments) */}
             <div
-              data-testid="monthly-statement-taccount"
+              data-testid={`${testIdPrefix}-taccount`}
               className="monthly-statement-taccount grid grid-cols-1 md:grid-cols-2 gap-4 print:grid-cols-2"
             >
               {/* Left Side: Receipts */}
               <div
-                data-testid="monthly-statement-receipts-col"
+                data-testid={`${testIdPrefix}-receipts-col`}
                 className="monthly-statement-col rounded-lg border border-[#E8E1D4] overflow-hidden flex flex-col justify-between"
               >
                 <div>
@@ -242,7 +259,7 @@ export const MonthlyReceiptPaymentPrintModal: React.FC<MonthlyReceiptPaymentPrin
                       {receiptRows.length === 0 && (
                         <tr>
                           <td colSpan={2} className="px-2.5 py-3 text-center text-gray-500 italic">
-                            No confirmed cash receipts recorded for this period.
+                            {emptyReceiptsText}
                           </td>
                         </tr>
                       )}
@@ -259,7 +276,7 @@ export const MonthlyReceiptPaymentPrintModal: React.FC<MonthlyReceiptPaymentPrin
 
               {/* Right Side: Payments */}
               <div
-                data-testid="monthly-statement-payments-col"
+                data-testid={`${testIdPrefix}-payments-col`}
                 className="monthly-statement-col rounded-lg border border-[#E8E1D4] overflow-hidden flex flex-col justify-between"
               >
                 <div>
@@ -293,7 +310,7 @@ export const MonthlyReceiptPaymentPrintModal: React.FC<MonthlyReceiptPaymentPrin
                       {paymentRows.length === 0 && (
                         <tr>
                           <td colSpan={2} className="px-2.5 py-3 text-center text-gray-500 italic">
-                            No paid expenses disbursed for this period.
+                            {emptyPaymentsText}
                           </td>
                         </tr>
                       )}
@@ -314,9 +331,9 @@ export const MonthlyReceiptPaymentPrintModal: React.FC<MonthlyReceiptPaymentPrin
             </div>
 
             {/* End-of-Month Manual Verification & Authorisation Signature Blocks */}
-            <div data-testid="monthly-statement-signatures" className="pt-3 border-t border-dashed border-[#E8E1D4] break-inside-avoid">
+            <div data-testid={`${testIdPrefix}-signatures`} className="pt-3 border-t border-dashed border-[#E8E1D4] break-inside-avoid">
               <p className="text-[10px] font-bold uppercase tracking-wider text-[#536B4D] mb-2">
-                End-of-Month Verification &amp; Authorisation
+                {verificationLabel}
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-center text-xs">
                 <div className="rounded-lg border border-[#E8E1D4] p-2.5 pt-8">

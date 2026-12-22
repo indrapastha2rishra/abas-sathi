@@ -402,6 +402,57 @@ test('generateMonthlyStatementPdfFile produces a valid side-by-side binary PDF F
   assert.ok(text.includes('PAYMENTS'));
 });
 
+test('generateMonthlyStatementPdfFile supports Yearly Receipt and Payment Statement overrides', () => {
+  const result = generateMonthlyStatementPdfFile({
+    societyName: 'Greenwood Residency',
+    periodLabel: '01-Apr-2026 to 31-Mar-2027',
+    openingBalance: 100000,
+    openingSource: 'Fund Balance Register',
+    totalReceipts: 6500,
+    totalPayments: 3500,
+    closingBalance: 103000,
+    receiptRows: [
+      {
+        transactionId: 'TXN-Y1',
+        receiptNumber: 'RCT-Y01',
+        ownerName: 'Anirban Sen',
+        flatNo: '101',
+        dateOfReceived: '2026-04-01',
+        purpose: 'Maintenance',
+        receivedAmount: 6500,
+        receivedMode: 'UPI',
+      },
+    ],
+    paymentRows: [
+      {
+        expenseId: 'EXP-Y1',
+        voucherNo: 'VCH-Y01',
+        expenseCategory: 'Security',
+        paymentDate: '2026-04-01',
+        payeeName: 'Apex Guards',
+        particulars: 'Annual security contract',
+        paymentAmount: 3500,
+        paymentMode: 'NEFT',
+      },
+    ],
+    printedDate: '2027-03-31',
+    statementTitle: 'YEARLY RECEIPT AND PAYMENT STATEMENT',
+    verificationTitle: 'END-OF-YEAR VERIFICATION & AUTHORISATION',
+    fileNamePrefix: 'Yearly_Receipt_Payment_Statement_FY_2026-27',
+  });
+
+  assert.equal(
+    result.fileName,
+    'Yearly_Receipt_Payment_Statement_FY_2026-27_01-Apr-2026_to_31-Mar-2027.pdf'
+  );
+  assert.ok(hasPdfHeader(result.bytes));
+  const text = decodePdfText(result.bytes);
+  assert.ok(text.includes('YEARLY RECEIPT AND PAYMENT STATEMENT'));
+  assert.ok(text.includes('END-OF-YEAR VERIFICATION & AUTHORISATION'));
+  assert.ok(!text.includes('MONTHLY RECEIPT AND PAYMENT STATEMENT'));
+  assert.ok(!text.includes('END-OF-MONTH VERIFICATION'));
+});
+
 test('generateInvoicePdfFile handles negative round-off Discount_Amount cleanly', () => {
   const result = generateInvoicePdfFile({
     invoice: {

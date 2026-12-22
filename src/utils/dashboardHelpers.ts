@@ -515,6 +515,69 @@ export function computeMonthlyReceiptPaymentSummary(params: {
   };
 }
 
+export function computeYearlyReceiptPaymentSummary(params: {
+  startDate: string;
+  endDate: string;
+  openingFYBalance: number;
+  receipts: FundInflowRegister[];
+  expenses: ExpenseRegister[];
+}) {
+  const { startDate, endDate, openingFYBalance, receipts, expenses } = params;
+  const from = toReportDateKey(startDate);
+  const to = toReportDateKey(endDate);
+
+  const fyReceipts = (receipts || [])
+    .filter((r) => {
+      if (!isConfirmedReceipt(r as any)) return false;
+      const d = toReportDateKey(r.Date_Of_Received);
+      return Boolean(d) && (!from || d >= from) && (!to || d <= to);
+    })
+    .sort((a, b) => {
+      const dateCmp = toReportDateKey(a.Date_Of_Received).localeCompare(toReportDateKey(b.Date_Of_Received));
+      if (dateCmp !== 0) return dateCmp;
+      return String(a.Receipt_Number || a.Transaction_ID || '').localeCompare(
+        String(b.Receipt_Number || b.Transaction_ID || ''),
+        undefined,
+        { numeric: true, sensitivity: 'base' }
+      );
+    });
+
+  const fyExpenses = (expenses || [])
+    .filter((e) => {
+      const status = String(e.Expense_Status || (e as any).Status || '').trim().toLowerCase();
+      if (status !== 'paid') return false;
+      const d = toReportDateKey(e.Payment_Date);
+      return Boolean(d) && (!from || d >= from) && (!to || d <= to);
+    })
+    .sort((a, b) => {
+      const dateCmp = toReportDateKey(a.Payment_Date).localeCompare(toReportDateKey(b.Payment_Date));
+      if (dateCmp !== 0) return dateCmp;
+      return String(a.Voucher_No || a.Expense_ID || '').localeCompare(
+        String(b.Voucher_No || b.Expense_ID || ''),
+        undefined,
+        { numeric: true, sensitivity: 'base' }
+      );
+    });
+
+  const totalFYInflow = roundMoney(
+    fyReceipts.reduce((sum, r) => sum + Math.max(0, toReportAmount(r.Received_Amount)), 0)
+  );
+  const totalFYOutflow = roundMoney(
+    fyExpenses.reduce((sum, e) => sum + Math.max(0, toReportAmount(e.Payment_Amount)), 0)
+  );
+  const normalizedOpening = roundMoney(toReportAmount(openingFYBalance));
+  const closingFYBalance = roundMoney(normalizedOpening + totalFYInflow - totalFYOutflow);
+
+  return {
+    fyReceipts,
+    fyExpenses,
+    totalFYInflow,
+    totalFYOutflow,
+    openingFYBalance: normalizedOpening,
+    closingFYBalance,
+  };
+}
+
 export function computeFinancialYearSummary(params: {
   fyName: string;
   startDate: string;
