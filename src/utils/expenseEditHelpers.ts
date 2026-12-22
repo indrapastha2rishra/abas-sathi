@@ -69,6 +69,10 @@ export function canEditExpenseStatus(status: unknown): boolean {
   return normalized === 'Draft' || normalized === 'Pending Approval' || normalized === 'Approved';
 }
 
+export function resolveInitialExpenseStatus(role: UserRole | string | undefined | null): ExpenseStatus {
+  return String(role ?? '').trim().toLowerCase() === 'admin' ? 'Approved' : 'Pending Approval';
+}
+
 export function hasExpenseEditPermission(
   rolePermissions: RolePermissionRecord[],
   role: UserRole | string

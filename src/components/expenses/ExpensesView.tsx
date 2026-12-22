@@ -41,6 +41,7 @@ import {
   formatBankAccountOptionLabel,
   hasExpenseEditPermission,
   normalizeExpenseStatus,
+  resolveInitialExpenseStatus,
   toExpenseDateInputValue,
   validateExpenseEditInput,
 } from '../../utils/expenseEditHelpers';
@@ -551,7 +552,7 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
         PropertyID: 'Common',
         Remarks: remarks,
         File_Reference: '',
-        Expense_Status: 'Pending Approval',
+        Expense_Status: resolveInitialExpenseStatus(activeRole),
       });
       if (voucherFile) {
         try {
@@ -567,8 +568,19 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
         }
       }
 
+      const wasAutoApproved = normalizeExpenseStatus(newExp.Expense_Status) === 'Approved';
       setFormSuccess(
-        tx(language, `Voucher ${newExp.Voucher_No} created successfully!`, `ভাউচার ${newExp.Voucher_No} সফলভাবে তৈরি হয়েছে!`)
+        wasAutoApproved
+          ? tx(
+              language,
+              `Voucher ${newExp.Voucher_No} created and auto-approved!`,
+              `ভাউচার ${newExp.Voucher_No} সফলভাবে তৈরি ও স্বয়ংক্রিয়ভাবে অনুমোদিত হয়েছে!`
+            )
+          : tx(
+              language,
+              `Voucher ${newExp.Voucher_No} created successfully!`,
+              `ভাউচার ${newExp.Voucher_No} সফলভাবে তৈরি হয়েছে!`
+            )
       );
       clearRedirectTimer();
       redirectTimerRef.current = window.setTimeout(() => {
@@ -1285,6 +1297,12 @@ export const ExpensesView: React.FC<Props> = ({ initialTab = 'register' }) => {
                     <>আপনি একটি বিদ্যমান খরচ রেকর্ড সম্পাদনা করছেন। অনুমোদিত স্থিতি এবং ভাউচার নম্বর অপরিবর্তিত থাকবে ও পরিবর্তন অডিট লগে লিপিবদ্ধ হবে।</>
                   ) : (
                     <>You are editing an existing expense record. Its Voucher No and approval status remain preserved, and changes are recorded in Audit Log.</>
+                  )
+                ) : resolveInitialExpenseStatus(activeRole) === 'Approved' ? (
+                  language === 'bn' ? (
+                    <><strong>অ্যাডমিন</strong> কর্তৃক যুক্ত খরচ কোনো আলাদা অনুমোদন ছাড়াই স্বয়ংক্রিয়ভাবে <strong>অনুমোদিত</strong> হিসেবে সংরক্ষিত হয়। আপনি সরাসরি সম্পাদনা বা পরিশোধিত হিসেবে চিহ্নিত করতে পারবেন।</>
+                  ) : (
+                    <>Expenses added by <strong>Admin</strong> are automatically <strong>Approved</strong> with no separate approval required. You can edit them or mark them as Paid immediately.</>
                   )
                 ) : language === 'bn' ? (
                   <>নতুন খরচ সর্বদা <strong>অনুমোদনের অপেক্ষায়</strong> হিসেবে সংরক্ষিত হয়। সহায়ক নথি ও ব্যাংক স্থিতি যাচাই করে অনুমোদিত অ্যাডমিন/হিসাবরক্ষক তা অনুমোদন ও পরিশোধ করবেন।</>

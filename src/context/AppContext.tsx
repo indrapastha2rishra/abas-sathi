@@ -43,7 +43,7 @@ import { authRequest, BackendRequestError, retryableRequest } from '../utils/aut
 import { normalizeAuthRole } from '../utils/authValidation';
 import { computeInvoiceOutstandingBills, roundMoney, toInvoiceAmount } from '../utils/invoiceOutstanding';
 import { normalizeModuleRows } from '../utils/moduleRowNormalizer';
-import type { EditableExpensePatch } from '../utils/expenseEditHelpers';
+import { resolveInitialExpenseStatus, type EditableExpensePatch } from '../utils/expenseEditHelpers';
 import { hasExpenseRegisterPermission, permissionGranted, moduleForTab, actionForTab, type PermissionAction, type RolePermissionRecord } from '../utils/permissions';
 import {
   buildScopeKey,
@@ -2683,17 +2683,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode; sessionUser?: an
     };
   };
 
-  // Create expense in the server ledger. Expenses always begin Pending Approval.
+  // Create expense in the server ledger. Admin-added expenses are auto-approved;
+  // other roles begin in Pending Approval.
   const addExpense = async (params: Omit<ExpenseRegister,
     'Expense_ID' | 'Voucher_No' | 'Created_At' | 'Created_By' | 'Approved_At' | 'Approved_By' | 'Cancelled_At' | 'Cancelled_By' | 'Cancellation_Reason'
   >): Promise<ExpenseRegister> => {
     const result: any = await apiCall('createExpense', { record: params });
     const server = result.data?.expense || {};
+    const now = new Date().toISOString();
+    const fallbackStatus = resolveInitialExpenseStatus(activeRole);
+    const createdStatus = (
+      server.Expense_Status ||
+      result.data?.expenseStatus ||
+      fallbackStatus
+    ) as ExpenseRegister['Expense_Status'];
+    const isAutoApproved = String(createdStatus || '').trim().toLowerCase() === 'approved';
     const created: ExpenseRegister = {
-      ...params, ...server, Expense_ID: result.data?.expenseId || server.Expense_ID,
-      Voucher_No: result.data?.voucherNo || server.Voucher_No, Expense_Status: 'Pending Approval',
-      Created_By: currentUser.Full_Name, Created_At: new Date().toISOString(), Approved_By: '', Approved_At: '',
-      Cancelled_By: null, Cancelled_At: null, Cancellation_Reason: null,
+      ...params,
+      ...server,
+      Expense_ID: result.data?.expenseId || server.Expense_ID,
+      Voucher_No: result.data?.voucherNo || server.Voucher_No,
+      Expense_Status: createdStatus,
+      Created_By: currentUser.Full_Name,
+      Created_At: now,
+      Approved_By: isAutoApproved ? (server.Approved_By || currentUser.Full_Name) : '',
+      Approved_At: isAutoApproved ? (server.Approved_At || now) : '',
+      Cancelled_By: null,
+      Cancelled_At: null,
+      Cancellation_Reason: null,
     };
     setExpenses(prev => [created, ...prev]);
     clearPeriodPageCache();

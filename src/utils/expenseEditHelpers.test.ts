@@ -7,6 +7,7 @@ import {
   formatBankAccountOptionLabel,
   hasExpenseEditPermission,
   normalizeExpenseStatus,
+  resolveInitialExpenseStatus,
   validateExpenseEditInput,
 } from './expenseEditHelpers.ts';
 import type {
@@ -324,4 +325,13 @@ test('formatBankAccountOptionLabel handles undefined, blank, zero, and formatted
     ),
     'BANK-4 (Bank) - Balance: ₹1,25,000.5'
   );
+});
+
+test('resolveInitialExpenseStatus auto-approves Admin expenses and requires approval for non-Admin roles', () => {
+  assert.equal(resolveInitialExpenseStatus('Admin'), 'Approved');
+  assert.equal(resolveInitialExpenseStatus(' admin '), 'Approved');
+  assert.equal(resolveInitialExpenseStatus('Accountant'), 'Pending Approval');
+  assert.equal(resolveInitialExpenseStatus('Committee'), 'Pending Approval');
+  assert.equal(resolveInitialExpenseStatus('Resident'), 'Pending Approval');
+  assert.equal(resolveInitialExpenseStatus(undefined), 'Pending Approval');
 });
